@@ -1,6 +1,6 @@
 # 家庭健康助理 v1 Agent 运行状态与结构化动作协议
 
-> 文档状态：详细设计评审稿  
+> 文档状态：详细设计基线（定稿版）
 > 日期：2026-09-08  
 > 适用范围：家庭健康助理 v1 Agent Runtime、模型输出、工具请求、业务动作、确认和中断协议  
 > 上位文档：`docs/需求/家庭健康助理-v1-产品需求.md`、`docs/设计/家庭健康助理-v1-总体设计.md`、`docs/设计/家庭健康助理-v1-数据模型与数据库索引设计.md`
@@ -433,6 +433,7 @@ v1 动作注册表：
 - `health_event.composite_record`；
 - `health_event.correct`；
 - `health_event.retract`；
+- `confirmation.resolve`；
 - `memory.propose`；
 - `memory.correct`；
 - `memory.retract`；
@@ -703,6 +704,18 @@ Action Executor 先完成全部协议校验，再按动作注册表确定依赖�
 
 PWA 按钮提交确认请求编号；自然语言确认由新 Run 从当前对话的有效待确认集合中匹配。若存在多个可能对象，不允许模型猜测，必须追问具体确认哪一项。
 
+自然语言确认统一通过 `confirmation.resolve/v1` 动作进入 Action Executor：
+
+```ts
+type ResolveConfirmationV1 = {
+  confirmationRef: string;
+  decision: "approve" | "reject" | "modify";
+  modifiedPayload?: unknown;
+};
+```
+
+`confirmationRef` 必须来自当前 Run 提供的待确认对象。`approve` 和 `reject` 不允许携带 `modifiedPayload`；`modify` 必须携带与原候选动作类型匹配的新载荷。PWA 确认按钮可以调用专门 HTTP 接口，但该接口必须转换为同一内部确认命令并复用完全相同的锁定、校验、幂等和审计服务。
+
 ### 16.3 过期和被取代
 
 确认请求可以因以下原因失效：
@@ -810,6 +823,8 @@ type SafeError = {
 
 如果最终回复生成失败，业务动作不会回滚。系统保存动作结果，并可使用服务端确定性模板给出简短回执，或稍后重试回复生成。
 
+确定性模板成功保存并送达时，Run 以 `completed` 结束，不进入 `failed_retryable`，避免整个 Run 被重新执行。`agent_runs.progress_summary_json` 记录 `fallback_template_used: true`、失败的最终模型调用及模板版本。若连模板消息也无法保存，才根据数据库错误进入相应失败状态。
+
 ### 18.3 确定性回退模板
 
 以下结果无需依赖模型也能安全表达：
@@ -820,6 +835,12 @@ type SafeError = {
 - “这项操作结果暂时无法确定，系统正在核对”。
 
 模板内容只使用服务端回执的安全摘要。
+
+### 18.4 流式输出边界
+
+`decide_next_step` 阶段产生的 `tool_requests` 和 `action_proposals` 是内部结构化数据，绝对不能以原始 Token 或 JSON 片段发送给客户端；PWA 在这些阶段只接收“正在查询”“正在处理”等状态事件。
+
+只有 `purpose = compose_final_response` 且顶层 Header 已确认是 `kind = final_response` 后，Runtime 才允许把 `message.text` 的自然语言内容通过 SSE `reply_chunk` 流式发送。流式期间仍需缓存完整文本并在结束时做最终 Schema、回执全覆盖和证据引用校验；校验失败或 Run 被取代时，已展示片段标记为失效，不保存为完整有效回复。
 
 ## 19. 循环、预算和停止条件
 
@@ -1129,6 +1150,7 @@ type ActionRegistration = {
 - 共同事件复合动作整组提交或整组回滚；
 - 关键事实与提醒创建必须确认；
 - 家庭公共知识必须有明确共享证据；
+- 自然语言与 PWA 按钮确认均通过同一 `confirmation.resolve` 业务服务；
 - 幂等重试只生成一个业务结果；
 - 目标版本冲突不静默覆盖；
 - Run 被取代后未开始动作不执行。
@@ -1139,7 +1161,10 @@ type ActionRegistration = {
 - 待确认候选不会作为正式事实；
 - 最终回复引用的证据和回执均存在；
 - 回复生成失败不重复执行动作；
-- 确定性模板只使用安全回执。
+- 确定性模板只使用安全回执并使 Run 以 `completed` 结束；
+- 工具和动作决策 JSON 不发送给客户端；
+- 只有确认顶层 `final_response` 后才允许自然语言流式输出；
+- 流式回复被取代或最终校验失败时标记为失效。
 
 ### 28.7 安全与隔离
 
