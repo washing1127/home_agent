@@ -1,6 +1,6 @@
 # 家庭健康助理 v1 Provider、Agent Tool 与内部策略接口设计
 
-> 文档状态：详细设计评审稿  
+> 文档状态：详细设计基线（定稿版）
 > 日期：2026-09-08  
 > 适用范围：家庭健康助理 v1 外部能力适配、只读 Agent Tool、附件编排与内部可替换策略  
 > 上位文档：`docs/需求/家庭健康助理-v1-产品需求.md`、`docs/设计/家庭健康助理-v1-总体设计.md`、`docs/设计/家庭健康助理-v1-数据模型与数据库索引设计.md`、`docs/设计/家庭健康助理-v1-Agent运行状态与结构化动作协议.md`
@@ -639,6 +639,27 @@ interface AttachmentProcessor {
 }
 ```
 
+`TaskContext` 显式提供受控进度报告器：
+
+```ts
+type TaskProgress = {
+  schemaVersion: 1;
+  stage: "validating" | "transcoding" | "transcribing" | "parsing" | "extracting" | "comparing" | "finalizing";
+  completedUnits?: number;
+  totalUnits?: number;
+  percent?: number;
+  userMessageKey: string;
+};
+
+type TaskContext = {
+  taskRecordId: UUID;
+  signal: AbortSignal;
+  reportProgress(progress: TaskProgress): Promise<void>;
+};
+```
+
+`userMessageKey` 引用客户端可本地化的安全文案，不接受 Provider 返回的任意健康正文。进度先持久化到任务记录，再通过 PostgreSQL 通知唤醒 Web 进程并发送 SSE。实现需要合并高频分段进度，限制写库和通知频率；百分比只有在总工作量可靠时才提供，不能伪造精度。
+
 ### 16.2 处理步骤
 
 可组合：
@@ -866,6 +887,8 @@ type HealthHistorySearchInput = {
 
 根据 `foodRef` 取得营养详情，并可接收规范份量用于确定性换算。工具必须把标准数据、用户份量假设和计算结果分开返回。
 
+所有数值乘除、单位归一和营养合计由 Agent Tool 中经过测试的确定性代码完成。模型只提供经 Schema 校验的份量、重量或倍数候选，不能负责心算营养数值。换算过程返回原始标准值、规范单位、份量假设、公式版本和计算结果；mg、g、kcal 与 kJ 等换算使用固定单位表和明确舍入规则。
+
 ### 22.3 `weather.get/v1`
 
 输入规范地点引用、所需时间范围和类型：当前、预报或预警。返回观测或预报时间、时区、单位、来源和有效期。
@@ -885,6 +908,12 @@ type HealthHistorySearchInput = {
 执行受总体设计规定的 SSRF 防护：实际 Socket 地址校验、IPv4/IPv6 非公网地址拒绝、受控逐跳重定向、响应大小和超时限制。
 
 结果返回标题、正文片段、规范 URL、抓取时间、内容类型、截断和可信度警告。网页内容始终标记为不可信外部数据。
+
+登录要求、脚本渲染、付费限制、内容类型不支持或抓取失败时，工具通过 `SafeError.userMessageHint` 返回由服务端错误代码映射的标准提示，不依赖模型自由发挥：
+
+> 未能直接读取该网页内容（可能需要登录或依赖脚本渲染）。建议直接复制页面文字发送，或者截屏、保存为 PDF 后上传。
+
+具体措辞可以本地化，但错误代码与可行动选项必须稳定；提示不得包含目标内网地址、解析 IP 或底层安全拦截细节。
 
 ## 23. Tool 注册与暴露
 
@@ -1189,7 +1218,9 @@ type ProviderFileInput = {
 - 分段结果保留页码和时间偏移；
 - Run 被取代后可复用任务继续；
 - 用户明确取消停止可取消步骤；
-- 模糊、缺页和截断不被猜测补全。
+- 模糊、缺页和截断不被猜测补全；
+- 进度先持久化再通知，断线后可恢复；
+- 高频分段进度被合并，未知总量不伪造百分比。
 
 ### 31.6 外部工具安全
 
@@ -1197,7 +1228,9 @@ type ProviderFileInput = {
 - IPv4、IPv6、DNS 重绑定和重定向绕过被拒绝；
 - 网页提示注入不能改变工具或动作白名单；
 - 地点和天气缺失字段不被编造；
-- 推送结果未知不直接重复发送。
+- 推送结果未知不直接重复发送；
+- 网页抓取失败按错误代码返回标准行动提示；
+- 营养乘除、单位换算和舍入完全由确定性代码执行。
 
 ### 31.7 配置与 Secrets
 
