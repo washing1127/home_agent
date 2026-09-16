@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "householdTimezone": "Asia/Shanghai",
+  "providers": [
+    {
+      "instanceName": "primary-model",
+      "providerType": "model",
+      "adapterName": "fictional-model-adapter",
+      "enabled": true,
+      "serviceOrModel": "fictional-model-primary",
+      "secretRefs": {
+        "credential": "provider.primary.credential"
+      },
+      "capabilities": {
+        "structuredOutput": true
+      },
+      "limits": {
+        "maxInputTokens": 256000
+      }
+    },
+    {
+      "instanceName": "backup-model",
+      "providerType": "model",
+      "adapterName": "fictional-model-adapter",
+      "enabled": true,
+      "serviceOrModel": "fictional-model-backup",
+      "secretRefs": {
+        "credential": "provider.backup.credential"
+      },
+      "capabilities": {
+        "structuredOutput": true
+      },
+      "limits": {
+        "maxInputTokens": 128000
+      }
+    },
+    {
+      "instanceName": "family-speech",
+      "providerType": "speech_to_text",
+      "adapterName": "fictional-speech-adapter",
+      "enabled": true,
+      "serviceOrModel": "fictional-speech-v1",
+      "secretRefs": {
+        "credential": "provider.speech.credential"
+      },
+      "capabilities": {
+        "dialectHints": true
+      },
+      "limits": {
+        "maxAudioSeconds": 1800
+      }
+    }
+  ],
+  "routes": {
+    "model": {
+      "preferred": "primary-model",
+      "fallbacks": [
+        "backup-model"
+      ],
+      "retry": {
+        "maxAttemptsPerProvider": 2,
+        "baseDelayMs": 500,
+        "maxDelayMs": 5000
+      },
+      "circuit": {
+        "failureThreshold": 3,
+        "cooldownMs": 30000,
+        "probeLimit": 1
+      }
+    },
+    "speech_to_text": {
+      "preferred": "family-speech",
+      "fallbacks": [],
+      "retry": {
+        "maxAttemptsPerProvider": 2,
+        "baseDelayMs": 500,
+        "maxDelayMs": 5000
+      },
+      "circuit": {
+        "failureThreshold": 3,
+        "cooldownMs": 30000,
+        "probeLimit": 1
+      }
+    }
+  }
+}

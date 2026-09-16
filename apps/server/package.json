@@ -7,10 +7,10 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@home-health/contracts": "workspace:*",
     "fastify": "^5.6.0"
   },
   "devDependencies": {
-    "@home-health/contracts": "workspace:*",
     "@home-health/domain": "workspace:*",
     "@home-health/application": "workspace:*",
     "@home-health/infrastructure": "workspace:*",

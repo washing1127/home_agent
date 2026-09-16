@@ -1,5 +1,15 @@
 import Fastify from 'fastify';
 
+export { loadApplicationConfig, parseApplicationConfig } from './bootstrap/config';
+export {
+  FileEnvironmentSecretResolver,
+  SecretValue,
+  type FileEnvironmentSecretResolverOptions,
+  type SecretName,
+  type SecretResolver,
+  type SecretSource,
+} from './bootstrap/secrets';
+
 export function buildServer() {
   const app = Fastify({ logger: false });
   app.get('/health', {

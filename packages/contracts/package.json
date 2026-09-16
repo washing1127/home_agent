@@ -5,5 +5,12 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run --root ../.. packages/contracts/test"
+  },
+  "dependencies": {
+    "@sinclair/typebox": "^0.34.0",
+    "ajv": "^8.20.0"
   }
 }
