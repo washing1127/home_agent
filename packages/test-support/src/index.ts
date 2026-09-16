@@ -1,2 +1,9 @@
-// 阶段 0：仅声明包入口；业务实现由后续阶段引入。
-export {};
+export {
+  closeTestDatabase,
+  createTestDatabase,
+  migrateTestDatabase,
+  resetTestDatabase,
+} from './postgres';
+export type { TestDatabaseConnection, TestDatabaseContext } from './postgres';
+export { validateTestDatabaseUrl } from './postgres';
+export { createFictionalHousehold, fixtureId } from './fixtures';

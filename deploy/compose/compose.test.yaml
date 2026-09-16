@@ -1,0 +1,18 @@
+name: home-health-database-test
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-docker.m.daocloud.io/library/postgres:17.7-bookworm}
+    environment:
+      POSTGRES_USER: home_health_test
+      POSTGRES_DB: home_health_test
+      POSTGRES_PASSWORD: home_health_test_only
+    ports:
+      - "127.0.0.1:${HOME_HEALTH_TEST_POSTGRES_PORT:-55432}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U home_health_test -d home_health_test]
+      interval: 2s
+      timeout: 3s
+      retries: 30

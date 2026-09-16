@@ -13,6 +13,7 @@
     ]
   },
   "include": [
+    "db/**/*.ts",
     "apps/**/*.ts",
     "apps/**/*.tsx",
     "packages/**/*.ts",
