@@ -118,19 +118,19 @@ v1 不承诺防御已经取得服务器 root 权限且同时取得离线备份�
 Android PWA
    │ HTTPS
    ▼
-反向代理 / TLS
-   │ 仅转发受控端口
+宿主机反向代理 / TLS
+   │ 仅转发到 Web 容器
    ▼
-Web 进程 ── PostgreSQL ── Worker 进程
-   │                         │
-   └────── 受控附件目录 ─────┘
+Docker Compose 内部网络
+├── Web 容器 ── PostgreSQL 容器 ── Worker 容器
+└──────────── 宿主机受控附件目录挂载 ────────────┘
 
 管理员 SSH 登录主机
    │
    ├─ 只读日志/状态
-   └─ 受控 Admin CLI → 同一业务服务 → PostgreSQL
+   └─ 同一应用镜像运行 Admin CLI → 业务服务 → PostgreSQL
 
-备份进程 → 本地加密 → 可替换异机目标
+宿主机备份任务 → pg_dump + 附件清单 → 本地加密 → 可替换异机目标
 ```
 
 公网只需要 HTTPS。PostgreSQL、Worker 控制、附件真实目录、CLI 和备份仓库管理端点不直接暴露到公网。
@@ -139,18 +139,18 @@ Web 进程 ── PostgreSQL ── Worker 进程
 
 ### 7.1 主机账户
 
-- Web 与 Worker 使用专用非登录系统账号，例如 `home-health-agent`；
-- 该账号不拥有 `sudo`，不能修改系统服务定义；
+- Docker 服务由受控部署账号管理；加入 Docker 管理组等同于获得接近 root 的主机控制权，只允许专门管理员账号使用；
+- Web 与 Worker 容器内部使用固定的非 root 应用用户，不拥有 `sudo`；
 - 管理员使用自己的 SSH 账号登录，再通过受控命令调用 CLI；
-- CLI 需要访问应用数据时由固定包装器切换到应用身份，不能接受任意命令拼接；
+- CLI 通过固定的 `docker compose run --rm` 包装命令使用同一应用镜像，不能接受任意镜像、挂载或命令拼接；
 - 备份进程只获得读取数据库导出区、附件和必要配置清单的权限，不读取不相关主机目录。
 
 ### 7.2 网络入口
 
 - 公网只开放 SSH 管理端口和 HTTPS；
-- PostgreSQL 只监听回环或受控 Unix Socket；
-- Web 应用只接受反向代理或本机受控连接；
-- Worker 不开放公网监听端口；
+- PostgreSQL 只在 Compose 内部网络监听，不向宿主公网发布端口；
+- Web 只把一个受控端口绑定到宿主回环地址或专用代理网络，由宿主机反向代理访问；
+- Worker 不发布任何入站端口；
 - 出站访问按 Provider、推送和备份需要配置，网页抓取另受 SSRF 防护；
 - 防火墙规则和反向代理配置纳入版本化运维配置，但不包含私钥。
 
@@ -175,6 +175,7 @@ Web 进程 ── PostgreSQL ── Worker 进程
 /opt/home-health-agent/             只读发布文件
 /etc/home-health-agent/             配置与 Secrets，严格权限
 /var/lib/home-health-agent/         永久数据
+  postgres/                         PostgreSQL 数据目录
   attachments/                      原始附件与派生文件
   backup-staging/                   临时恢复点目录
 /var/log/home-health-agent/         结构化日志（或交给 journald）
@@ -184,7 +185,7 @@ Web 进程 ── PostgreSQL ── Worker 进程
 
 ### 8.2 权限规则
 
-- 发布文件由部署账号写，运行账号只读；
+- Compose 和部署清单由部署账号写，容器运行时只读；
 - 配置文件只允许管理员和运行账号读取；
 - Secret 文件使用更严格权限，不允许同机普通用户读取；
 - 附件目录不能被 Web 服务器当作静态目录直接发布；
@@ -194,7 +195,18 @@ Web 进程 ── PostgreSQL ── Worker 进程
 
 ### 8.3 进程隔离
 
-进程管理器为 Web、Worker 和备份任务设置独立启动项、环境文件、重启策略和资源限制。Worker 资源耗尽不应直接阻止 Web 返回“消息已保存”和状态查询。
+Docker Compose 为 Web、Worker 和 PostgreSQL 设置独立服务、健康检查、重启策略和资源限制。Worker 资源耗尽不应直接阻止 Web 返回“消息已保存”和状态查询。宿主机 restic 备份使用独立定时器和权限。
+
+### 8.4 容器安全
+
+- Web 与 Worker 使用同一个带不可变版本标签的应用镜像和不同启动命令；
+- 使用多阶段构建，生产镜像不包含编译缓存、测试文件和开发依赖；
+- 容器使用非 root 用户，根文件系统尽可能只读；
+- 只为临时目录和明确持久目录提供所需写权限；
+- 设置 `no-new-privileges`，移除不必要 Linux capabilities，不挂载 Docker Socket；
+- 配置、Secrets 和持久数据使用明确宿主路径挂载，Secrets 默认只读；
+- 不使用不受控 `latest` 标签，发布和回滚都记录镜像摘要；
+- 不把 PostgreSQL 数据放在匿名卷或容器可写层中。
 
 ## 9. 数据库权限
 
@@ -212,7 +224,7 @@ v1 Web 与 Worker可以共享应用数据库角色，以保持部署简单；应
 
 ### 9.2 连接
 
-- 优先使用本机 Unix Socket 或回环 TLS；
+- 应用通过 Compose 内部服务名访问 PostgreSQL，数据库端口不发布到公网；
 - 密码不写入命令历史；
 - 连接串不进入普通日志和错误响应；
 - 设置连接数、语句超时和空闲事务超时；
@@ -379,9 +391,11 @@ interface SecretResolver {
 
 ### 16.1 运行方式
 
-Admin CLI 是模块化单体中的本地入口。管理员通过 SSH 进入受控终端后运行，它加载同一份配置、SecretResolver、Kysely 数据库连接和应用服务，直接调用业务服务。
+Admin CLI 是模块化单体中的本地入口。管理员通过 SSH 进入受控终端后，以 `docker compose run --rm` 使用与 Web、Worker 相同版本的应用镜像。CLI 加载同一份只读配置、SecretResolver、Kysely 数据库连接和应用服务，直接调用业务服务。
 
 v1 不为 CLI 建设内部 HTTP API，不开放远程管理端口。
+
+CLI 包装脚本固定 Compose 项目、镜像、网络和挂载，不允许把用户参数解释为额外 Docker 选项。高风险命令仍执行应用层确认和审计，容器隔离不能替代业务规则。
 
 ### 16.2 管理员身份
 
@@ -612,6 +626,8 @@ interface BackupRepository {
 v1 推荐使用 **restic** 作为 `BackupRepository` 的基础实现。restic 是成熟的加密增量备份工具，支持多种存储后端；系统通过固定参数和受控环境调用它，不解析任意 Shell 字符串。
 
 选择 restic 不等于固定云供应商。更换 S3 兼容服务、SFTP、NAS 或其他受支持目标时，只调整备份目标配置与凭据；如果以后更换备份工具，也通过同一内部边界迁移。
+
+v1 默认从宿主机运行 restic 和备份编排：通过受控命令调用 PostgreSQL 容器中的 `pg_dump` 或匹配版本的宿主工具，并直接读取宿主附件目录。这样备份不依赖应用容器可写层；以后如改为专用备份容器，仍必须保持相同权限、围栏和清单协议。
 
 ### 22.3 目标要求
 
@@ -1008,14 +1024,19 @@ type RestoreExerciseStatus =
 - 验证磁盘余量；
 - 记录应用、迁移和依赖版本；
 - 不在发布脚本中输出环境变量。
+- 校验 Compose 文件最终展开结果不含明文 Secret，镜像摘要、挂载路径、非 root 用户和健康检查符合决策记录；
 
 ### 40.2 迁移顺序
 
 数据库迁移由单独迁移角色执行。先采用向后兼容的 Schema 变化，再部署代码，最后在确认无旧任务依赖后清理旧字段或处理器。Web、Worker 和 CLI 启动时拒绝不兼容迁移版本。
 
+迁移使用同一应用镜像的专用一次性命令执行，不在 Web 或 Worker 每次启动时并发自动迁移。升级顺序为：创建恢复点、拉取固定镜像、运行迁移预检和迁移、启动新容器、健康检查；成功后才清理旧镜像。
+
 ### 40.3 回滚
 
 代码回滚不自动执行破坏性数据库降级。若新版本已写入新格式，按迁移设计提供兼容读取或前向修复；重大迁移前通过恢复点保障灾难恢复。
+
+Compose 回滚切换到上一已验证镜像摘要，继续复用同一持久数据目录。禁止用删除卷或清空目录实现回滚。
 
 ## 41. 安全测试基线
 
@@ -1052,6 +1073,16 @@ type RestoreExerciseStatus =
 - 输入文件和输出权限受控；
 - 非管理员系统账号不能运行修改命令；
 - `--json` 契约稳定且不含敏感正文。
+
+### 41.5 容器与 Compose
+
+- Web 与 Worker 镜像内容一致、启动命令不同；
+- 容器以非 root 用户运行且不挂载 Docker Socket；
+- PostgreSQL、Worker 不发布公网端口；
+- 删除并重建 Web/Worker 容器后，消息和附件仍存在；
+- 删除应用容器不会删除 PostgreSQL 和附件宿主持久目录；
+- Secrets 不出现在镜像层、Compose 展开输出和容器日志；
+- 健康检查、优雅停止和 Worker 任务恢复通过故障演练。
 
 ## 42. 备份测试基线
 
@@ -1101,6 +1132,7 @@ type RestoreExerciseStatus =
 
 - 域名、HTTPS、证书续期和防火墙已验证；
 - 专用系统账号和目录权限已验证；
+- Docker Compose 服务、内部网络、非 root 用户、持久挂载和镜像摘要已验证；
 - PostgreSQL 不暴露公网，角色权限符合设计；
 - 所有启用 Provider 的 Secret 可读取且不在仓库；
 - 邀请、设备撤销、CSRF 和速率限制测试通过；
@@ -1130,6 +1162,8 @@ type RestoreExerciseStatus =
 ## 46. 设计结论
 
 家庭健康助理 v1 以单机克制方式保护家庭数据：公网只开放 HTTPS，Web 与 Worker 使用受限系统身份，PostgreSQL 和附件目录不直接暴露，浏览器身份由可撤销设备会话确定。Secrets 与普通配置分离，Provider 和备份目标均可替换。
+
+默认部署载体为 Docker Compose：Web 与 Worker 共用不可变应用镜像，PostgreSQL 使用内部服务，生产数据全部落在宿主机受控持久目录；宿主机现有反向代理负责 HTTPS，restic 默认由宿主机定时执行。v1 不采用 Kubernetes。
 
 管理员通过本地 CLI 运维。CLI 与 PWA、Agent Action Executor 复用同一业务服务，修改操作必须明确目标、通过业务校验、具备防重复保护并留下审计；手写 SQL 不作为常规修改方式。
 
