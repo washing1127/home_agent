@@ -17,3 +17,10 @@ logs/
 node_modules/
 dist/
 coverage/
+
+# Local tooling and test output
+.pnpm-store/
+playwright-report/
+test-results/
+*.tsbuildinfo
+.worktrees/

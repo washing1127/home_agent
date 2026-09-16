@@ -1,0 +1,92 @@
+# Local development only. Create controlled bind directories and the password file
+# before starting; scripts/verify-container.sh prepares an isolated test instance.
+name: home-health-dev
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+x-app: &app
+  image: ${HOME_HEALTH_IMAGE:-home-health-agent:dev}
+  user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+  read_only: true
+  init: true
+  cpus: 1.0
+  mem_limit: 512m
+  pids_limit: 128
+  logging: *logging
+  tmpfs:
+    - /tmp:size=16m,mode=1777
+  volumes:
+    - type: bind
+      source: ${HOME_HEALTH_DATA_DIR:-../../data/dev}/attachments
+      target: /app/data/attachments
+      bind: { create_host_path: false }
+    - type: bind
+      source: ${HOME_HEALTH_DATA_DIR:-../../data/dev}/backups
+      target: /app/data/backups
+      bind: { create_host_path: false }
+    - type: bind
+      source: ${HOME_HEALTH_DATA_DIR:-../../data/dev}/config
+      target: /app/config
+      read_only: true
+      bind: { create_host_path: false }
+  secrets:
+    - postgres_password
+  networks: [backend]
+  stop_grace_period: 10s
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+services:
+  web:
+    <<: *app
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    command: [node, dist/server/web.js]
+    ports:
+      - "127.0.0.1:${HOME_HEALTH_WEB_PORT:-3000}:3000"
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/health').then(async r=>{if(!r.ok||(await r.json()).status!=='ok')process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      postgres: { condition: service_healthy }
+  worker:
+    <<: *app
+    command: [node, dist/server/worker.js]
+    depends_on:
+      postgres: { condition: service_healthy }
+  postgres:
+    image: ${POSTGRES_IMAGE:-docker.m.daocloud.io/library/postgres:17.7-bookworm}
+    cpus: 1.0
+    mem_limit: 512m
+    pids_limit: 128
+    logging: *logging
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    environment:
+      POSTGRES_USER: home_health_test
+      POSTGRES_DB: home_health_test
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - type: bind
+        source: ${HOME_HEALTH_DATA_DIR:-../../data/dev}/postgres
+        target: /var/lib/postgresql/data
+        bind: { create_host_path: false }
+    secrets:
+      - postgres_password
+    networks: [backend]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U home_health_test -d home_health_test]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    stop_grace_period: 30s
+secrets:
+  postgres_password:
+    file: ${HOME_HEALTH_DATA_DIR:-../../data/dev}/secrets/postgres_password
+networks:
+  backend:
+    driver: bridge

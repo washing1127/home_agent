@@ -1,0 +1,20 @@
+ARG NODE_IMAGE=docker.m.daocloud.io/library/node:24.13.0-bookworm-slim
+FROM ${NODE_IMAGE} AS build
+WORKDIR /workspace
+RUN corepack enable && corepack prepare pnpm@10.4.1 --activate
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json tsconfig.json ./
+COPY apps ./apps
+COPY packages ./packages
+COPY scripts ./scripts
+RUN pnpm install --frozen-lockfile && pnpm build
+
+FROM ${NODE_IMAGE} AS runtime
+ENV NODE_ENV=production
+WORKDIR /app
+RUN printf '{"type":"module"}\n' > package.json
+COPY --from=build --chown=node:node /workspace/dist/server ./dist/server
+COPY --from=build --chown=node:node /workspace/apps/pwa/dist ./public
+USER node
+EXPOSE 3000
+STOPSIGNAL SIGTERM
+CMD ["node", "dist/server/web.js"]
