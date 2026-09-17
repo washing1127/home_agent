@@ -1,2 +1,9 @@
-// 阶段 0：仅声明包入口；业务实现由后续阶段引入。
-export {};
+export * from './members/service';
+export * from './messages/ingress';
+export * from './health-events/service';
+export * from './memories/service';
+export * from './reminders/service';
+export * from './confirmations/service';
+export type { ActorContext } from '../../domain/src';
+export type { BusinessCommand, ServiceDependencies, TrustedAuthorization } from './ports/context';
+export type { Repositories, UnitOfWork } from './ports/repositories';
