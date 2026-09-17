@@ -28,8 +28,29 @@ compose=(docker compose --project-name "$project" --file "$repo_root/deploy/comp
 umask 077
 mkdir -p "$HOME_HEALTH_DATA_DIR"/{postgres,attachments,backups,config,secrets}
 # Node is already required for the workspace; no password appears in args or logs.
-node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))" > "$HOME_HEALTH_DATA_DIR/secrets/postgres_password"
-printf '{}\n' > "$HOME_HEALTH_DATA_DIR/config/application.json"
+synthetic_password="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))")"
+printf '%s' "$synthetic_password" > "$HOME_HEALTH_DATA_DIR/secrets/postgres_password"
+printf 'postgresql://home_health_test:%s@postgres:5432/home_health_test' "$synthetic_password" > "$HOME_HEALTH_DATA_DIR/secrets/database_url"
+node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('base64url'))" > "$HOME_HEALTH_DATA_DIR/secrets/auth_rotation_secret"
+cat > "$HOME_HEALTH_DATA_DIR/config/application.json" <<'JSON'
+{
+  "schemaVersion": 1,
+  "householdTimezone": "Asia/Shanghai",
+  "databaseUrlSecretRef": "database.connection.url",
+  "httpAuth": {
+    "allowedOrigins": ["https://health.example.invalid"],
+    "sessionTtlSeconds": 7776000,
+    "rotationWindowSeconds": 604800,
+    "rotationOverlapSeconds": 300,
+    "lastSeenThrottleSeconds": 300,
+    "previewRateLimitPerMinute": 30,
+    "redeemRateLimitPerMinute": 10,
+    "rotationSecretRef": "auth.rotation.secret"
+  },
+  "providers": [],
+  "routes": {}
+}
+JSON
 cleanup() {
   result=$?
   trap - EXIT

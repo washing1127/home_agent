@@ -4,6 +4,7 @@ import type { DatabaseSchema } from './schema';
 import { createRepositories } from './repositories';
 import { insert } from './repositories/base';
 import { createUnitOfWork } from './transaction';
+import { createAuthStore } from './auth-store';
 
 /** Internal connection factory. Never handed to application code or Agent Core. */
 export function createKysely(connectionString: string): Kysely<DatabaseSchema> {
@@ -17,6 +18,7 @@ export function createDatabase(connectionString: string) {
     households: { create: (input: Parameters<typeof insert<'households'>>[3]) => insert(db, 'households', null, input) },
     repositories: createRepositories(db),
     unitOfWork: createUnitOfWork(db),
+    auth: createAuthStore(db),
     close: () => db.destroy(),
   };
 }

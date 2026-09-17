@@ -5,3 +5,4 @@ export type { Repositories } from './database/repositories';
 export type { Page, PageOptions } from './database/repositories/base';
 export { v7 as newDatabaseId } from 'uuid';
 export type * from './database/repositories/records';
+export type { AuthStore } from './database/auth-store';

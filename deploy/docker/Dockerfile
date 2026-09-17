@@ -5,6 +5,7 @@ RUN corepack enable && corepack prepare pnpm@10.4.1 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json tsconfig.json ./
 COPY apps ./apps
 COPY packages ./packages
+COPY config ./config
 COPY scripts ./scripts
 RUN pnpm install --frozen-lockfile && pnpm build
 

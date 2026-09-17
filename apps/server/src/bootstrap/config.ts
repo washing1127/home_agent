@@ -55,6 +55,15 @@ function validateHouseholdTimezone(timezone: string): void {
   }
 }
 
+function validateHttpAuth(config: ApplicationConfig): void {
+  if (config.httpAuth.rotationWindowSeconds >= config.httpAuth.sessionTtlSeconds) throw configError('The session rotation window must be shorter than the session TTL.');
+  if (config.httpAuth.rotationOverlapSeconds >= config.httpAuth.rotationWindowSeconds) throw configError('The rotation overlap must be shorter than the rotation window.');
+  for (const origin of config.httpAuth.allowedOrigins) {
+    const url = new URL(origin);
+    if (url.origin !== origin || url.username || url.password || url.search || url.hash) throw configError('Allowed origins must be exact HTTPS origins without paths or credentials.');
+  }
+}
+
 export function parseApplicationConfig(raw: string): ApplicationConfig {
   let value: unknown;
   try {
@@ -70,6 +79,7 @@ export function parseApplicationConfig(raw: string): ApplicationConfig {
     throw configError('Application configuration failed runtime validation.', error);
   }
   validateHouseholdTimezone(config.householdTimezone);
+  validateHttpAuth(config);
   validateProviderRoutes(config);
   return config;
 }

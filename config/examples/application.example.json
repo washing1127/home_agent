@@ -1,6 +1,17 @@
 {
   "schemaVersion": 1,
   "householdTimezone": "Asia/Shanghai",
+  "databaseUrlSecretRef": "database.connection.url",
+  "httpAuth": {
+    "allowedOrigins": ["https://health.example.invalid"],
+    "sessionTtlSeconds": 7776000,
+    "rotationWindowSeconds": 604800,
+    "rotationOverlapSeconds": 300,
+    "lastSeenThrottleSeconds": 300,
+    "previewRateLimitPerMinute": 30,
+    "redeemRateLimitPerMinute": 10,
+    "rotationSecretRef": "auth.rotation.secret"
+  },
   "providers": [
     {
       "instanceName": "primary-model",

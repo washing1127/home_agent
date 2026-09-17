@@ -8,6 +8,9 @@
 !apps/**
 !packages/
 !packages/**
+!config/
+!config/schema/
+!config/schema/**
 !scripts/
 !scripts/**
 !deploy/

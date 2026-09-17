@@ -9,6 +9,8 @@ function providerRouteConfig(fallbacks: string[]) {
   return {
     schemaVersion: APPLICATION_CONFIG_SCHEMA_VERSION,
     householdTimezone: 'Asia/Shanghai',
+    databaseUrlSecretRef: 'database.connection.url',
+    httpAuth: { allowedOrigins:['https://health.example.invalid'],sessionTtlSeconds:7776000,rotationWindowSeconds:604800,rotationOverlapSeconds:300,lastSeenThrottleSeconds:300,previewRateLimitPerMinute:30,redeemRateLimitPerMinute:10,rotationSecretRef:'auth.rotation.secret' },
     providers: [
       {
         instanceName: 'primary-model',
@@ -129,6 +131,8 @@ describe('application configuration', () => {
     expect(parseApplicationConfig(JSON.stringify({
       schemaVersion: APPLICATION_CONFIG_SCHEMA_VERSION,
       householdTimezone: 'Etc/GMT+8',
+      databaseUrlSecretRef: 'database.connection.url',
+      httpAuth: { allowedOrigins:['https://health.example.invalid'],sessionTtlSeconds:7776000,rotationWindowSeconds:604800,rotationOverlapSeconds:300,lastSeenThrottleSeconds:300,previewRateLimitPerMinute:30,redeemRateLimitPerMinute:10,rotationSecretRef:'auth.rotation.secret' },
       providers: [],
       routes: {},
     })).householdTimezone).toBe('Etc/GMT+8');
@@ -138,6 +142,8 @@ describe('application configuration', () => {
     const config = {
       schemaVersion: APPLICATION_CONFIG_SCHEMA_VERSION,
       householdTimezone: 'Asia/Shanghai',
+      databaseUrlSecretRef: 'database.connection.url',
+      httpAuth: { allowedOrigins:['https://health.example.invalid'],sessionTtlSeconds:7776000,rotationWindowSeconds:604800,rotationOverlapSeconds:300,lastSeenThrottleSeconds:300,previewRateLimitPerMinute:30,redeemRateLimitPerMinute:10,rotationSecretRef:'auth.rotation.secret' },
       providers: [{
         instanceName: 'primary-model',
         providerType: 'model',

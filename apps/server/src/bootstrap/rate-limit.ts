@@ -1,0 +1,2 @@
+import { SafeError } from '@home-health/contracts';
+export function createRateLimiter(limit:number,windowMs:number,now:()=>number=Date.now){const entries=new Map<string,{count:number;reset:number}>();return (key:string)=>{const time=now();let e=entries.get(key);if(!e||e.reset<=time){e={count:0,reset:time+windowMs};entries.set(key,e);}if(++e.count>limit)throw new SafeError({code:'RATE_LIMITED',category:'permission',retryable:true,retryAfterMs:e.reset-time,userMessage:'请求过于频繁，请稍后再试。'});};}

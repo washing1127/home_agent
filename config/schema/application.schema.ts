@@ -4,6 +4,7 @@ import {
   APPLICATION_CONFIG_SCHEMA_VERSION,
   ProviderInstanceConfigSchema,
   SafeIdentifierSchema,
+  SecretNameSchema,
   StrictObject,
 } from '../../packages/contracts/src/index';
 
@@ -37,8 +38,19 @@ export const ProviderRoutesSchema = StrictObject({
 export const ApplicationConfigSchema = StrictObject({
   schemaVersion: Type.Literal(APPLICATION_CONFIG_SCHEMA_VERSION),
   householdTimezone: Type.String({ minLength: 1, maxLength: 64 }),
+  databaseUrlSecretRef: SecretNameSchema,
   providers: Type.Array(ProviderInstanceConfigSchema, { maxItems: 64 }),
   routes: ProviderRoutesSchema,
+  httpAuth: StrictObject({
+    allowedOrigins: Type.Array(Type.String({ format: 'https-url', maxLength: 2048 }), { minItems: 1, maxItems: 8, uniqueItems: true }),
+    sessionTtlSeconds: Type.Integer({ minimum: 3600, maximum: 31_536_000 }),
+    rotationWindowSeconds: Type.Integer({ minimum: 60, maximum: 2_592_000 }),
+    rotationOverlapSeconds: Type.Integer({ minimum: 10, maximum: 3600 }),
+    lastSeenThrottleSeconds: Type.Integer({ minimum: 10, maximum: 86_400 }),
+    previewRateLimitPerMinute: Type.Integer({ minimum: 1, maximum: 1000 }),
+    redeemRateLimitPerMinute: Type.Integer({ minimum: 1, maximum: 100 }),
+    rotationSecretRef: SecretNameSchema,
+  }),
 });
 
 export type ApplicationConfig = Static<typeof ApplicationConfigSchema>;
