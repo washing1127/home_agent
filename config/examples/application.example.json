@@ -2,6 +2,13 @@
   "schemaVersion": 1,
   "householdTimezone": "Asia/Shanghai",
   "databaseUrlSecretRef": "database.connection.url",
+  "attachments": {
+    "storageRoot": "/data/attachments",
+    "maxBytes": 26214400,
+    "uploadRateLimitPerMinute": 30,
+    "messageRateLimitPerMinute": 60,
+    "allowedMediaTypes": ["audio/webm", "audio/mp4", "image/jpeg", "image/png", "image/webp", "application/pdf"]
+  },
   "httpAuth": {
     "allowedOrigins": ["https://health.example.invalid"],
     "sessionTtlSeconds": 7776000,

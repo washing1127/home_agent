@@ -7,7 +7,15 @@ import {
   MAX_SHORT_STRING_LENGTH,
   SafeIdentifierSchema,
   StrictObject,
+  UUIDSchema,
 } from './common';
+
+export const SubmitMessageRequestSchema = StrictObject({
+  schemaVersion: Type.Literal(API_SCHEMA_VERSION),
+  clientMessageKey: SafeIdentifierSchema,
+  text: Type.Optional(Type.String({ minLength: 1, maxLength: 16000 })),
+  attachmentIds: Type.Optional(Type.Array(UUIDSchema, { minItems: 1, maxItems: 10, uniqueItems: true })),
+});
 
 export const ApiErrorCodeSchema = Type.Union([
   Type.Literal('VALIDATION_ERROR'),

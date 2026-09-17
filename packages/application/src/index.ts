@@ -7,3 +7,6 @@ export * from './confirmations/service';
 export type { ActorContext } from '../../domain/src';
 export type { BusinessCommand, ServiceDependencies, TrustedAuthorization } from './ports/context';
 export type { Repositories, UnitOfWork } from './ports/repositories';
+export * from './attachments/object-storage';
+export * from './attachments/attachment-service';
+export * from './messages/reliable-ingress';

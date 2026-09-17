@@ -36,6 +36,12 @@ export function TaskEnvelopeSchema<T extends TSchema>(payload: T) {
     trace: TaskTraceSchema,
   });
 }
+export const AgentRunTaskPayloadSchema = StrictObject({ runId: UUIDSchema, messageId: UUIDSchema, processingVersion: Type.String({ pattern: '^[1-9][0-9]*$' }) });
+export const AgentRunTaskEnvelopeSchema = StrictObject({
+  protocol: Type.Literal(TASK_PROTOCOL), taskName: Type.Literal('agent.run'), schemaVersion: Type.Literal(TASK_SCHEMA_VERSION),
+  taskRecordId: UUIDSchema, householdId: UUIDSchema, payload: AgentRunTaskPayloadSchema, createdAt: InstantSchema,
+  configSnapshotId: SafeIdentifierSchema, trace: TaskTraceSchema,
+});
 
 export function TaskResultSchema<T extends TSchema>(value: T) {
   return Type.Union([

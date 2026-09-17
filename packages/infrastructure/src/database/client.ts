@@ -5,6 +5,7 @@ import { createRepositories } from './repositories';
 import { insert } from './repositories/base';
 import { createUnitOfWork } from './transaction';
 import { createAuthStore } from './auth-store';
+import { createAttachmentStore, createReliableMessageStore } from './ingress-store';
 
 /** Internal connection factory. Never handed to application code or Agent Core. */
 export function createKysely(connectionString: string): Kysely<DatabaseSchema> {
@@ -19,6 +20,8 @@ export function createDatabase(connectionString: string) {
     repositories: createRepositories(db),
     unitOfWork: createUnitOfWork(db),
     auth: createAuthStore(db),
+    attachmentStore: createAttachmentStore(db),
+    messageStore: createReliableMessageStore(db),
     close: () => db.destroy(),
   };
 }

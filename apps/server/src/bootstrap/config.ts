@@ -64,6 +64,10 @@ function validateHttpAuth(config: ApplicationConfig): void {
   }
 }
 
+function validateAttachments(config: ApplicationConfig): void {
+  if (config.attachments && !config.attachments.storageRoot.startsWith('/')) throw configError('The attachment storage root must be an absolute path.');
+}
+
 export function parseApplicationConfig(raw: string): ApplicationConfig {
   let value: unknown;
   try {
@@ -80,6 +84,7 @@ export function parseApplicationConfig(raw: string): ApplicationConfig {
   }
   validateHouseholdTimezone(config.householdTimezone);
   validateHttpAuth(config);
+  validateAttachments(config);
   validateProviderRoutes(config);
   return config;
 }

@@ -1,0 +1,10 @@
+import { describe,expect,it,vi } from 'vitest';
+import { createAttachmentService } from '../src/attachments/attachment-service';
+const identity={householdId:'h',operatorMemberId:'m',sessionId:'s'};
+async function* body(){yield Buffer.from('%PDF-1.7 fictional');}
+describe('AttachmentService',()=>{
+ it('returns the original attachment for an identical client key retry',async()=>{const existing={id:'a',clientAttachmentKey:'key',fileName:'safe.pdf',mediaType:'application/pdf',sizeBytes:19,sha256:'hash'};const service=createAttachmentService({storage:{store:vi.fn(async()=>({storageKey:'x',sizeBytes:19,sha256:'hash',detectedMediaType:'application/pdf'})),remove:vi.fn()},store:{findByClientKey:vi.fn(async()=>existing),create:vi.fn()}});await expect(service.upload(identity,{clientAttachmentKey:'key',fileName:'safe.pdf',declaredMediaType:'application/pdf',body:body()})).resolves.toEqual(existing);});
+ it('rejects a retry whose bytes differ',async()=>{const service=createAttachmentService({storage:{store:vi.fn(async()=>({storageKey:'y',sizeBytes:20,sha256:'other',detectedMediaType:'application/pdf'})),remove:vi.fn()},store:{findByClientKey:vi.fn(async()=>({id:'a',clientAttachmentKey:'key',fileName:'safe.pdf',mediaType:'application/pdf',sizeBytes:19,sha256:'hash'})),create:vi.fn()}});await expect(service.upload(identity,{clientAttachmentKey:'key',fileName:'safe.pdf',declaredMediaType:'application/pdf',body:body()})).rejects.toMatchObject({code:'IDEMPOTENCY_CONFLICT'});});
+ it('retains a newly published orphan when database registration fails so concurrent shared hashes stay safe',async()=>{const remove=vi.fn(async()=>undefined),service=createAttachmentService({storage:{store:vi.fn(async()=>({storageKey:'sha256/aa/test',sizeBytes:19,sha256:'hash',detectedMediaType:'application/pdf',published:true})),remove},store:{findByClientKey:vi.fn(async()=>undefined),create:vi.fn(async()=>{throw new Error('db failure');})}});await expect(service.upload(identity,{clientAttachmentKey:'key',fileName:'safe.pdf',declaredMediaType:'application/pdf',body:body()})).rejects.toMatchObject({code:'INTERNAL_ERROR'});expect(remove).not.toHaveBeenCalled();});
+
+});
