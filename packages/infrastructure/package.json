@@ -8,8 +8,10 @@
     "./migrations": "./src/database/migration-entrypoint.ts"
   },
   "dependencies": {
+    "@home-health/application": "workspace:*",
     "kysely": "^0.29.6",
     "pg": "^8.23.0",
+    "pg-boss": "^12.0.0",
     "uuid": "^14.0.2"
   },
   "devDependencies": {

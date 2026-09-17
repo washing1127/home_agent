@@ -15,6 +15,8 @@ import * as m0011 from '../../../../db/migrations/0011_sources';
 import * as m0012 from '../../../../db/migrations/0012_constraints_indexes';
 import * as m0013 from '../../../../db/migrations/0013_summary_revision_integrity';
 import * as m0014 from '../../../../db/migrations/0014_run_status_and_push_device_integrity';
+import * as m0015 from '../../../../db/migrations/0015_task_runtime';
+import * as m0016 from '../../../../db/migrations/0016_task_publication_claim';
 export async function migrateDatabase(database: Kysely<DatabaseSchema>): Promise<void> {
   const migrator = new Migrator({ db: database, provider: { async getMigrations() { return {
     '0001_extensions': m0001,
@@ -31,6 +33,8 @@ export async function migrateDatabase(database: Kysely<DatabaseSchema>): Promise
     '0012_constraints_indexes': m0012,
     '0013_summary_revision_integrity': m0013,
     '0014_run_status_and_push_device_integrity': m0014,
+    '0015_task_runtime': m0015,
+    '0016_task_publication_claim': m0016,
   }; } } });
   const result = await migrator.migrateToLatest();
   if (result.error) throw result.error;

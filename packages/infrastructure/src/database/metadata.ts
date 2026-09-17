@@ -2,6 +2,9 @@ import { AGENT_RUN_STATUSES } from './run-status';
 
 /** Runtime descriptors for the PostgreSQL boundary. Keep aligned with migrations and schema.ts. */
 export const tableMetadata = {
+  "task_attempts": {
+    "id":{"type":"uuid","nullable":false,"default":false}, "household_id":{"type":"uuid","nullable":false,"default":false}, "task_record_id":{"type":"uuid","nullable":false,"default":false}, "attempt_no":{"type":"integer","nullable":false,"default":false}, "lease_version":{"type":"integer","nullable":false,"default":false}, "worker_id":{"type":"text","nullable":false,"default":false}, "status":{"type":"text","nullable":false,"default":false}, "started_at":{"type":"timestamptz","nullable":false,"default":true}, "heartbeat_at":{"type":"timestamptz","nullable":false,"default":true}, "finished_at":{"type":"timestamptz","nullable":true,"default":false}, "error_category":{"type":"text","nullable":true,"default":false}
+  },
   "households": {
     "id": {"type": "uuid", "nullable": false, "default": false},
     "name": {"type": "text", "nullable": false, "default": false},
@@ -678,13 +681,23 @@ export const tableMetadata = {
     "target_type": {"type": "text", "nullable": false, "default": false},
     "target_id": {"type": "uuid", "nullable": false, "default": false},
     "idempotency_key": {"type": "text", "nullable": false, "default": false},
-    "status": {"type": "text", "nullable": false, "default": false, "values": ["pending_publish", "queued", "running", "waiting_retry", "waiting_reconciliation", "succeeded", "failed_terminal", "cancelled", "superseded"]},
+    "status": {"type": "text", "nullable": false, "default": false, "values": ["pending_publish", "publishing", "queued", "running", "waiting_retry", "waiting_reconciliation", "succeeded", "failed_terminal", "cancelled", "superseded"]},
     "boss_job_id": {"type": "uuid", "nullable": true, "default": false},
     "attempt_count": {"type": "integer", "nullable": false, "default": true},
     "scheduled_at": {"type": "timestamptz", "nullable": false, "default": true},
     "started_at": {"type": "timestamptz", "nullable": true, "default": false},
     "finished_at": {"type": "timestamptz", "nullable": true, "default": false},
     "error_category": {"type": "text", "nullable": true, "default": false},
+    "progress_summary_json": {"type":"jsonb","nullable":true,"default":false},
+    "cancellation_requested_at": {"type":"timestamptz","nullable":true,"default":false},
+    "lease_worker_id": {"type":"text","nullable":true,"default":false},
+    "lease_version": {"type":"integer","nullable":false,"default":true},
+    "lease_expires_at": {"type":"timestamptz","nullable":true,"default":false},
+    "request_fingerprint": {"type":"text","nullable":true,"default":false},
+    "result_summary_json": {"type":"jsonb","nullable":true,"default":false},
+    "updated_at": {"type":"timestamptz","nullable":false,"default":true},
+    "publish_claim_id":{"type":"uuid","nullable":true,"default":false},
+    "publish_claimed_at":{"type":"timestamptz","nullable":true,"default":false},
     "created_at": {"type": "timestamptz", "nullable": false, "default": true},
   },
   "idempotency_records": {

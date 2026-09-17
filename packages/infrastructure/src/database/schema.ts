@@ -733,15 +733,27 @@ export interface TaskRecordsTable {
   target_type: string;
   target_id: string;
   idempotency_key: string;
-  status: 'pending_publish' | 'queued' | 'running' | 'waiting_retry' | 'waiting_reconciliation' | 'succeeded' | 'failed_terminal' | 'cancelled' | 'superseded';
+  status: 'pending_publish' | 'publishing' | 'queued' | 'running' | 'waiting_retry' | 'waiting_reconciliation' | 'succeeded' | 'failed_terminal' | 'cancelled' | 'superseded';
   boss_job_id: string | null;
   attempt_count: Generated<number>;
   scheduled_at: Generated<Date>;
   started_at: Timestamp | null;
   finished_at: Timestamp | null;
   error_category: string | null;
+  progress_summary_json: JsonValue | null;
+  cancellation_requested_at: Timestamp | null;
+  lease_worker_id: string | null;
+  lease_version: Generated<number>;
+  lease_expires_at: Timestamp | null;
+  request_fingerprint: string | null;
+  result_summary_json: JsonValue | null;
+  updated_at: Generated<Date>;
+  publish_claim_id: string | null;
+  publish_claimed_at: Timestamp | null;
   created_at: Generated<Date>;
 }
+
+export interface TaskAttemptsTable { id:string; household_id:string; task_record_id:string; attempt_no:number; lease_version:number; worker_id:string; status:'running'|'succeeded'|'retryable_failure'|'terminal_failure'|'cancelled'|'superseded'|'stale'; started_at:Generated<Date>; heartbeat_at:Generated<Date>; finished_at:Timestamp|null; error_category:string|null; }
 
 export interface IdempotencyRecordsTable {
   id: string;
@@ -924,6 +936,7 @@ export interface DatabaseSchema {
   summary_members: SummaryMembersTable;
   summary_dependencies: SummaryDependenciesTable;
   task_records: TaskRecordsTable;
+  task_attempts: TaskAttemptsTable;
   idempotency_records: IdempotencyRecordsTable;
   audit_events: AuditEventsTable;
   daily_member_activity: DailyMemberActivityTable;

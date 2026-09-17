@@ -7,3 +7,6 @@ export { v7 as newDatabaseId } from 'uuid';
 export type * from './database/repositories/records';
 export type { AuthStore } from './database/auth-store';
 export { LocalObjectStorage } from './storage/local-object-storage';
+export { PgBossTaskQueue, createPgBossTaskQueue } from './tasks/pg-boss-task-queue';
+export { createTaskRuntimeStore } from './tasks/task-runtime-store';
+export { createTaskRecoveryStore, queueFor } from './tasks/task-recovery-store';

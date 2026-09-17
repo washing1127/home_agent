@@ -14,7 +14,7 @@ export const TASK_PROTOCOL = 'home-health-agent/task/v1' as const;
 export const TaskNameSchema = Type.String({
   minLength: 1,
   maxLength: 128,
-  pattern: '^[a-z][a-z0-9_.-]*$',
+  pattern: '^[a-z][a-z0-9_.-]*/v[1-9][0-9]*$',
 });
 
 export const TaskTraceSchema = StrictObject({
@@ -38,7 +38,7 @@ export function TaskEnvelopeSchema<T extends TSchema>(payload: T) {
 }
 export const AgentRunTaskPayloadSchema = StrictObject({ runId: UUIDSchema, messageId: UUIDSchema, processingVersion: Type.String({ pattern: '^[1-9][0-9]*$' }) });
 export const AgentRunTaskEnvelopeSchema = StrictObject({
-  protocol: Type.Literal(TASK_PROTOCOL), taskName: Type.Literal('agent.run'), schemaVersion: Type.Literal(TASK_SCHEMA_VERSION),
+  protocol: Type.Literal(TASK_PROTOCOL), taskName: Type.Literal('agent.run/v1'), schemaVersion: Type.Literal(TASK_SCHEMA_VERSION),
   taskRecordId: UUIDSchema, householdId: UUIDSchema, payload: AgentRunTaskPayloadSchema, createdAt: InstantSchema,
   configSnapshotId: SafeIdentifierSchema, trace: TaskTraceSchema,
 });

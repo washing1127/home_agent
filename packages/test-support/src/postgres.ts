@@ -121,6 +121,7 @@ export async function resetTestDatabase(database: TestDatabaseContext): Promise<
     summary_members,
     summary_dependencies,
     task_records,
+    task_attempts,
     idempotency_records,
     audit_events,
     daily_member_activity,
