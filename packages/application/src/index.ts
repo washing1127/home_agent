@@ -11,3 +11,4 @@ export * from './attachments/object-storage';
 export * from './attachments/attachment-service';
 export * from './messages/reliable-ingress';
 export * from './tasks/index';
+export * from './providers/index';

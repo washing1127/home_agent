@@ -6,6 +6,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json tsconfig
 COPY apps ./apps
 COPY packages ./packages
 COPY config ./config
+COPY db ./db
 COPY scripts ./scripts
 RUN pnpm install --frozen-lockfile && pnpm build
 

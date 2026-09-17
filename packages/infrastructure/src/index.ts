@@ -10,3 +10,6 @@ export { LocalObjectStorage } from './storage/local-object-storage';
 export { PgBossTaskQueue, createPgBossTaskQueue } from './tasks/pg-boss-task-queue';
 export { createTaskRuntimeStore } from './tasks/task-runtime-store';
 export { createTaskRecoveryStore, queueFor } from './tasks/task-recovery-store';
+export { createProviderCallAuditStore } from './database/provider-call-audit-store';
+export { migrateDatabaseUrl } from './database/migration-entrypoint';
+export * from './providers/fake/index';

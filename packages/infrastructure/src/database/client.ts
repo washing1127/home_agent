@@ -8,6 +8,7 @@ import { createAuthStore } from './auth-store';
 import { createAttachmentStore, createReliableMessageStore } from './ingress-store';
 import { createTaskRecoveryStore } from '../tasks/task-recovery-store';
 import { createTaskRuntimeStore } from '../tasks/task-runtime-store';
+import { createProviderCallAuditStore } from './provider-call-audit-store';
 
 /** Internal connection factory. Never handed to application code or Agent Core. */
 export function createKysely(connectionString: string): Kysely<DatabaseSchema> {
@@ -26,6 +27,7 @@ export function createDatabase(connectionString: string) {
     messageStore: createReliableMessageStore(db),
     taskRecovery: createTaskRecoveryStore(db),
     taskRuntime: createTaskRuntimeStore(db),
+    providerCallAudit: createProviderCallAuditStore(db),
     close: () => db.destroy(),
   };
 }

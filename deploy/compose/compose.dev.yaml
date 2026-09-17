@@ -54,10 +54,16 @@ services:
       timeout: 3s
       retries: 30
     depends_on:
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
   worker:
     <<: *app
     command: [node, dist/server/worker.js]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+  migrate:
+    <<: *app
+    command: [node, dist/server/migrate.js]
+    restart: "no"
     depends_on:
       postgres: { condition: service_healthy }
   postgres:

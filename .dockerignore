@@ -11,6 +11,9 @@
 !config/
 !config/schema/
 !config/schema/**
+!db/
+!db/migrations/
+!db/migrations/**
 !scripts/
 !scripts/**
 !deploy/
