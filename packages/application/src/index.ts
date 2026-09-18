@@ -16,9 +16,13 @@ export { AgentRunCoordinator, assertRunTransition, isTerminal, receiptFallback }
 export { ContextAssembler } from './agent/context-assembler';
 export { ModelTurnEngine } from './agent/model-turn-engine';
 export type { ModelCallAudit } from './agent/model-turn-engine';
-export type { AgentRunStore, TrustedRunContext, RunIdentity, RunSnapshot, RunProgress, RunStatus, ModelTurnRequest, ModelEngine, ReplyStream } from './agent/types';
+export type { AgentRunStore, TrustedRunContext, RunIdentity, RunSnapshot, RunProgress, RunStatus, ModelTurnRequest, ModelEngine, ReplyStream, TaskLease } from './agent/types';
 export { AgentToolRegistry } from './tools/registry';
 export type { AgentTool, ReadOnlyToolContext } from './tools/registry';
 export { ToolExecutor } from './tools/executor';
 export { ActionExecutor } from './actions/executor';
 export { createActionRegistry } from './actions/registry';
+export * from './retrieval/index';
+export * from './summaries';
+
+export * from './attachment-processing';

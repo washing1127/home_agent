@@ -13,8 +13,35 @@ import { createRepositories } from './repositories';
 import type { DatabaseSchema } from './schema';
 
 const BindingsSchema = StrictDictionary(SafeIdentifierSchema, UUIDSchema, { maxProperties: 256 });
-const ProgressSchema = StrictObject({ modelCallId: Type.Optional(UUIDSchema), toolAttempts: Type.Optional(Type.Integer({ minimum: 0 })), inputSnapshot: Type.Optional(JsonValueRef), objectBindings: Type.Optional(BindingsSchema), confirmationBindings: Type.Optional(BindingsSchema), finalResponse: Type.Optional(JsonValueRef), attemptErrors: Type.Optional(Type.Array(StrictObject({ code: Type.String(), at: Type.String() }), { maxItems: 32 })), receipts: Type.Array(ExecutionReceiptSchema, { maxItems: 128 }), proposals: Type.Optional(Type.Array(ActionProposalSchema, { maxItems: 128 })), fallback_template_used: Type.Optional(Type.Boolean()), fallback_template_version: Type.Optional(Type.Integer()), final_model_error: Type.Optional(Type.String({ maxLength: 128 })) });
-const progressOf = (value: unknown): RunProgress => value === null ? { receipts: [] } : parseOrThrow(ProgressSchema, value) as RunProgress;
+const boundedContextJsonSchema=(id:string)=>Type.Recursive(Self=>Type.Union([Type.Null(),Type.Boolean(),Type.Number(),Type.String({maxLength:4_000}),Type.Array(Self,{maxItems:64}),Type.Record(Type.String({minLength:1,maxLength:128}),Self,{maxProperties:64})]),{$id:id});
+const DetailsSchema=boundedContextJsonSchema('RunProgressDetails');
+const MemberDetailSchema=boundedContextJsonSchema('RunProgressMemberDetail');
+const SourceEvidenceSchema=boundedContextJsonSchema('RunProgressSourceEvidence');
+const RetrievedContextItemSchema = StrictObject({
+  kind: Type.Union([Type.Literal('health_event'), Type.Literal('memory'), Type.Literal('family_knowledge'), Type.Literal('summary')]),
+  status: Type.Union([Type.Literal('effective'), Type.Literal('pending_confirmation')]),
+  text: Type.String({ maxLength: 32_000 }),
+  memberRefs: Type.Array(SafeIdentifierSchema, { maxItems: 64 }),
+  recordedByMemberRef: Type.Optional(SafeIdentifierSchema),
+  occurredAt: Type.Optional(Type.String({ maxLength: 64 })),
+  category: Type.Optional(Type.String({ maxLength: 128 })),
+  householdEvent: Type.Boolean(),
+  currentVersion: Type.Integer({ minimum: 1 }),
+  details: Type.Optional(DetailsSchema),
+  memberDetails: Type.Optional(Type.Array(MemberDetailSchema, { maxItems: 64 })),
+  sourceEvidence: Type.Optional(Type.Array(SourceEvidenceSchema, { maxItems: 128 })),
+  evidenceRefs: Type.Array(SafeIdentifierSchema, { maxItems: 128 }),
+  targetRef: SafeIdentifierSchema,
+});
+const RetrievalCoverageSchema = StrictObject({
+  truncated: Type.Boolean(),
+  truncationReasons: Type.Array(Type.String({ maxLength: 128 }), { maxItems: 16 }),
+  candidateCount: Type.Integer({ minimum: 0 }),
+  expandedCount: Type.Integer({ minimum: 0 }),
+  includedCount: Type.Integer({ minimum: 0 }),
+});
+const ProgressSchema = StrictObject({ modelCallId: Type.Optional(UUIDSchema), toolAttempts: Type.Optional(Type.Integer({ minimum: 0 })), inputSnapshot: Type.Optional(JsonValueRef), objectBindings: Type.Optional(BindingsSchema), confirmationBindings: Type.Optional(BindingsSchema), retrievalContext: Type.Optional(Type.Array(RetrievedContextItemSchema, { maxItems: 128 })), retrievalTargetBindings: Type.Optional(BindingsSchema), retrievalEvidenceBindings: Type.Optional(BindingsSchema), retrievalCoverage: Type.Optional(RetrievalCoverageSchema), finalResponse: Type.Optional(JsonValueRef), attemptErrors: Type.Optional(Type.Array(StrictObject({ code: Type.String(), at: Type.String() }), { maxItems: 32 })), receipts: Type.Array(ExecutionReceiptSchema, { maxItems: 128 }), proposals: Type.Optional(Type.Array(ActionProposalSchema, { maxItems: 128 })), fallback_template_used: Type.Optional(Type.Boolean()), fallback_template_version: Type.Optional(Type.Integer()), final_model_error: Type.Optional(Type.String({ maxLength: 128 })) });
+const progressOf = (value: unknown): RunProgress => value === null ? { receipts: [] } : parseOrThrow(ProgressSchema, value) as unknown as RunProgress;
 const stale = () => new SafeError({ code: 'RUN_SUPERSEDED', category: 'cancelled', retryable: false, userMessage: '已由新消息取代。' });
 type Executor = Kysely<DatabaseSchema> | Transaction<DatabaseSchema>;
 async function lockRun(tx: Executor, run: RunIdentity) {

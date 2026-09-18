@@ -8,5 +8,6 @@ export interface StoredObject {
 
 export interface ObjectStorage {
   store(input: AsyncIterable<Uint8Array>, options: { maxBytes: number; declaredMediaType: string }): Promise<StoredObject>;
+  open?(storageKey: string): Promise<AsyncIterable<Uint8Array>>;
   remove(storageKey: string): Promise<void>;
 }

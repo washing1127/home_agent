@@ -4,6 +4,7 @@ import type { JsonValue } from '../../../contracts/src/common';
 import type { ModelTurnOutput, ModelTurnReferences } from '../../../contracts/src/model-turn';
 import type { ToolExecutionResult, ToolRequest } from '../../../contracts/src/tools';
 import type { ServiceDependencies, BusinessCommand } from '../ports/context';
+import type { RetrievedContextItem } from '../retrieval/types';
 
 export const RUN_STATES = ['queued', 'preparing_inputs', 'assembling_context', 'calling_model', 'executing_tools', 'validating_actions', 'executing_actions', 'composing_response', 'completed', 'completed_needs_confirmation', 'superseded', 'cancelled', 'failed_retryable', 'failed_terminal'] as const;
 export type RunStatus = typeof RUN_STATES[number];
@@ -19,7 +20,7 @@ export type InputSnapshot = {
   members: ReferenceEntry[];
   confirmations: { id: string; action: ActionType; payload: JsonValue }[];
 };
-export type RunProgress = { modelCallId?: string; toolAttempts?: number; inputSnapshot?: InputSnapshot; objectBindings?: Record<string, string>; confirmationBindings?: Record<string, string>; finalResponse?: FinalResponse; attemptErrors?: { code: string; at: string }[]; receipts: ExecutionReceipt[]; proposals?: ActionProposal[]; fallback_template_used?: boolean; fallback_template_version?: number; final_model_error?: string };
+export type RunProgress = { modelCallId?: string; toolAttempts?: number; inputSnapshot?: InputSnapshot; objectBindings?: Record<string, string>; confirmationBindings?: Record<string, string>; retrievalContext?: RetrievedContextItem[]; retrievalTargetBindings?:Record<string,string>; retrievalEvidenceBindings?:Record<string,string>; retrievalCoverage?:{truncated:boolean;truncationReasons:string[];candidateCount:number;expandedCount:number;includedCount:number}; finalResponse?: FinalResponse; attemptErrors?: { code: string; at: string }[]; receipts: ExecutionReceipt[]; proposals?: ActionProposal[]; fallback_template_used?: boolean; fallback_template_version?: number; final_model_error?: string };
 export type TrustedRunContext = RunSnapshot & {
   signal: AbortSignal;
   deadlineAt: Date;
@@ -60,6 +61,8 @@ export type ModelTurnRequest = {
   priorReceipts: ExecutionReceipt[];
   previousRunReceipts?: ExecutionReceipt[];
   toolResults: ToolExecutionResult[];
+  retrievedContext?: RetrievedContextItem[];
+  retrievalCoverage?: { truncated:boolean; truncationReasons:string[]; candidateCount:number; expandedCount:number; includedCount:number };
 };
 export interface ModelEngine { invoke(run: TrustedRunContext, request: ModelTurnRequest, turn: number, stream?: ReplyStream, auditRawOutput?: (value: unknown) => Promise<void>): Promise<ModelTurnOutput> }
 export interface ReplyStream { chunk(text: string): Promise<void>; invalidate(): Promise<void> }

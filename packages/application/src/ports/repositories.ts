@@ -40,5 +40,6 @@ export interface Repositories {
   auditEvents: AppendRepository<Records.AuditEventsRecord, Records.NewAuditEvents>;
   summaries: MutableRepository<Records.SummariesRecord, Records.NewSummaries>;
   summaryDependencies: ReadRepository<Records.SummaryDependenciesRecord>;
+  summaryRebuildTasks: { enqueue(householdId: string, summaryId: string): Promise<void> };
 }
 export type UnitOfWork = <Result>(work: (repositories: Repositories) => Promise<Result>) => Promise<Result>;

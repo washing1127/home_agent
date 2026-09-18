@@ -76,6 +76,12 @@ export class FakeUnitOfWork {
           },
         };
       }
+      repositories.summaryRebuildTasks = { enqueue: async (householdId: string, summaryId: string) => {
+        const list = staged.get('task_records') ?? [];
+        if (list.some(row => row.householdId === householdId && row.taskType === 'summary.rebuild' && row.idempotencyKey === `summary-rebuild:${summaryId}`)) return;
+        const id = `01994100-0000-7000-8000-${String(++this.sequence).padStart(12, '0')}`;
+        staged.set('task_records', [...list, this.defaults('task_records', { id, householdId, taskType: 'summary.rebuild', schemaVersion: 1, payloadJson: { summaryId }, targetType: 'summary', targetId: summaryId, idempotencyKey: `summary-rebuild:${summaryId}`, status: 'pending_publish', attemptCount: 0, scheduledAt: new Date(NOW), leaseVersion: 0 })]);
+      } };
       const result = await work(repositories as unknown as Repositories);
       this.state = staged;
       return result;

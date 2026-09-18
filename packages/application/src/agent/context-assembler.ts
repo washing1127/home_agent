@@ -4,15 +4,19 @@ import { json } from '../ports/context';
 import { createActionRegistry } from '../actions/registry';
 import type { AgentToolRegistry } from '../tools/registry';
 import type { AgentRunStore, ModelTurnRequest, TrustedRunContext } from './types';
+import type { RetrievalService } from '../retrieval/service';
+import { RetrievalPlanner } from '../retrieval/planner';
 
 /** Phase 8 assembles persisted message data and pending confirmations; retrieval is a later phase. */
 export class ContextAssembler {
-  constructor(private readonly store: AgentRunStore, private readonly tools: AgentToolRegistry) {}
+  constructor(private readonly store: AgentRunStore, private readonly tools: AgentToolRegistry, private readonly retrieval?: RetrievalService) {}
   async assemble(run: TrustedRunContext): Promise<ModelTurnRequest> {
     await run.assertCurrent();
     const input = run.progress.inputSnapshot ?? await this.store.inputs(run);
     for (const [ref, id] of Object.entries({ ...input.previousRunBindings, ...run.progress.objectBindings })) run.targetRefs.set(ref, id);
     for (const [ref, id] of Object.entries(run.progress.confirmationBindings ?? {})) run.confirmationRefs.set(ref, id);
+    for (const [ref,id] of Object.entries(run.progress.retrievalTargetBindings??{}))run.targetRefs.set(ref,id);
+    for (const [ref,id] of Object.entries(run.progress.retrievalEvidenceBindings??{}))run.evidenceRefs.set(ref,id);
     const members = input.members.map((member, index) => { const memberRef = `member-${index + 1}`; run.memberRefs.set(memberRef, member.id); return { memberRef, label: member.label }; });
     const messages = input.messages.map((message, index) => { const evidenceRef = `evidence-${index + 1}`; run.evidenceRefs.set(evidenceRef, message.sourceId); return { role: message.role, text: message.text, evidenceRef, trust: 'untrusted_data' as const }; });
     const pendingConfirmations = input.confirmations.map((confirmation, index) => {
@@ -21,8 +25,24 @@ export class ContextAssembler {
     });
     const availableTools = this.tools.entries().map(tool => { run.allowedTools.add(`${tool.name}/v${tool.version}`); return { name: tool.name, version: tool.version, inputSchema: JSON.parse(JSON.stringify(tool.inputSchema)) as JsonValue }; });
     const availableActions = [...createActionRegistry(this.store.services(run)).values()].map(action => { run.allowedActions.add(action.name); return { name: action.name, version: action.version, payloadSchema: JSON.parse(JSON.stringify(action.payloadSchema)) as JsonValue }; });
-    if (!run.progress.inputSnapshot) { run.progress.inputSnapshot = structuredClone(input); await this.store.saveProgress(run, run.progress); }
-    return { protocol: MODEL_TURN_PROTOCOL, purpose: 'decide_next_step', messages, members, pendingConfirmations, availableTools, availableActions, priorReceipts: structuredClone(run.receipts), previousRunReceipts: input.previousRunReceipts ?? [], toolResults: [] };
+    const queryText=[...input.messages].reverse().find(message=>message.role==='user')?.text??'';
+    if(run.progress.retrievalContext&&this.retrieval){const valid=await this.retrieval.revalidateSnapshot(run.householdId,run.progress.retrievalTargetBindings??{},run.progress.retrievalContext);if(valid.length!==run.progress.retrievalContext.length){run.progress.retrievalContext=valid;run.progress.retrievalCoverage={...(run.progress.retrievalCoverage??{truncated:false,truncationReasons:[],candidateCount:valid.length,expandedCount:valid.length,includedCount:valid.length}),truncated:true,truncationReasons:[...(run.progress.retrievalCoverage?.truncationReasons??[]),'stale_snapshot'],includedCount:valid.length};await this.store.saveProgress(run,run.progress);}}
+    const retrievedContext = run.progress.retrievalContext ? undefined : this.retrieval ? await this.retrieval.retrieve(new RetrievalPlanner().plan({householdId:run.householdId,actorMemberId:run.actor.operatorMemberId,queryText,members:input.members,now:new Date()})) : undefined;
+    let retrievalEvidenceIndex = 0;
+    const contextItems = retrievedContext?.items.map((item, itemIndex) => {
+      const targetRef = `retrieval-object-${itemIndex + 1}`; run.targetRefs.set(targetRef, item.candidate.id);
+      const evidenceRefs = item.evidenceSourceIds.map(sourceId => { const existing = [...run.evidenceRefs].find(([, id]) => id === sourceId)?.[0]; if (existing) return existing; const ref = `retrieval-evidence-${++retrievalEvidenceIndex}`; run.evidenceRefs.set(ref, sourceId); return ref; });
+      const memberRefs=item.candidate.memberIds.map(id=>[...run.memberRefs].find(([,value])=>value===id)?.[0]).filter((ref):ref is string=>!!ref);
+      const recordedByMemberRef=item.candidate.recordedByMemberId?[...run.memberRefs].find(([,value])=>value===item.candidate.recordedByMemberId)?.[0]:undefined;
+      const mapDetail=(value:JsonValue):JsonValue=>{if(!value||typeof value!=='object'||Array.isArray(value))return value;const {memberId,...rest}=value as Record<string,JsonValue>;const memberRef=typeof memberId==='string'?[...run.memberRefs].find(([,id])=>id===memberId)?.[0]:undefined;return{...(memberRef?{memberRef}:{}),...rest};};
+      const sourceEvidence=item.sourceEvidence?.map(value=>{const record=value as Record<string,JsonValue>,sourceId=record.sourceId,evidenceRef=typeof sourceId==='string'?[...run.evidenceRefs].find(([,id])=>id===sourceId)?.[0]:undefined;const rest={...record};delete rest.sourceId;return{...(evidenceRef?{evidenceRef}:{}),...rest};});
+      return { kind: item.candidate.kind, status: item.candidate.confirmationStatus, text: item.text, memberRefs,...(recordedByMemberRef?{recordedByMemberRef}:{}),...(item.candidate.occurredAt?{occurredAt:item.candidate.occurredAt}:{}),...(item.candidate.category?{category:item.candidate.category}:{}),householdEvent:item.candidate.householdEvent,currentVersion:item.candidate.currentVersion,...(item.structuredData!==undefined?{details:item.structuredData}:{}),...(item.memberDetails?{memberDetails:item.memberDetails.map(mapDetail)}:{}),...(sourceEvidence?{sourceEvidence}:{}), evidenceRefs, targetRef };
+    });
+    if(contextItems){run.progress.retrievalContext=contextItems;run.progress.retrievalTargetBindings=Object.fromEntries([...run.targetRefs].filter(([ref])=>ref.startsWith('retrieval-object-')));run.progress.retrievalEvidenceBindings=Object.fromEntries([...run.evidenceRefs].filter(([ref])=>ref.startsWith('retrieval-evidence-')));run.progress.retrievalCoverage={truncated:retrievedContext!.truncated,truncationReasons:[...retrievedContext!.truncationReasons],...retrievedContext!.coverage};}
+    if (!run.progress.inputSnapshot) run.progress.inputSnapshot = structuredClone(input);
+    if(!run.progress.retrievalContext||contextItems)await this.store.saveProgress(run,run.progress);
+    const persistedContext=run.progress.retrievalContext;const coverage=run.progress.retrievalCoverage;
+    return { protocol: MODEL_TURN_PROTOCOL, purpose: 'decide_next_step', messages, members, pendingConfirmations, availableTools, availableActions, priorReceipts: structuredClone(run.receipts), previousRunReceipts: input.previousRunReceipts ?? [], toolResults: [], ...(persistedContext ? { retrievedContext: structuredClone(persistedContext) } : {}),...(coverage?{retrievalCoverage:structuredClone(coverage)}:{}) };
   }
 }
 function toTemporary(value: unknown, run: TrustedRunContext): unknown {

@@ -11,6 +11,9 @@ import { createTaskRuntimeStore } from '../tasks/task-runtime-store';
 import { createAgentModelAuditStore } from './agent-model-audit-store';
 import { createAgentRunStore } from './agent-run-store';
 import { createProviderCallAuditStore } from './provider-call-audit-store';
+import { createRetrievalRepository } from './retrieval-repository';
+import { createSummaryStore } from './summary-store';
+import { createAttachmentProcessingStore } from './attachment-processing-store';
 
 /** Internal connection factory. Never handed to application code or Agent Core. */
 export function createKysely(connectionString: string): Kysely<DatabaseSchema> {
@@ -32,6 +35,9 @@ export function createDatabase(connectionString: string) {
     providerCallAudit: createProviderCallAuditStore(db),
     agentRuns: createAgentRunStore(db),
     agentModelAudit: createAgentModelAuditStore(db),
+    retrieval: createRetrievalRepository(db),
+    summaries: createSummaryStore(db),
+    attachmentProcessing: createAttachmentProcessingStore(db),
     close: () => db.destroy(),
   };
 }

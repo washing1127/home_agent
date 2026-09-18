@@ -26,7 +26,7 @@ async function setup() {
     const input = command(proposal, key);
     return { ...input, sourceMessageId: response.id, proposal: { ...input.proposal, sourceRefs: [responseSource.id] } };
   };
-  return { actor, command, responseCommand, dependencies, subject, source, message };
+  return { actor, command, responseCommand, dependencies, subject, source, message, conversation };
 }
 const time = { originalExpression: '测试当天18点', start: '2026-09-16T10:00:00.000Z', precision: 'instant' as const, timezone: 'Asia/Shanghai' };
 test('真实Repository：并发相同动作仅提交一个事件和同一回执', async () => {
@@ -39,6 +39,7 @@ test('真实Repository：并发相同动作仅提交一个事件和同一回执'
   expect((await database.repositories.healthEvents.listIncludingHistory(actor.householdId)).items).toHaveLength(1);
   expect((await database.repositories.idempotencyRecords.listIncludingHistory(actor.householdId)).items).toHaveLength(1);
 });
+test('真实业务写入的健康事件可立即通过规范文本检索',async()=>{const {actor,command,dependencies,subject}=await setup();const service=createHealthEventService(dependencies);const saved=await service.execute(actor,command({action:'health_event.record',payload:{relatedMemberRefs:[subject.id],eventKind:'diet',occurredAt:time,eventState:'occurred',statementKind:'family_report',detailsSchemaVersion:1,details:{food:'虚构苹果',portion:'一份'}}}));expect(saved.status).toBe('succeeded');const results=await database.retrieval.search({householdId:actor.householdId,targetMemberIds:[subject.id],queryText:'虚构苹果',categories:['diet'],partitions:['effective']},10);expect(results.items.map(value=>value.id)).toContain(saved.result!.objectRef);expect(results.items[0]?.normalizedText).toContain('虚构苹果');});
 test('真实Repository：共同事件第二条明细失败整组回滚，同命令重试成功', async () => {
   const { actor, command, dependencies, subject } = await setup();
   let remaining = 2;
@@ -85,8 +86,8 @@ test('真实Repository：明确家庭共享写入版本与来源', async () => {
   expect(result.status).toBe('succeeded');
   expect((await database.repositories.familyKnowledgeVersionSources.listIncludingHistory(actor.householdId)).items[0]?.sourceItemId).toBe(source.id);
 });
-test('真实Repository：新事件具备可引用的第1版修订，纠错使依赖摘要失效', async () => {
-  const { actor, command, dependencies, subject } = await setup();
+test('真实Repository：新事件具备可引用的第1版修订，纠错使依赖摘要失效且历史来源受抑制', async () => {
+  const { actor, command, dependencies, subject, source, conversation } = await setup();
   const event = createHealthEventService(dependencies);
   const result = await event.execute(actor, command({ action: 'health_event.record', payload: { relatedMemberRefs: [subject.id], eventKind: 'daily_health', occurredAt: time, eventState: 'occurred', statementKind: 'family_report', detailsSchemaVersion: 1, details: { text: '虚构正常状态' } } }));
   expect(result.status).toBe('succeeded');
@@ -94,7 +95,12 @@ test('真实Repository：新事件具备可引用的第1版修订，纠错使依
   await database.repositories.summaryDependencies.create(actor.householdId, { summaryId: summary.id, healthEventId: result.result!.objectRef!, healthEventRevisionNo: 1 });
   const corrected = await event.execute(actor, command({ action: 'health_event.correct', payload: { target: { targetRef: result.result!.objectRef!, expectedVersion: 1 }, correctionReason: '虚构更正', replace: { details: { text: '虚构更正状态' } } } }));
   expect(corrected.status).toBe('succeeded');
+  await context.query('UPDATE conversations SET processing_version = 1 WHERE id = $1', [conversation.id]);
+  const batch = await database.summaries.closeBatch({ householdId: actor.householdId, conversationId: conversation.id, startSequenceNo: 1, endSequenceNo: 1, splitReason: 'idle_window', processingVersion: 1 });
+  const summaryContext = await database.summaries.loadBatchContext(actor.householdId, batch.id);
+  expect(summaryContext.suppressedSourceIds.has(source.id)).toBe(true);
   expect((await database.repositories.summaries.findByIdIncludingHistory(actor.householdId, summary.id))?.status).toBe('expired');
+  expect((await database.repositories.taskRecords.listIncludingHistory(actor.householdId)).items).toEqual(expect.arrayContaining([expect.objectContaining({ taskType: 'summary.rebuild', targetId: summary.id, status: 'pending_publish' })]));
 });
 test('真实Repository：不合法对象引用返回校验错误，不伪装成可重试存储故障', async () => {
   const { actor, command, dependencies } = await setup();

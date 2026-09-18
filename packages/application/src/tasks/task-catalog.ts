@@ -2,12 +2,20 @@ import { AgentRunTaskPayloadSchema, SafeError, TaskEnvelopeSchema, parseOrThrow 
 import { Type, type TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import type { TaskEnvelope } from './task-queue';
+import { CloseBatchTaskPayloadSchema,BuildTopicsTaskPayloadSchema,RebuildSummaryTaskPayloadSchema } from '../summaries/tasks';
+import { AttachmentPartTaskPayloadSchema,AttachmentPrepareTaskPayloadSchema } from '../attachment-processing/contracts';
 
 export const MaintenancePeriodPayloadSchema=Type.Object({periodKey:Type.String({pattern:'^\\d{4}-\\d{2}-\\d{2}T\\d{2}$'})},{additionalProperties:false});
 export type TaskQueueName='agent'|'attachment'|'summary'|'reminder'|'media'|'maintenance';
 type EnabledTask={queueName:TaskQueueName;payloadSchema:TSchema};
 const enabled=new Map<string,EnabledTask>([
  ['agent.run/v1',{queueName:'agent',payloadSchema:AgentRunTaskPayloadSchema}],
+ ['attachment.prepare/v1',{queueName:'attachment',payloadSchema:AttachmentPrepareTaskPayloadSchema}],
+ ['attachment.transcribe/v1',{queueName:'attachment',payloadSchema:AttachmentPartTaskPayloadSchema}],
+ ['attachment.extract/v1',{queueName:'attachment',payloadSchema:AttachmentPartTaskPayloadSchema}],
+ ['summary.close_batch/v1',{queueName:'summary',payloadSchema:CloseBatchTaskPayloadSchema}],
+ ['summary.build_topics/v1',{queueName:'summary',payloadSchema:BuildTopicsTaskPayloadSchema}],
+ ['summary.rebuild/v1',{queueName:'summary',payloadSchema:RebuildSummaryTaskPayloadSchema}],
  ['maintenance.publish_pending/v1',{queueName:'maintenance',payloadSchema:MaintenancePeriodPayloadSchema}],
  ['maintenance.reconcile_tasks/v1',{queueName:'maintenance',payloadSchema:MaintenancePeriodPayloadSchema}],
 ]);

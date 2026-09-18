@@ -9,6 +9,7 @@ import { createRemindersRepositories } from './reminders';
 import { createSummariesRepositories } from './summaries';
 import { createTasksAuditRepositories } from './tasks-audit';
 import { createSourcesRepositories } from './sources';
+import { createSummaryRebuildTaskPort } from '../summary-store';
 export function createRepositories(database: Executor) {
   return {
     ...createIdentityRepositories(database),
@@ -21,6 +22,7 @@ export function createRepositories(database: Executor) {
     ...createSummariesRepositories(database),
     ...createTasksAuditRepositories(database),
     ...createSourcesRepositories(database),
+    summaryRebuildTasks: createSummaryRebuildTaskPort(database),
   };
 }
 export type Repositories = ReturnType<typeof createRepositories>;

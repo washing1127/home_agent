@@ -80,6 +80,7 @@ export async function resetTestDatabase(database: TestDatabaseContext): Promise<
     messages,
     attachment_blobs,
     attachments,
+    attachment_processing_plans,
     attachment_derivatives,
     agent_runs,
     agent_run_messages,

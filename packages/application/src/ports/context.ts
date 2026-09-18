@@ -103,7 +103,7 @@ export async function invalidateSummaries(context: CommandContext, target: { mem
     affected.add(summaryId);
     for (const dependency of dependencies) if (dependency.dependencySummaryId === summaryId) pending.push(dependency.summaryId);
   }
-  for (const summaryId of affected) await r.summaries.update(home, summaryId, { status: 'expired' });
+  for (const summaryId of affected) { await r.summaries.update(home, summaryId, { status: 'expired' }); await r.summaryRebuildTasks.enqueue(home, summaryId); }
 }
 export function executeService(dependencies: ServiceDependencies, actions: readonly string[], handler: CommandHandler) {
   return async (actorInput: ActorContext, input: unknown, authorization: TrustedAuthorization = {}): Promise<ExecutionReceipt> => {

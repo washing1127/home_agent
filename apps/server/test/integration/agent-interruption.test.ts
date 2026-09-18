@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
 import { createDatabase, type Database } from '@home-health/infrastructure';
 import { createFictionalHousehold, createTestDatabase, migrateTestDatabase, resetTestDatabase, closeTestDatabase, type TestDatabaseContext } from '@home-health/test-support';
-import { createReliableMessageIngress } from '@home-health/application';
+import { ContextBudgetStrategy, createReliableMessageIngress } from '@home-health/application';
 import { AgentRunCoordinator } from '../../../../packages/application/src/agent/run-coordinator';
-import type { ModelEngine } from '../../../../packages/application/src/agent/types';
+import { ContextAssembler } from '../../../../packages/application/src/agent/context-assembler';
+import { AgentToolRegistry } from '../../../../packages/application/src/tools/registry';
+import type { ModelEngine, TrustedRunContext } from '../../../../packages/application/src/agent/types';
 import { MODEL_TURN_PROTOCOL } from '../../../../packages/contracts/src/model-turn';
 let context: TestDatabaseContext, database: Database;
 beforeAll(async () => { context = await createTestDatabase(); await migrateTestDatabase(context); database = createDatabase(process.env.TEST_DATABASE_URL!); });
@@ -17,6 +19,30 @@ async function setup() {
   return { householdId: household.id, operatorMemberId: operator.id, sessionId: session.id };
 }
 const response = { protocol: MODEL_TURN_PROTOCOL, kind: 'final_response' as const, schemaVersion: 1 as const, message: { text: '虚构测试回复', evidenceRefs: [], receiptRefs: [] } };
+test('PostgreSQL 首次保存并恢复检索上下文时保持临时引用和覆盖统计稳定', async () => {
+  const identity = await setup(), ingress = createReliableMessageIngress(database.messageStore);
+  const submitted = await ingress.submit(identity, { schemaVersion: 1, clientMessageKey: 'retrieval-resume', text: '查询虚构健康记录' });
+  const first = await database.agentRuns.load(identity.householdId, submitted.run.id);
+  const targetId = '20000000-0000-7000-8000-000000000101';
+  const sourceId = '20000000-0000-7000-8000-000000000201';
+  await database.agentRuns.saveProgress(first, {
+    receipts: [],
+    retrievalContext: [{ kind: 'health_event', status: 'effective', text: '虚构体温记录', memberRefs: ['member-1'], recordedByMemberRef: 'member-1', occurredAt: '2026-09-18T01:00:00.000Z', category: 'measurement', householdEvent: false, currentVersion: 1, details: { value: 38.5 }, evidenceRefs: ['retrieval-evidence-1'], targetRef: 'retrieval-object-1' }],
+    retrievalTargetBindings: { 'retrieval-object-1': targetId },
+    retrievalEvidenceBindings: { 'retrieval-evidence-1': sourceId },
+    retrievalCoverage: { truncated: true, truncationReasons: ['byte_limit'], candidateCount: 3, expandedCount: 2, includedCount: 1 },
+  });
+
+  const restored = await database.agentRuns.load(identity.householdId, submitted.run.id);
+  const run: TrustedRunContext = { ...restored, signal: new AbortController().signal, deadlineAt: new Date('2099-01-01'), memberRefs: new Map(), evidenceRefs: new Map(Object.entries(restored.progress.retrievalEvidenceBindings ?? {})), targetRefs: new Map(Object.entries(restored.progress.retrievalTargetBindings ?? {})), confirmationRefs: new Map(), confirmationActionTypes: new Map(), receipts: restored.progress.receipts, allowedTools: new Set(), allowedActions: new Set(), assertCurrent: async () => database.agentRuns.assertCurrent(restored) };
+  const request = await new ContextAssembler(database.agentRuns, new AgentToolRegistry()).assemble(run);
+
+  expect(request.retrievedContext).toEqual(restored.progress.retrievalContext);
+  expect(request.retrievalCoverage).toEqual(restored.progress.retrievalCoverage);
+  expect(run.targetRefs.get('retrieval-object-1')).toBe(targetId);
+  expect(run.evidenceRefs.get('retrieval-evidence-1')).toBe(sourceId);
+});
+test('预算接受的递归有界详情可由真实ProgressSchema保存',async()=>{const identity=await setup(),ingress=createReliableMessageIngress(database.messageStore),submitted=await ingress.submit(identity,{schemaVersion:1,clientMessageKey:'bounded-progress',text:'虚构查询'}),run=await database.agentRuns.load(identity.householdId,submitted.run.id),targetId='20000000-0000-7000-8000-000000000101',sourceId='20000000-0000-7000-8000-000000000201';const budget=new ContextBudgetStrategy({maxCandidates:1,maxDetails:1,maxBytes:1_000_000,maxTokens:1_000_000}).allocate([{candidate:{id:targetId,householdId:identity.householdId,kind:'health_event',memberIds:[identity.operatorMemberId],recordedByMemberId:identity.operatorMemberId,confirmationStatus:'effective',householdEvent:false,normalizedText:'虚构',priority:1,currentVersion:1},text:'虚构',evidenceSourceIds:[sourceId],structuredData:{text:'x'.repeat(4001),values:Array.from({length:65},(_,index)=>index)},memberDetails:[{text:'x'.repeat(4001),values:Array.from({length:65},(_,index)=>index)}],sourceEvidence:[{sourceId,location:{text:'x'.repeat(4001),values:Array.from({length:65},(_,index)=>index)}}]}]);const item=budget.items[0]!;await database.agentRuns.saveProgress(run,{receipts:[],retrievalContext:[{kind:'health_event',status:'effective',text:item.text,memberRefs:['member-1'],recordedByMemberRef:'member-1',householdEvent:false,currentVersion:1,details:item.structuredData!,memberDetails:item.memberDetails!,sourceEvidence:item.sourceEvidence!.map(value=>{const record={...(value as Record<string,unknown>)};delete record.sourceId;return{...record,evidenceRef:'retrieval-evidence-1'};}),evidenceRefs:['retrieval-evidence-1'],targetRef:'retrieval-object-1'}],retrievalTargetBindings:{'retrieval-object-1':targetId},retrievalEvidenceBindings:{'retrieval-evidence-1':sourceId},retrievalCoverage:{truncated:budget.truncated,truncationReasons:[...budget.truncationReasons],...budget.coverage}});expect((await database.agentRuns.load(identity.householdId,submitted.run.id)).progress.retrievalCoverage?.truncationReasons).toContain('content_limit');});
 test('PostgreSQL新消息持久推进版本，正在模型调用的旧运行取消且不能保存迟到回复', async () => {
   const identity = await setup(), ingress = createReliableMessageIngress(database.messageStore);
   const first = await ingress.submit(identity, { schemaVersion: 1, clientMessageKey: 'first', text: '第一条虚构消息' });

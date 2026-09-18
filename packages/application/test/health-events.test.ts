@@ -22,6 +22,38 @@ describe('HealthEventService', () => {
     expect(db.rows('health_event_sources')).toEqual([expect.objectContaining({ sourceItemId: IDS.source })]);
   });
 
+  it('创建事件时写入可检索且确定的正文和关键词', async () => {
+    const { db, service } = setup();
+    await service.execute(ACTOR, command({ action: 'health_event.record', payload: { ...eventPayload, details: { symptom: '头痛', durationHours: 2, note: '昨晚没睡好' } } }));
+
+    expect(db.rows('health_events')[0]).toMatchObject({
+      normalizedText: '{"durationHours":2,"note":"昨晚没睡好","symptom":"头痛"}',
+      keywords: ['2', '昨晚没睡好', '头痛'],
+    });
+  });
+
+  it('纠正事件时同步刷新可检索正文和关键词', async () => {
+    const { db, service } = setup();
+    const original = await service.execute(ACTOR, command({ action: 'health_event.record', payload: eventPayload }));
+    await service.execute(ACTOR, command({ action: 'health_event.correct', payload: { target: { targetRef: original.result!.objectRef!, expectedVersion: 1 }, correctionReason: '修正症状', replace: { details: { text: '今天头痛缓解' } } } }, 'correction-search-fields'));
+
+    expect(db.rows('health_events')[0]).toMatchObject({
+      normalizedText: '{"text":"今天头痛缓解"}',
+      keywords: ['今天头痛缓解'],
+    });
+  });
+
+  it('更换事件主体生成的替代事件带有可检索正文和关键词', async () => {
+    const { db, service } = setup();
+    const original = await service.execute(ACTOR, command({ action: 'health_event.record', payload: eventPayload }));
+    const correction = await service.execute(ACTOR, command({ action: 'health_event.correct', payload: { target: { targetRef: original.result!.objectRef!, expectedVersion: 1 }, correctionReason: '修正主体', replace: { relatedMemberRefs: [IDS.other], details: { text: '今天咳嗽' } } } }, 'replacement-search-fields'));
+
+    expect(db.rows('health_events').find((event) => event.id === correction.result!.objectRef)).toMatchObject({
+      normalizedText: '{"text":"今天咳嗽"}',
+      keywords: ['今天咳嗽'],
+    });
+  });
+
   it('拒绝其他家庭的事件主体且不留下部分事件', async () => {
     const { db, service } = setup();
     const result = await service.execute(ACTOR, command({ action: 'health_event.record', payload: { ...eventPayload, relatedMemberRefs: [IDS.foreignMember] } }));

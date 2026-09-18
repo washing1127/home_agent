@@ -72,8 +72,8 @@ async function resolveObject(context: CommandContext, objectType: string, object
     if (candidate.action === 'health_event.record' || candidate.action === 'health_event.composite_record') {
       const payload = candidate.action === 'health_event.record' ? candidate.payload : parseOrThrow(ACTION_PAYLOAD_SCHEMAS['health_event.record'], { ...candidate.payload.commonEvent, eventState: 'occurred' });
       if (!sameMembers(related, payload.relatedMemberRefs) || payload.eventKind !== event.eventKind || payload.statementKind !== event.statementKind || (payload.occurredAt.timezone && payload.occurredAt.timezone !== event.timezone)) reject('CONFIRMATION_SUBJECT_CHANGE');
-      const values = eventValues(payload, event.timezone);
-      changes = { eventDataJson: values.eventDataJson, occurredStartAt: values.occurredStartAt ?? null, occurredEndAt: values.occurredEndAt ?? null, timePrecision: values.timePrecision, originalTimeExpression: values.originalTimeExpression ?? null, eventState: values.eventState };
+      const values = eventValues(payload,event.timezone,candidate.action==='health_event.composite_record'?candidate.payload.memberDetails.map(detail=>detail.details):[]);
+      changes = { eventDataJson: values.eventDataJson, normalizedText: values.normalizedText, keywords: values.keywords, occurredStartAt: values.occurredStartAt ?? null, occurredEndAt: values.occurredEndAt ?? null, timePrecision: values.timePrecision, originalTimeExpression: values.originalTimeExpression ?? null, eventState: values.eventState };
     } else if (candidate.action === 'health_event.correct') {
       const change = candidate.payload.replace;
       if (change.relatedMemberRefs && !sameMembers(related, change.relatedMemberRefs)) reject('CONFIRMATION_SUBJECT_CHANGE');
@@ -83,8 +83,9 @@ async function resolveObject(context: CommandContext, objectType: string, object
         statementKind: event.statementKind, detailsSchemaVersion: 1, details: change.details ?? event.eventDataJson,
       });
       if (payload.occurredAt.timezone && payload.occurredAt.timezone !== event.timezone) reject('CONFIRMATION_TIMEZONE_CHANGE');
-      const values = eventValues(payload, event.timezone);
-      changes = { eventDataJson: values.eventDataJson, eventState: values.eventState, occurredStartAt: values.occurredStartAt ?? null, occurredEndAt: values.occurredEndAt ?? null, timePrecision: values.timePrecision, originalTimeExpression: values.originalTimeExpression ?? null };
+      const retainedDetails=(await all(r.healthEventMemberDetails,home)).filter(row=>row.healthEventId===objectId);
+      const values = eventValues(payload, event.timezone,retainedDetails.map(row=>row.detailJson));
+      changes = { eventDataJson: values.eventDataJson, normalizedText: values.normalizedText, keywords: values.keywords, eventState: values.eventState, occurredStartAt: values.occurredStartAt ?? null, occurredEndAt: values.occurredEndAt ?? null, timePrecision: values.timePrecision, originalTimeExpression: values.originalTimeExpression ?? null };
     } else return reject('CONFIRMATION_TYPE_MISMATCH');
     if (decision !== 'approve') await suppressEvent(context, event, `confirmation.${decision}`);
     const confirmationStatus: 'rejected' | 'effective' = decision === 'reject' ? 'rejected' : 'effective';

@@ -165,6 +165,23 @@ export interface AttachmentDerivativesTable {
   status: 'pending' | 'running' | 'completed' | 'failed' | 'superseded';
   error_category: string | null;
   superseded_at: Timestamp | null;
+  processor_version: string | null;
+  processing_version: number | null;
+  fingerprint: string | null;
+  part_no: number | null;
+  created_at: Generated<Date>;
+}
+
+export interface AttachmentProcessingPlansTable {
+  id: string;
+  household_id: string;
+  attachment_id: string;
+  processing_version: number;
+  plan_version: number;
+  fingerprint: string;
+  kind: 'audio' | 'image' | 'pdf';
+  part_count: number;
+  plan_json: JsonValue;
   created_at: Generated<Date>;
 }
 
@@ -237,7 +254,7 @@ export interface ModelCallsTable {
   id: string;
   household_id: string;
   provider_call_id: string;
-  run_id: string;
+  run_id: string | null;
   model_config_version: string;
   context_budget: number;
   input_tokens: number | null;
@@ -896,6 +913,7 @@ export interface DatabaseSchema {
   attachment_blobs: AttachmentBlobsTable;
   attachments: AttachmentsTable;
   attachment_derivatives: AttachmentDerivativesTable;
+  attachment_processing_plans: AttachmentProcessingPlansTable;
   agent_runs: AgentRunsTable;
   agent_run_messages: AgentRunMessagesTable;
   agent_run_transitions: AgentRunTransitionsTable;

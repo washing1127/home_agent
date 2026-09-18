@@ -17,6 +17,8 @@ import * as m0013 from '../../../../db/migrations/0013_summary_revision_integrit
 import * as m0014 from '../../../../db/migrations/0014_run_status_and_push_device_integrity';
 import * as m0015 from '../../../../db/migrations/0015_task_runtime';
 import * as m0016 from '../../../../db/migrations/0016_task_publication_claim';
+import * as m0017 from '../../../../db/migrations/0017_attachment_processing';
+import * as m0018 from '../../../../db/migrations/0018_processing_plans_and_summary_models';
 export async function migrateDatabase(database: Kysely<DatabaseSchema>): Promise<void> {
   const migrator = new Migrator({ db: database, provider: { async getMigrations() { return {
     '0001_extensions': m0001,
@@ -35,6 +37,8 @@ export async function migrateDatabase(database: Kysely<DatabaseSchema>): Promise
     '0014_run_status_and_push_device_integrity': m0014,
     '0015_task_runtime': m0015,
     '0016_task_publication_claim': m0016,
+    '0017_attachment_processing': m0017,
+    '0018_processing_plans_and_summary_models': m0018,
   }; } } });
   const result = await migrator.migrateToLatest();
   if (result.error) throw result.error;

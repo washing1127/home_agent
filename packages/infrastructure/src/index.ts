@@ -11,5 +11,10 @@ export { PgBossTaskQueue, createPgBossTaskQueue } from './tasks/pg-boss-task-que
 export { createTaskRuntimeStore } from './tasks/task-runtime-store';
 export { createTaskRecoveryStore, queueFor } from './tasks/task-recovery-store';
 export { createProviderCallAuditStore } from './database/provider-call-audit-store';
+export { createRetrievalRepository } from './database/retrieval-repository';
 export { migrateDatabaseUrl } from './database/migration-entrypoint';
 export * from './providers/fake/index';
+
+export * from './database/summary-store';
+
+export * from './database/attachment-processing-store';

@@ -14,8 +14,48 @@ describe('业务边界回归', () => {
     expect(db.rows('health_events')[0]?.confirmationStatus).toBe('pending_confirmation');
     const approved = await confirmation.execute(ACTOR, responseCommand(db, { action: 'confirmation.resolve', payload: { confirmationRef: pending.confirmation!.confirmationRef, decision: 'approve' } }, 'approve'));
     expect(approved.status).toBe('succeeded');
-    expect(db.rows('health_events')[0]?.confirmationStatus).toBe('effective');
+    expect(db.rows('health_events')[0]).toMatchObject({ confirmationStatus: 'effective', eventDataJson: { value: 38.5, unit: 'C' }, normalizedText: '{"unit":"C","value":38.5}', keywords: ['C', '38.5'] });
     expect(db.rows('health_event_revisions').map((row) => row.revisionNo)).toEqual([1, 2]);
+  });
+  it('健康事件确认修改正文后同步更新检索投影', async () => {
+    const { db, event, confirmation } = setup();
+    const pendingPayload = { ...eventPayload, eventKind: 'measurement' as const, details: { fieldType: 'temperature', value: 38.5, note: '虚构候选体温' } };
+    const pending = await event.execute(ACTOR, command({ action: 'health_event.record', payload: pendingPayload }));
+    const modifiedPayload = { ...pendingPayload, details: { fieldType: 'temperature', value: 37.2, note: '虚构确认体温' } };
+    const result = await confirmation.execute(ACTOR, responseCommand(db, { action: 'confirmation.resolve', payload: { confirmationRef: pending.confirmation!.confirmationRef, decision: 'modify', modifiedPayload } }));
+    expect(result.status).toBe('succeeded');
+    expect(db.rows('health_events')[0]).toMatchObject({
+      eventDataJson: modifiedPayload.details,
+      normalizedText: '{"fieldType":"temperature","note":"虚构确认体温","value":37.2} 体温',
+      keywords: ['体温', 'temperature', '虚构确认体温', '37.2'],
+    });
+  });
+  it('共同健康事件确认修改公共正文后同步更新检索投影', async () => {
+    const { db, event, confirmation } = setup();
+    const payload = {
+      commonEvent: { relatedMemberRefs: [IDS.child], eventKind: 'symptom' as const, occurredAt: time, statementKind: 'family_report' as const, detailsSchemaVersion: 1 as const, details: { text: '虚构候选症状' } },
+      memberDetails: [{ memberRef: IDS.child, detailSchemaVersion: 1 as const, details: { allergy: '虚构候选过敏原' } }],
+    };
+    const pending = await event.execute(ACTOR, command({ action: 'health_event.composite_record', payload }));
+    const modifiedPayload = { ...payload, commonEvent: { ...payload.commonEvent, details: { text: '虚构确认症状' } } };
+    const result = await confirmation.execute(ACTOR, responseCommand(db, { action: 'confirmation.resolve', payload: { confirmationRef: pending.confirmation!.confirmationRef, decision: 'modify', modifiedPayload } }));
+    expect(result.status).toBe('succeeded');
+    expect(db.rows('health_events')[0]).toMatchObject({
+      eventDataJson: modifiedPayload.commonEvent.details,
+      normalizedText: '{"text":"虚构确认症状"} {"allergy":"虚构候选过敏原"}',
+      keywords: ['虚构确认症状', '虚构候选过敏原'],
+    });
+  });
+  it('共同健康事件确认批准后保持公共正文与检索投影一致', async () => {
+    const { db, event, confirmation } = setup();
+    const payload = {
+      commonEvent: { relatedMemberRefs: [IDS.child], eventKind: 'symptom' as const, occurredAt: time, statementKind: 'family_report' as const, detailsSchemaVersion: 1 as const, details: { text: '虚构共同症状' } },
+      memberDetails: [{ memberRef: IDS.child, detailSchemaVersion: 1 as const, details: { allergy: '虚构过敏原' } }],
+    };
+    const pending = await event.execute(ACTOR, command({ action: 'health_event.composite_record', payload }));
+    const result = await confirmation.execute(ACTOR, responseCommand(db, { action: 'confirmation.resolve', payload: { confirmationRef: pending.confirmation!.confirmationRef, decision: 'approve' } }));
+    expect(result.status).toBe('succeeded');
+    expect(db.rows('health_events')[0]).toMatchObject({ eventDataJson: payload.commonEvent.details, normalizedText: '{"text":"虚构共同症状"} {"allergy":"虚构过敏原"}', keywords: ['虚构共同症状', '虚构过敏原'] });
   });
   it('原关键记忆修订为普通文本也不能绕过关键事实确认', async () => {
     const { memory, confirmation, db } = setup();
