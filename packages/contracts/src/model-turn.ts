@@ -66,6 +66,7 @@ export type ModelTurnReferences = {
   memberRefs: ReadonlySet<string>;
   evidenceRefs: ReadonlySet<string>;
   receiptRefs: ReadonlySet<string>;
+  previousReceiptRefs?: ReadonlySet<string>;
   confirmationRefs: ReadonlySet<string>;
   confirmationActionTypes: ReadonlyMap<string, ActionType>;
   targetRefs: ReadonlySet<string>;
@@ -250,8 +251,8 @@ export function parseModelTurnOutput(value: unknown, references: ModelTurnRefere
     return output;
   }
   assertReferences(output.message.evidenceRefs, references.evidenceRefs, 'EVIDENCE_REFERENCE_INVALID', 'Reply contains an unknown evidence reference.');
-  assertReferences(output.message.receiptRefs, references.receiptRefs, 'RECEIPT_REFERENCE_INVALID', 'Reply contains an unknown receipt reference.');
-  if (output.message.receiptRefs.length !== references.receiptRefs.size) {
+  assertReferences(output.message.receiptRefs, new Set([...references.receiptRefs, ...(references.previousReceiptRefs ?? [])]), 'RECEIPT_REFERENCE_INVALID', 'Reply contains an unknown receipt reference.');
+  if ([...references.receiptRefs].some(ref => !output.message.receiptRefs.includes(ref))) {
     throw new SafeError({
       code: 'RECEIPT_REFERENCE_COVERAGE_INVALID',
       category: 'protocol',

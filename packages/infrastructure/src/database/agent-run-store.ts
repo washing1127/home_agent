@@ -1,0 +1,191 @@
+import { sql, type Kysely, type Transaction } from 'kysely';
+import { v7 } from 'uuid';
+import { Type } from '@sinclair/typebox';
+import { ActionProposalSchema, ExecutionReceiptSchema } from '../../../contracts/src/actions';
+import { parseOrThrow, StrictObject, JsonValueRef, SafeIdentifierSchema, StrictDictionary, UUIDSchema } from '../../../contracts/src/common';
+import { SafeError } from '../../../contracts/src/errors';
+import { assertRunTransition, isTerminal } from '../../../application/src/agent/run-coordinator';
+import type { AgentRunStore, RunIdentity, RunProgress, RunStatus } from '../../../application/src/agent/types';
+import { resolveReferences } from '../../../application/src/agent/references';
+import type { ExecutionReceipt } from '../../../contracts/src/actions';
+import { fingerprint, json } from '../../../application/src/ports/context';
+import { createRepositories } from './repositories';
+import type { DatabaseSchema } from './schema';
+
+const BindingsSchema = StrictDictionary(SafeIdentifierSchema, UUIDSchema, { maxProperties: 256 });
+const ProgressSchema = StrictObject({ modelCallId: Type.Optional(UUIDSchema), toolAttempts: Type.Optional(Type.Integer({ minimum: 0 })), inputSnapshot: Type.Optional(JsonValueRef), objectBindings: Type.Optional(BindingsSchema), confirmationBindings: Type.Optional(BindingsSchema), finalResponse: Type.Optional(JsonValueRef), attemptErrors: Type.Optional(Type.Array(StrictObject({ code: Type.String(), at: Type.String() }), { maxItems: 32 })), receipts: Type.Array(ExecutionReceiptSchema, { maxItems: 128 }), proposals: Type.Optional(Type.Array(ActionProposalSchema, { maxItems: 128 })), fallback_template_used: Type.Optional(Type.Boolean()), fallback_template_version: Type.Optional(Type.Integer()), final_model_error: Type.Optional(Type.String({ maxLength: 128 })) });
+const progressOf = (value: unknown): RunProgress => value === null ? { receipts: [] } : parseOrThrow(ProgressSchema, value) as RunProgress;
+const stale = () => new SafeError({ code: 'RUN_SUPERSEDED', category: 'cancelled', retryable: false, userMessage: '已由新消息取代。' });
+type Executor = Kysely<DatabaseSchema> | Transaction<DatabaseSchema>;
+async function lockRun(tx: Executor, run: RunIdentity) {
+  await sql`SELECT set_config('lock_timeout', '5000', true), set_config('statement_timeout', '5000', true)`.execute(tx);
+  // The same lock order as ingress is the commit barrier: conversation, then run.
+  const conversation = await tx.selectFrom('conversations').selectAll().where('household_id', '=', run.householdId).where('id', '=', run.conversationId).forUpdate().executeTakeFirst();
+  const row = await tx.selectFrom('agent_runs').selectAll().where('household_id', '=', run.householdId).where('id', '=', run.runId).forUpdate().executeTakeFirst();
+  if (run.lease) {
+    const task = await tx.selectFrom('task_records').selectAll().where('id', '=', run.lease.taskRecordId).where('household_id', '=', run.householdId).forUpdate().executeTakeFirst();
+    if (!task || task.target_id !== run.runId || task.status !== 'running' || task.lease_worker_id !== run.lease.workerId || task.lease_version !== run.lease.version || !task.lease_expires_at || task.lease_expires_at.getTime() <= Date.now() || task.cancellation_requested_at) throw new SafeError({ code: 'STALE_TASK_LEASE', category: 'conflict', retryable: false, userMessage: '任务已由其他执行器接管。' });
+  }
+  if (!conversation || !row || row.conversation_id !== conversation.id) throw stale();
+  return { conversation, row };
+}
+function requireCurrent(locked: Awaited<ReturnType<typeof lockRun>>, run: RunIdentity) {
+  if (locked.conversation.processing_version !== run.processingVersion || locked.row.processing_version !== run.processingVersion || isTerminal(locked.row.status)) throw stale();
+}
+async function change(tx: Executor, run: RunIdentity, from: RunStatus, to: RunStatus, reason: string) {
+  assertRunTransition(from, to); if (from === to) return;
+  await tx.updateTable('agent_runs').set({ status: to, ...(to === 'preparing_inputs' ? { started_at: new Date() } : {}), ...(isTerminal(to) ? { finished_at: new Date() } : {}) }).where('id', '=', run.runId).where('household_id', '=', run.householdId).execute();
+  await tx.insertInto('agent_run_transitions').values({ id: v7(), household_id: run.householdId, run_id: run.runId, from_status: from, to_status: to, reason_code: reason, trigger_message_id: null, task_id: null, metadata_json: { processingVersion: run.processingVersion } }).execute();
+  await sql`SELECT pg_notify('home_health_agent_run', ${run.runId})`.execute(tx);
+}
+export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
+  const store: AgentRunStore = {
+    async recordModelOutput(run, output, turn) {
+      await db.transaction().execute(async tx => {
+        const locked = await lockRun(tx, run); requireCurrent(locked, run);
+        let modelCallId = run.progress.modelCallId;
+        const envelope = output && typeof output === 'object' ? output as Record<string, unknown> : {};
+        if (!modelCallId) {
+          // Direct in-process ModelEngine implementations are local programmable adapters.
+          const providerId = v7(); modelCallId = v7();
+          await tx.insertInto('provider_calls').values({ id: providerId, household_id: run.householdId, run_id: run.runId, task_id: run.lease?.taskRecordId ?? null, provider_type: 'model', provider_config_id: 'in-process-engine/v1', service_name: 'in-process-engine', purpose: run.status === 'composing_response' ? 'compose_final_response' : 'decide_next_step', attempt_no: 1, finished_at: new Date(), duration_ms: null, input_tokens: null, output_tokens: null, usage_json: null, estimated_cost: null, currency: null, status: 'succeeded', http_status: null, error_category: null, request_audit_ref: null, response_audit_ref: null }).execute();
+          await tx.insertInto('model_calls').values({ id: modelCallId, household_id: run.householdId, provider_call_id: providerId, run_id: run.runId, model_config_version: 'model-turn/v1', context_budget: 262144, input_tokens: null, output_tokens: null, turn_no: turn, output_type: typeof envelope.kind === 'string' ? envelope.kind : 'invalid', finish_reason: 'completed' }).execute();
+          run.progress.modelCallId = modelCallId;
+        }
+        if (!Array.isArray(envelope.proposals)) return;
+        for (const raw of envelope.proposals.slice(0, 128)) {
+          let resolved; let valid = true;
+          try { resolved = parseOrThrow(ActionProposalSchema, resolveReferences(parseOrThrow(ActionProposalSchema, raw), run)); } catch { valid = false; }
+          const key = fingerprint({ householdId: run.householdId, runId: run.runId, proposal: resolved ?? raw });
+          const action = raw && typeof raw === 'object' && 'action' in raw && typeof raw.action === 'string' ? raw.action.slice(0, 128) : 'invalid';
+          const existing = await tx.selectFrom('action_proposals').selectAll().where('household_id', '=', run.householdId).where('idempotency_scope', '=', 'run_action').where('idempotency_key', '=', key).forUpdate().executeTakeFirst();
+          if (existing) {
+            const stored = existing.arguments_json as Record<string, unknown>;
+            if (existing.run_id !== run.runId || existing.operator_member_id !== run.actor.operatorMemberId || existing.action_type !== action || fingerprint(stored.resolvedProposal ?? stored.proposal) !== fingerprint(resolved ?? raw)) throw new SafeError({ code: 'PROPOSAL_IDEMPOTENCY_CONFLICT', category: 'conflict', retryable: false, userMessage: '操作建议与已有记录不一致。' });
+            // The first model call remains the FK owner; retain every replay's call link in the audit payload.
+            const priorCallIds = Array.isArray(stored.modelCallIds) ? stored.modelCallIds.filter((id): id is string => typeof id === 'string') : [existing.model_call_id];
+            await tx.updateTable('action_proposals').set({ arguments_json: json({ ...stored, modelCallIds: [...new Set([...priorCallIds, modelCallId])] }) }).where('id', '=', existing.id).where('household_id', '=', run.householdId).execute();
+          } else {
+            await tx.insertInto('action_proposals').values({ id: v7(), household_id: run.householdId, run_id: run.runId, model_call_id: modelCallId, action_type: action, schema_version: 1, arguments_json: json({ proposal: raw, ...(resolved ? { resolvedProposal: resolved } : {}), modelCallIds: [modelCallId] }), operator_member_id: run.actor.operatorMemberId, idempotency_scope: 'run_action', idempotency_key: key, validation_status: valid ? 'pending' : 'rejected', requires_confirmation: false, error_category: valid ? null : 'protocol' }).execute();
+          }
+        }
+      });
+    },
+    async rejectActions(run, code) {
+      await db.transaction().execute(async tx => { const locked = await lockRun(tx, run); requireCurrent(locked, run); await tx.updateTable('action_proposals').set({ validation_status: 'rejected', error_category: code }).where('household_id', '=', run.householdId).where('run_id', '=', run.runId).where('validation_status', '=', 'pending').execute(); });
+    },
+    async actionStarted(run, command) {
+      return db.transaction().execute(async tx => {
+        const locked = await lockRun(tx, run); requireCurrent(locked, run);
+        const proposal = await tx.selectFrom('action_proposals').selectAll().where('household_id', '=', run.householdId).where('run_id', '=', run.runId).where('idempotency_key', '=', command.idempotencyKey).orderBy('created_at', 'desc').forUpdate().executeTakeFirstOrThrow();
+        await tx.updateTable('action_proposals').set({ validation_status: 'valid' }).where('id', '=', proposal.id).execute();
+        const previous = await tx.selectFrom('action_executions').select(['id', 'status', 'attempt_no']).where('action_proposal_id', '=', proposal.id).orderBy('attempt_no', 'desc').execute();
+        const succeeded = previous.find(row => row.status === 'succeeded' || row.status === 'waiting_confirmation'); if (succeeded) return succeeded.id;
+        const id = v7(); await tx.insertInto('action_executions').values({ id, household_id: run.householdId, action_proposal_id: proposal.id, attempt_no: (previous[0]?.attempt_no ?? 0) + 1, status: 'running', business_record_type: null, business_record_id: null, transaction_ref: null, external_reconciliation_ref: null, finished_at: null, error_category: null }).execute(); return id;
+      });
+    },
+    async actionFinished(run, id, receipt) {
+      await db.transaction().execute(async tx => { const locked = await lockRun(tx, run); requireCurrent(locked, run); await finishAction(tx, run, id, receipt); });
+    },
+    async toolStarted(run, request, reused) {
+      return db.transaction().execute(async tx => {
+        const locked = await lockRun(tx, run); requireCurrent(locked, run); const id = v7();
+        await tx.insertInto('tool_calls').values({ id, household_id: run.householdId, run_id: run.runId, tool_name: request.tool, tool_version: request.toolVersion, input_schema_version: 1, arguments_json: json({ request: request.arguments, resolved: resolveReferences(request.arguments, run) }), result_schema_version: null, result_json: null, period_start: null, period_end: null, freshness_json: { reused }, source_ids_json: sql`'[]'::jsonb`, status: 'running', error_category: null }).execute();
+        const progress = progressOf(locked.row.progress_summary_json); progress.toolAttempts = Math.max(progress.toolAttempts ?? 0, run.progress.toolAttempts ?? 0);
+        await tx.updateTable('agent_runs').set({ progress_summary_json: json(progress) }).where('id', '=', run.runId).execute(); return id;
+      });
+    },
+    async toolFinished(run, id, result, reused) {
+      const sourceIds = result.evidenceRefs.map(ref => run.evidenceRefs.get(ref)).filter((id): id is string => !!id);
+      await db.updateTable('tool_calls').set({ result_schema_version: 1, result_json: json(result), freshness_json: { retrievedAt: result.retrievedAt, validUntil: result.validUntil ?? null, reused }, source_ids_json: sql`${JSON.stringify(sourceIds)}::jsonb`, status: result.status === 'succeeded' ? 'succeeded' : result.status === 'cancelled' ? 'cancelled' : result.status === 'stale' ? 'superseded' : 'failed', error_category: 'error' in result ? result.error?.category ?? null : null }).where('household_id', '=', run.householdId).where('run_id', '=', run.runId).where('id', '=', id).where('status', '=', 'running').execute();
+    },
+    async load(householdId, runId) {
+      const row = await db.selectFrom('agent_runs').selectAll().where('household_id', '=', householdId).where('id', '=', runId).executeTakeFirstOrThrow();
+      const message = await db.selectFrom('messages').selectAll().where('household_id', '=', householdId).where('id', '=', row.trigger_message_id).executeTakeFirstOrThrow();
+      const actor = await db.selectFrom('members').selectAll().where('household_id', '=', householdId).where('id', '=', message.operator_member_id!).where('status', '=', 'active').executeTakeFirstOrThrow();
+      const conversation = await db.selectFrom('conversations').selectAll().where('household_id', '=', householdId).where('id', '=', row.conversation_id).executeTakeFirstOrThrow();
+      const household = await db.selectFrom('households').select('default_timezone').where('id', '=', householdId).executeTakeFirstOrThrow();
+      if (message.role !== 'user' || conversation.owner_member_id !== actor.id) throw stale();
+      return { householdId, runId, conversationId: row.conversation_id, triggerMessageId: row.trigger_message_id, processingVersion: row.processing_version, status: row.status, actor: { householdId, operatorMemberId: actor.id, role: actor.role, timezone: household.default_timezone }, progress: progressOf(row.progress_summary_json) };
+    },
+    async assertCurrent(run) {
+      if (run.lease) {
+        const task = await db.selectFrom('task_records').select('id').where('id', '=', run.lease.taskRecordId).where('household_id', '=', run.householdId).where('target_id', '=', run.runId).where('lease_worker_id', '=', run.lease.workerId).where('lease_version', '=', run.lease.version).where('status', '=', 'running').where('lease_expires_at', '>', new Date()).where('cancellation_requested_at', 'is', null).executeTakeFirst();
+        if (!task) throw new SafeError({ code: 'STALE_TASK_LEASE', category: 'conflict', retryable: false, userMessage: '任务已由其他执行器接管。' });
+      }
+      const row = await db.selectFrom('agent_runs as r').innerJoin('conversations as c', 'c.id', 'r.conversation_id').select(['r.status', 'r.processing_version as run_version', 'c.processing_version']).where('r.household_id', '=', run.householdId).where('r.id', '=', run.runId).where('c.id', '=', run.conversationId).executeTakeFirst();
+      if (!row || row.run_version !== run.processingVersion || row.processing_version !== run.processingVersion || isTerminal(row.status)) throw stale();
+    },
+    async transition(run, status, reason) {
+      return db.transaction().execute(async tx => {
+        const locked = await lockRun(tx, run);
+        if (isTerminal(locked.row.status)) { if (locked.row.status === status || locked.row.status === 'superseded') return locked.row.status; assertRunTransition(locked.row.status, status); }
+        if (!isTerminal(status)) requireCurrent(locked, run);
+        await change(tx, run, locked.row.status, status, reason); return status;
+      });
+    },
+    async inputs(run) {
+      return db.transaction().execute(async tx => {
+        const locked = await lockRun(tx, run); requireCurrent(locked, run);
+        const trigger = await tx.selectFrom('messages').select('sequence_no').where('household_id', '=', run.householdId).where('id', '=', run.triggerMessageId).executeTakeFirstOrThrow();
+        const rows = await tx.selectFrom('messages').selectAll().where('household_id', '=', run.householdId).where('conversation_id', '=', run.conversationId).where('sequence_no', '<=', trigger.sequence_no).where('role', '=', 'user').orderBy('sequence_no', 'desc').limit(50).execute();
+        const messages = [];
+        for (const [ordinal, message] of rows.reverse().entries()) {
+          let source = await tx.selectFrom('source_items').select('id').where('household_id', '=', run.householdId).where('message_id', '=', message.id).where('source_kind', '=', 'message').executeTakeFirst();
+          if (!source) { source = { id: v7() }; await tx.insertInto('source_items').values({ id: source.id, household_id: run.householdId, source_kind: 'message', message_id: message.id, attachment_id: null, attachment_derivative_id: null, tool_call_id: null, audit_event_id: null, location_json: null }).execute(); }
+          const included = await tx.selectFrom('agent_run_messages').select('id').where('run_id', '=', run.runId).where('message_id', '=', message.id).executeTakeFirst();
+          if (!included) await tx.insertInto('agent_run_messages').values({ id: v7(), household_id: run.householdId, run_id: run.runId, message_id: message.id, usage_role: 'merged', ordinal: ordinal + 1 }).execute();
+          messages.push({ id: message.id, sourceId: source.id, text: message.original_text ?? '', role: 'user' as const });
+        }
+        const members = await tx.selectFrom('members').select(['id', 'preferred_name as label']).where('household_id', '=', run.householdId).where('status', '=', 'active').orderBy('id').execute();
+        const pending = await tx.selectFrom('confirmation_requests').selectAll().where('household_id', '=', run.householdId).where('conversation_id', '=', run.conversationId).where('operator_member_id', '=', run.actor.operatorMemberId).where('status', '=', 'pending').orderBy('id').limit(32).execute();
+        const confirmations = pending.filter(row => !row.expires_at || row.expires_at > new Date()).map(row => {
+          const snapshot = row.display_snapshot_json as { proposal?: unknown }; const proposal = parseOrThrow(ActionProposalSchema, snapshot.proposal);
+          return { id: row.id, action: proposal.action, payload: json(proposal.payload) };
+        });
+        const previous = await tx.selectFrom('agent_runs').select('progress_summary_json').where('household_id', '=', run.householdId).where('conversation_id', '=', run.conversationId).where('processing_version', '<', run.processingVersion).where('status', '=', 'superseded').orderBy('processing_version', 'desc').limit(10).execute();
+        const previousRunReceipts = previous.flatMap(row => progressOf(row.progress_summary_json).receipts).slice(0, 128);
+        const previousRunBindings = Object.assign({}, ...previous.map(row => progressOf(row.progress_summary_json).objectBindings ?? {})) as Record<string, string>;
+        return { messages, members, confirmations, previousRunReceipts, previousRunBindings };
+      });
+    },
+    async saveProgress(run, progress) {
+      await db.transaction().execute(async tx => { const locked = await lockRun(tx, run); requireCurrent(locked, run); const prior = progressOf(locked.row.progress_summary_json); const objectBindings = { ...prior.objectBindings, ...progress.objectBindings }, confirmationBindings = { ...prior.confirmationBindings, ...progress.confirmationBindings }; const receipts = [...new Map([...prior.receipts, ...progress.receipts].map(item => [item.receiptRef, item])).values()]; await tx.updateTable('agent_runs').set({ progress_summary_json: json(parseOrThrow(ProgressSchema, { ...progress, receipts, objectBindings, confirmationBindings })) }).where('id', '=', run.runId).execute(); });
+    },
+    async saveResponse(run, response, progress, status) {
+      return db.transaction().execute(async tx => {
+        const locked = await lockRun(tx, run); requireCurrent(locked, run); assertRunTransition(locked.row.status, status);
+        const id = v7();
+        await tx.insertInto('messages').values({ id, household_id: run.householdId, conversation_id: run.conversationId, sequence_no: locked.conversation.next_sequence, role: 'assistant', operator_member_id: null, content_type: 'text', original_text: response.message.text, reply_to_message_id: locked.row.trigger_message_id, assistant_status: 'complete', submitted_via_session_id: null, client_message_key: null }).execute();
+        await tx.updateTable('conversations').set({ next_sequence: (BigInt(locked.conversation.next_sequence) + 1n).toString(), last_message_at: new Date() }).where('id', '=', run.conversationId).execute();
+        await tx.updateTable('agent_runs').set({ progress_summary_json: json(parseOrThrow(ProgressSchema, { ...progressOf(locked.row.progress_summary_json), ...progress, finalResponse: response })) }).where('id', '=', run.runId).execute();
+        await change(tx, run, locked.row.status, status, progress.fallback_template_used ? 'fallback_reply_saved' : 'reply_saved'); return id;
+      });
+    },
+    services(run) {
+      return { newId: v7, now: () => new Date(), unitOfWork: async work => db.transaction().execute(async tx => {
+        const locked = await lockRun(tx, run); requireCurrent(locked, run);
+        const value = await work(createRepositories(tx));
+        // Read the version immediately before commit while ingress remains blocked on this conversation lock.
+        const final = await lockRun(tx, run); requireCurrent(final, run);
+        const receipt = parseOrThrow(ExecutionReceiptSchema, value);
+        if (run.actionExecutionId) await finishAction(tx, run, run.actionExecutionId, receipt);
+        const key = fingerprint(receipt.receiptRef).slice(0, 24);
+        const projected = { ...receipt, receiptRef: `receipt-${key}`, ...(receipt.result ? { result: { ...receipt.result, ...(receipt.result.objectRef ? { objectRef: `object-${key}` } : {}) } } : {}), ...(receipt.confirmation ? { confirmation: { ...receipt.confirmation, confirmationRef: `confirmation-${key}` } } : {}) };
+        const progress = progressOf(final.row.progress_summary_json);
+        if (receipt.result?.objectRef) progress.objectBindings = { ...progress.objectBindings, [`object-${key}`]: receipt.result.objectRef };
+        if (receipt.confirmation) progress.confirmationBindings = { ...progress.confirmationBindings, [`confirmation-${key}`]: receipt.confirmation.confirmationRef };
+        progress.receipts = [...new Map([...progress.receipts, projected].map(item => [item.receiptRef, item])).values()];
+        await tx.updateTable('agent_runs').set({ progress_summary_json: json(progress) }).where('id', '=', run.runId).execute();
+        return value;
+      }) };
+    },
+  };
+  return store;
+}
+
+async function finishAction(tx: Executor, run: RunIdentity, id: string, receipt: ExecutionReceipt) {
+  const status = receipt.status === 'succeeded' ? 'succeeded' : receipt.status === 'needs_confirmation' ? 'waiting_confirmation' : receipt.status === 'unknown' ? 'unknown' : receipt.status === 'rejected' ? 'rejected' : 'failed';
+  await tx.updateTable('action_executions').set({ status, business_record_type: receipt.action, business_record_id: receipt.result?.objectRef ?? null, finished_at: new Date(), error_category: receipt.error?.category ?? null }).where('household_id', '=', run.householdId).where('id', '=', id).where('status', '=', 'running').execute();
+  if (receipt.status === 'needs_confirmation') await tx.updateTable('action_proposals').set({ requires_confirmation: true }).where('id', '=', tx.selectFrom('action_executions').select('action_proposal_id').where('id', '=', id)).execute();
+}

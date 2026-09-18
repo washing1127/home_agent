@@ -8,6 +8,8 @@ import { createAuthStore } from './auth-store';
 import { createAttachmentStore, createReliableMessageStore } from './ingress-store';
 import { createTaskRecoveryStore } from '../tasks/task-recovery-store';
 import { createTaskRuntimeStore } from '../tasks/task-runtime-store';
+import { createAgentModelAuditStore } from './agent-model-audit-store';
+import { createAgentRunStore } from './agent-run-store';
 import { createProviderCallAuditStore } from './provider-call-audit-store';
 
 /** Internal connection factory. Never handed to application code or Agent Core. */
@@ -28,6 +30,8 @@ export function createDatabase(connectionString: string) {
     taskRecovery: createTaskRecoveryStore(db),
     taskRuntime: createTaskRuntimeStore(db),
     providerCallAudit: createProviderCallAuditStore(db),
+    agentRuns: createAgentRunStore(db),
+    agentModelAudit: createAgentModelAuditStore(db),
     close: () => db.destroy(),
   };
 }

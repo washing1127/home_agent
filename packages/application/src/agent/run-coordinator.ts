@@ -1,0 +1,141 @@
+import { SafeError } from '../../../contracts/src/errors';
+import type { RunStatus } from './types';
+
+const nextStates: Partial<Record<RunStatus, readonly RunStatus[]>> = {
+  queued: ['preparing_inputs'], preparing_inputs: ['assembling_context'], assembling_context: ['calling_model'],
+  calling_model: ['executing_tools', 'validating_actions', 'composing_response'], executing_tools: ['calling_model'],
+  validating_actions: ['executing_actions', 'calling_model'], executing_actions: ['calling_model', 'composing_response'],
+  composing_response: ['completed', 'completed_needs_confirmation'],
+};
+export function isTerminal(status: RunStatus): boolean { return nextStates[status] === undefined; }
+export function assertRunTransition(from: RunStatus, to: RunStatus): void {
+  if (from === to) return;
+  if (!isTerminal(from) && (nextStates[from]!.includes(to) || ['superseded', 'cancelled', 'failed_retryable', 'failed_terminal'].includes(to))) return;
+  throw new SafeError({ code: 'RUN_TRANSITION_INVALID', category: 'conflict', retryable: false, userMessage: '运行状态转换无效。' });
+}
+
+import { MODEL_TURN_PROTOCOL, parseModelTurnOutput } from '../../../contracts/src/model-turn';
+import { references, type AgentRunStore, type FinalResponse, type ModelEngine, type ReplyStream, type RunProgress, type TrustedRunContext } from './types';
+import { ContextAssembler } from './context-assembler';
+import { ActionExecutor } from '../actions/executor';
+import { AgentToolRegistry } from '../tools/registry';
+import { ToolExecutor } from '../tools/executor';
+import { protocolError } from './references';
+import { renderReply } from './reply-renderer';
+
+export function receiptFallback(run: TrustedRunContext): FinalResponse {
+  const text = run.receipts.map(receipt => {
+    if (receipt.status === 'succeeded') return `已完成：${receipt.result?.summary ?? '操作已完成。'}`;
+    if (receipt.status === 'needs_confirmation') return `请确认：${receipt.confirmation?.prompt ?? '候选尚未生效。'}`;
+    if (receipt.status === 'unknown') return '操作结果正在核对，请勿重复提交。';
+    if (receipt.status === 'not_executed_superseded') return '新消息到达，这项操作未执行。';
+    return '操作未完成，请检查输入或稍后再试。';
+  }).join('\n');
+  return { protocol: MODEL_TURN_PROTOCOL, kind: 'final_response', schemaVersion: 1, message: { text: text || '处理暂时未完成，请稍后再试。', evidenceRefs: [], receiptRefs: run.receipts.map(receipt => receipt.receiptRef) } };
+}
+export class AgentRunCoordinator {
+  readonly #active = new Map<string, AbortController>();
+  readonly #executing = new Map<string, Promise<{ status: RunStatus }>>();
+  constructor(private readonly dependencies: { store: AgentRunStore; model: ModelEngine; tools?: AgentToolRegistry; maxTurns?: number; timeoutMs?: number; pollIntervalMs?: number }) {}
+  execute(householdId: string, runId: string, options: { signal?: AbortSignal; stream?: ReplyStream; checkpoint?: () => Promise<void>; finalAttempt?: boolean; lease?: import('./types').TaskLease } = {}): Promise<{ status: RunStatus }> {
+    const key = `${householdId}:${runId}`, pending = this.#executing.get(key);
+    if (pending) return pending;
+    const promise = this.#execute(householdId, runId, options).finally(() => this.#executing.delete(key));
+    this.#executing.set(key, promise); return promise;
+  }
+  supersede(householdId: string, runId: string): void { this.#active.get(`${householdId}:${runId}`)?.abort('superseded'); }
+  async #execute(householdId: string, runId: string, options: { signal?: AbortSignal; stream?: ReplyStream; checkpoint?: () => Promise<void>; finalAttempt?: boolean; lease?: import('./types').TaskLease }): Promise<{ status: RunStatus }> {
+    const store = this.dependencies.store, snapshot = { ...await store.load(householdId, runId), ...(options.lease ? { lease: options.lease } : {}) };
+    if (isTerminal(snapshot.status)) return { status: snapshot.status };
+    const controller = new AbortController(); this.#active.set(`${householdId}:${runId}`, controller);
+    const cancel = () => controller.abort('cancelled'); options.signal?.addEventListener('abort', cancel, { once: true }); if (options.signal?.aborted) cancel();
+    const deadlineAt = new Date(Date.now() + (this.dependencies.timeoutMs ?? 60_000));
+    let interrupted: unknown; let checking = false; let finalizing = false; let finalizeDeadline = 0;
+    const assertCurrent = async () => {
+      const timeout = interrupted instanceof SafeError && interrupted.category === 'timeout';
+      if (interrupted && !(finalizing && timeout)) throw interrupted;
+      if (controller.signal.aborted && !(finalizing && timeout)) throw new SafeError({ code: controller.signal.reason === 'superseded' ? 'RUN_SUPERSEDED' : 'RUN_CANCELLED', category: 'cancelled', retryable: false, userMessage: '运行已取消。' });
+      if ((!finalizing && Date.now() >= deadlineAt.getTime()) || (finalizing && Date.now() >= finalizeDeadline)) throw new SafeError({ code: 'RUN_TIMEOUT', category: 'timeout', retryable: true, userMessage: '处理超时。' });
+      try { await options.checkpoint?.(); await store.assertCurrent(snapshot); } catch (error) { interrupted = error; controller.abort('superseded'); throw error; }
+    };
+    const monitor = setInterval(() => { if (!finalizing && !checking) { checking = true; void assertCurrent().catch(error => { interrupted = error; controller.abort(); }).finally(() => { checking = false; }); } }, this.dependencies.pollIntervalMs ?? 100);
+    const run: TrustedRunContext = { ...snapshot, signal: controller.signal, deadlineAt, memberRefs: new Map(), evidenceRefs: new Map(), targetRefs: new Map(), confirmationRefs: new Map(), confirmationActionTypes: new Map(), receipts: structuredClone(snapshot.progress.receipts), allowedTools: new Set(), allowedActions: new Set(), assertCurrent };
+    let progress: RunProgress = run.progress; let streamed = false;
+    const stream = options.stream ? { chunk: async (text: string) => { await assertCurrent(); streamed = true; await options.stream!.chunk(text); }, invalidate: async () => { await options.stream!.invalidate(); streamed = false; } } : undefined;
+    const transition = async (next: RunStatus) => { await assertCurrent(); run.status = await store.transition(run, next, 'agent_step'); };
+    try {
+      await assertCurrent();
+      if (run.status === 'queued') await transition('preparing_inputs');
+      if (run.status === 'preparing_inputs') await transition('assembling_context');
+      const registry = this.dependencies.tools ?? new AgentToolRegistry();
+      let request = await new ContextAssembler(store, registry).assemble(run);
+      const actions = new ActionExecutor(store), tools = new ToolExecutor(registry, undefined, store);
+      if (run.status === 'assembling_context') await transition('calling_model');
+      // Saved proposals are replayed through service idempotency, never regenerated by a model.
+      if (progress.proposals && ['validating_actions', 'executing_actions'].includes(run.status)) {
+        if (run.status === 'validating_actions') await transition('executing_actions');
+        const pending = progress.proposals.filter(proposal => !run.receipts.some(receipt => receipt.proposalKey === proposal.proposalKey));
+        if (pending.length) await actions.executeBatch(run, pending);
+        progress = { ...progress, receipts: structuredClone(run.receipts) }; await store.saveProgress(run, progress);
+      }
+      if (run.status === 'executing_tools') await transition('calling_model');
+      if (run.receipts.length && run.status !== 'composing_response') await transition('composing_response');
+      const maxTurns = this.dependencies.maxTurns ?? 12;
+      for (let turn = 1; turn <= maxTurns; turn++) {
+        await assertCurrent();
+        const composing = run.status === 'composing_response';
+        request = { ...request, purpose: composing ? 'compose_final_response' : 'decide_next_step', priorReceipts: structuredClone(run.receipts), ...(composing ? { availableTools: [], availableActions: [] } : {}) };
+        let output;
+        try {
+          delete run.progress.modelCallId;
+          let audited = false;
+          const auditRawOutput = async (value: unknown) => { await assertCurrent(); await store.recordModelOutput?.(run, value, turn); audited = true; };
+          const raw = await abortable(this.dependencies.model.invoke(run, request, turn, composing ? stream : undefined, auditRawOutput), run.signal);
+          await assertCurrent(); if (!audited) await auditRawOutput(raw);
+          output = parseModelTurnOutput(raw, references(run));
+          if (composing && output.kind !== 'final_response') throw protocolError('FINAL_RESPONSE_REQUIRED');
+          if (output.kind === 'final_response') {
+            output = { ...output, message: { ...output.message, text: renderReply(output.message.text, run.receipts.length ? receiptFallback(run).message.text : undefined, request.toolResults) } };
+            if (run.receipts.length) progress = { ...progress, fallback_template_used: true, fallback_template_version: 1 };
+          }
+        } catch (error) {
+          if (error instanceof SafeError && ['validation', 'protocol'].includes(error.category)) await store.rejectActions?.(run, error.code);
+          const timeout = interrupted instanceof SafeError && interrupted.code === 'RUN_TIMEOUT' ? interrupted : error instanceof SafeError && error.code === 'RUN_TIMEOUT' ? error : undefined;
+          if (composing && run.receipts.length && timeout && (!interrupted || interrupted === timeout)) { interrupted = timeout; finalizing = true; finalizeDeadline = Date.now() + 5_000; }
+          await assertCurrent();
+          if (!composing || !run.receipts.length) throw error;
+          if (streamed) await stream?.invalidate();
+          output = receiptFallback(run); progress = { ...progress, fallback_template_used: true, fallback_template_version: 1, final_model_error: error instanceof SafeError ? error.code : 'FINAL_MODEL_FAILED' };
+        }
+        if (output.kind === 'tool_requests') { await transition('executing_tools'); const results = await tools.executeBatch(run, output.requests); request = { ...request, toolResults: [...request.toolResults, ...results] }; await transition('calling_model'); continue; }
+        if (output.kind === 'action_proposals') {
+          await transition('validating_actions'); progress = { ...progress, ...(run.progress.modelCallId ? { modelCallId: run.progress.modelCallId } : {}), proposals: output.proposals }; await store.saveProgress(run, progress);
+          await transition('executing_actions'); await actions.executeBatch(run, output.proposals);
+          progress = { ...progress, receipts: structuredClone(run.receipts) }; await store.saveProgress(run, progress); await transition('composing_response'); continue;
+        }
+        if (run.status !== 'composing_response') await transition('composing_response');
+        await assertCurrent();
+        const status = !progress.fallback_template_used && run.receipts.some(receipt => receipt.status === 'needs_confirmation') ? 'completed_needs_confirmation' : 'completed';
+        // Draft chunks are untrusted and may differ from the validated, rendered reply.
+        if (streamed) await stream?.invalidate();
+        await store.saveResponse(run, output, progress, status); return { status };
+      }
+      throw protocolError('MODEL_TURN_BUDGET_EXCEEDED');
+    } catch (error) {
+      if (streamed) await stream?.invalidate();
+      const safe = (interrupted ?? error) instanceof SafeError ? (interrupted ?? error) as SafeError : new SafeError({ code: 'AGENT_FAILED', category: 'internal', retryable: true, userMessage: '处理暂时不可用。' });
+      if (safe.code === 'STALE_TASK_LEASE') throw safe;
+      const status = safe.code === 'RUN_SUPERSEDED' ? 'superseded' : safe.code === 'RUN_CANCELLED' ? 'cancelled' : safe.retryable ? 'failed_retryable' : 'failed_terminal';
+      if (status === 'failed_retryable' && !options.finalAttempt) {
+        progress = { ...progress, receipts: structuredClone(run.receipts), attemptErrors: [...(progress.attemptErrors ?? []), { code: safe.code, at: new Date().toISOString() }].slice(-32) };
+        await store.saveProgress(run, progress); return { status };
+      }
+      const persisted = await store.transition(run, status === 'failed_retryable' ? 'failed_terminal' : status, safe.code); return { status: persisted };
+    } finally { clearInterval(monitor); options.signal?.removeEventListener('abort', cancel); this.#active.delete(`${householdId}:${runId}`); }
+  }
+}
+async function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  let onAbort: () => void = () => {};
+  const stopped = new Promise<never>((_resolve, reject) => { onAbort = () => reject(new SafeError({ code: 'RUN_CANCELLED', category: 'cancelled', retryable: false, userMessage: '运行已取消。' })); signal.addEventListener('abort', onAbort, { once: true }); if (signal.aborted) onAbort(); });
+  try { return await Promise.race([promise, stopped]); } finally { signal.removeEventListener('abort', onAbort); }
+}

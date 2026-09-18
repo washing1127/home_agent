@@ -1,0 +1,19 @@
+import type { ToolExecutionResult } from '../../../contracts/src/tools';
+
+/** Conservative wording check, not a semantic proof. Execution status always comes from the server. */
+export function mentionsOperationStatus(text: string): boolean {
+  const normalized = text.normalize('NFKC').toLowerCase().replace(/[\p{White_Space}\p{Cf}\p{P}\p{S}]/gu, '');
+  const operation = /(记录|记下|登记|录入|保存|存入|设置|设定|提醒|闹钟|安排|更新|修改|删除|撤回|撤销|取消|确认|批准|完成|生效|暂停|恢复)/u;
+  const status = /(已|了|好|妥|成功|失败|完成|生效|搞定|办好|done|saved|scheduled|updated)/u;
+  if (operation.test(normalized) && status.test(normalized)) return true;
+  const englishOperation = /(record|sav(?:e|ed|ing)|stor(?:e|ed|ing)|log(?:ged|ging)?|schedul|remind|alarm|set|updat|modif|delet|remov|cancel|confirm|approv|withdraw|complet|activat|paus|resum)/u;
+  const englishStatus = /(ihave|ive|wehave|weve|hasbeen|havebeen|isnow|already|success|fail|done|allset|completed|recorded|saved|stored|logged|scheduled|updated|modified|deleted|removed|cancelled|confirmed|approved|activated|paused|resumed)/u;
+  return englishOperation.test(normalized) && englishStatus.test(normalized);
+}
+
+export function renderReply(text: string, receiptText: string | undefined, tools: readonly ToolExecutionResult[]): string {
+  const status = receiptText ?? '本轮没有执行记录、修改或提醒操作。';
+  if (!mentionsOperationStatus(text)) return `${text}\n\n执行状态：\n${status}`;
+  const results = !receiptText ? tools.filter(result => result.status === 'succeeded').map(result => JSON.stringify('data' in result ? result.data : null)).join('\n').slice(0, 12_000) : '';
+  return status + (results ? `\n查询数据：\n${results}` : '');
+}
