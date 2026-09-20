@@ -3,6 +3,7 @@ export * from './messages/ingress';
 export * from './health-events/service';
 export * from './memories/service';
 export * from './reminders/service';
+export * from './reminders/scheduler';
 export * from './confirmations/service';
 export type { ActorContext } from '../../domain/src';
 export type { BusinessCommand, ServiceDependencies, TrustedAuthorization } from './ports/context';
@@ -26,3 +27,6 @@ export * from './retrieval/index';
 export * from './summaries';
 
 export * from './attachment-processing';
+export * from './notifications/push-delivery';
+export { SafeError } from '@home-health/contracts';
+export type { TtsGenerateTaskPayload } from '@home-health/contracts';

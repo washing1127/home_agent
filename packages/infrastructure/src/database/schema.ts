@@ -146,6 +146,12 @@ export interface ReplyStreamsTable {
   processing_version: Int64; rendered_text_sha256: string; status: 'started' | 'completed' | 'superseded'; chunk_count: Generated<number>;
   created_at: Generated<Date>; completed_at: Timestamp | null; superseded_at: Timestamp | null;
 }
+export interface TtsCachesTable {
+  id:string; household_id:string; member_id:string; conversation_id:string; message_id:string; final_text_sha256:string;
+  voice:string; format:string; voice_config_version:string; provider_service_version:string;
+  status:'pending'|'completed'|'failed'|'superseded'; mime_type:string|null; audio_data:Buffer|null; error_category:string|null;
+  created_at:Generated<Date>; completed_at:Timestamp|null; superseded_at:Timestamp|null;
+}
 
 export interface AttachmentBlobsTable {
   id: string;
@@ -651,8 +657,13 @@ export interface ReminderInstancesTable {
   trigger_key: string;
   triggered_at: Timestamp | null;
   completed_at: Timestamp | null;
+  local_scheduled_at: string | null;
+  delivery_mode: 'notify' | 'silent' | null;
+  public_version: Generated<string>;
   created_at: Generated<Date>;
 }
+
+export interface ReminderInstanceActionsTable { id: string; household_id: string; recipient_member_id: string; reminder_instance_id: string; action_key: string; action: 'complete'|'snooze'; requested_scheduled_at: Date|null; result_instance_id: string|null; created_at: Generated<Date>; }
 
 export interface PushSubscriptionsTable {
   id: string;
@@ -674,6 +685,7 @@ export interface PushAttemptsTable {
   device_id: string;
   push_subscription_id: string;
   provider_call_id: string | null;
+  provider_request_id: string | null;
   attempt_no: number;
   status: 'prepared' | 'sending' | 'accepted' | 'failed' | 'unknown';
   error_category: string | null;
@@ -944,6 +956,7 @@ export interface DatabaseSchema {
   member_event_streams: MemberEventStreamsTable;
   member_events: MemberEventsTable;
   reply_streams: ReplyStreamsTable;
+  tts_caches: TtsCachesTable;
   attachment_blobs: AttachmentBlobsTable;
   attachments: AttachmentsTable;
   attachment_derivatives: AttachmentDerivativesTable;
@@ -978,6 +991,7 @@ export interface DatabaseSchema {
   reminders: RemindersTable;
   reminder_versions: ReminderVersionsTable;
   reminder_instances: ReminderInstancesTable;
+  reminder_instance_actions: ReminderInstanceActionsTable;
   push_subscriptions: PushSubscriptionsTable;
   push_attempts: PushAttemptsTable;
   processing_batches: ProcessingBatchesTable;

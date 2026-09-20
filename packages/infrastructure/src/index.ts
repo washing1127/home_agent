@@ -21,3 +21,6 @@ export * from './database/attachment-processing-store';
 export * from './database/event-store';
 export * from './database/query-store';
 export * from './database/member-event-wakeups';
+export * from './database/reminder-scheduling-store';
+export * from './database/tts-store';
+export * from './database/push-delivery-store';

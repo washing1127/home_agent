@@ -18,6 +18,9 @@ import { createAttachmentProcessingStore } from './attachment-processing-store';
 import { createMemberEventStore } from './event-store';
 import { createQueryStore, type QueryStoreHooks } from './query-store';
 import { createMemberEventWakeups } from './member-event-wakeups';
+import { createTtsStore } from './tts-store';
+import { createReminderSchedulingStore } from './reminder-scheduling-store';
+import { createPushDeliveryStore } from './push-delivery-store';
 
 /** Internal connection factory. Never handed to application code or Agent Core. */
 export function createKysely(connectionString: string): Kysely<DatabaseSchema> {
@@ -28,6 +31,7 @@ export function createKysely(connectionString: string): Kysely<DatabaseSchema> {
 export function createDatabase(connectionString: string, options: { queryCursorSecret?: string; queryHooks?: QueryStoreHooks } = {}) {
   const db = createKysely(connectionString);
   const memberEventWakeups=createMemberEventWakeups(connectionString);
+  const pushDelivery=createPushDeliveryStore(connectionString);
   return {
     households: { create: (input: Parameters<typeof insert<'households'>>[3]) => insert(db, 'households', null, input) },
     repositories: createRepositories(db),
@@ -45,8 +49,11 @@ export function createDatabase(connectionString: string, options: { queryCursorS
     attachmentProcessing: createAttachmentProcessingStore(db),
     memberEvents: createMemberEventStore(db),
     memberEventWakeups,
+    tts: createTtsStore(db),
+    reminderScheduling: createReminderSchedulingStore(db),
+    pushDelivery,
     queries: createQueryStore(db, options.queryCursorSecret ?? randomBytes(32).toString('base64url'), options.queryHooks),
-    close: async () => { await memberEventWakeups.close(); await db.destroy(); },
+    close: async () => { await memberEventWakeups.close(); await pushDelivery.close(); await db.destroy(); },
   };
 }
 export type Database = ReturnType<typeof createDatabase>;

@@ -145,6 +145,11 @@ export const tableMetadata = {
     "completed_at": {"type":"timestamptz","nullable":true,"default":false},
     "superseded_at": {"type":"timestamptz","nullable":true,"default":false},
   },
+  "tts_caches": {
+    "id":{"type":"uuid","nullable":false,"default":false},"household_id":{"type":"uuid","nullable":false,"default":false},"member_id":{"type":"uuid","nullable":false,"default":false},"conversation_id":{"type":"uuid","nullable":false,"default":false},"message_id":{"type":"uuid","nullable":false,"default":false},
+    "final_text_sha256":{"type":"text","nullable":false,"default":false},"voice":{"type":"text","nullable":false,"default":false},"format":{"type":"text","nullable":false,"default":false},"voice_config_version":{"type":"text","nullable":false,"default":false},"provider_service_version":{"type":"text","nullable":false,"default":false},
+    "status":{"type":"text","nullable":false,"default":false,"values":["pending","completed","failed","superseded"]},"mime_type":{"type":"text","nullable":true,"default":false},"audio_data":{"type":"bytea","nullable":true,"default":false},"error_category":{"type":"text","nullable":true,"default":false},"created_at":{"type":"timestamptz","nullable":false,"default":true},"completed_at":{"type":"timestamptz","nullable":true,"default":false},"superseded_at":{"type":"timestamptz","nullable":true,"default":false}
+  },
   "attachment_blobs": {
     "id": {"type": "uuid", "nullable": false, "default": false},
     "household_id": {"type": "uuid", "nullable": false, "default": false},
@@ -612,7 +617,20 @@ export const tableMetadata = {
     "trigger_key": {"type": "text", "nullable": false, "default": false},
     "triggered_at": {"type": "timestamptz", "nullable": true, "default": false},
     "completed_at": {"type": "timestamptz", "nullable": true, "default": false},
+    "local_scheduled_at": {"type": "text", "nullable": true, "default": false},
+    "delivery_mode": {"type": "text", "nullable": true, "default": false, "values": ["notify", "silent"]},
+    "public_version": {"type": "bigint", "nullable": false, "default": true},
     "created_at": {"type": "timestamptz", "nullable": false, "default": true},
+  },
+  "reminder_instance_actions": {
+    "id": {"type":"uuid","nullable":false,"default":false},
+    "household_id": {"type":"uuid","nullable":false,"default":false},
+    "recipient_member_id": {"type":"uuid","nullable":false,"default":false},
+    "reminder_instance_id": {"type":"uuid","nullable":false,"default":false},
+    "action_key": {"type":"text","nullable":false,"default":false},
+    "action": {"type":"text","nullable":false,"default":false,"values":["complete","snooze"]},
+    "result_instance_id": {"type":"uuid","nullable":true,"default":false},
+    "created_at": {"type":"timestamptz","nullable":false,"default":true},
   },
   "push_subscriptions": {
     "id": {"type": "uuid", "nullable": false, "default": false},

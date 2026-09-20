@@ -30,7 +30,7 @@ test.each(['clean', 'upgrade'] as const)('all migrations support %s schema and p
         }
       }
       const fields = await sql<{ table_name: string; column_default: string | null; is_nullable: string }>`SELECT table_name,column_default,is_nullable FROM information_schema.columns WHERE table_schema=${schema} AND column_name='public_version' ORDER BY table_name`.execute(tx);
-      expect(fields.rows).toEqual(['agent_runs', 'attachments', 'confirmation_requests'].map(table_name => ({ table_name, column_default: '1', is_nullable: 'NO' })));
+      expect(fields.rows).toEqual(['agent_runs', 'attachments', 'confirmation_requests', 'reminder_instances'].map(table_name => ({ table_name, column_default: '1', is_nullable: 'NO' })));
       if (mode === 'upgrade') {
         expect((await tx.selectFrom('messages').select(['original_text', 'assistant_status', 'assistant_visible']).where('id', '=', ids.assistant).executeTakeFirst())).toEqual({ original_text: '升级前完整回复', assistant_status: 'complete', assistant_visible: false });
         expect((await tx.selectFrom('agent_runs').select(['public_version', 'processing_version']).where('id', '=', ids.run).executeTakeFirst())).toEqual({ public_version: '7', processing_version: '7' });

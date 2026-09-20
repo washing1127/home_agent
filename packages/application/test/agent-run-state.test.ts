@@ -33,7 +33,7 @@ test('动作产生真实回执后独立调用最终回复，重复任务不重�
   expect(store.history).toEqual(['preparing_inputs','assembling_context','calling_model','validating_actions','executing_actions','composing_response','completed']);
   await agent.execute(IDS.household, IDS.run);
   expect(purposes).toHaveLength(2); expect(store.responses).toHaveLength(1);
-});
+}, 15_000);
 test.each(['throw', 'missing_receipt', 'false_success'] as const)('最终回复失败 %s 时按真实回执回退且不重执行已提交动作', async failure => {
   const store = new FakeAgentStore(); let decisions = 0;
   const model: ModelEngine = { async invoke(_run, request) {

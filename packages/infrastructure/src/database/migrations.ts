@@ -24,6 +24,9 @@ import * as m0020 from '../../../../db/migrations/0020_reply_visibility';
 import * as m0021 from '../../../../db/migrations/0021_connection_scoped_member_events';
 import * as m0022 from '../../../../db/migrations/0022_reply_streams';
 import * as m0023 from '../../../../db/migrations/0023_public_entity_versions';
+import * as m0024 from '../../../../db/migrations/0024_reminder_scheduling';
+import * as m0025 from '../../../../db/migrations/0025_push_delivery';
+import * as m0026 from '../../../../db/migrations/0026_tts_cache';
 export async function migrateDatabase(database: Kysely<DatabaseSchema>): Promise<void> {
   const migrator = new Migrator({ db: database, provider: { async getMigrations() { return {
     '0001_extensions': m0001,
@@ -49,6 +52,9 @@ export async function migrateDatabase(database: Kysely<DatabaseSchema>): Promise
     '0021_connection_scoped_member_events': m0021,
     '0022_reply_streams': m0022,
     '0023_public_entity_versions': m0023,
+    '0024_reminder_scheduling': m0024,
+    '0025_push_delivery': m0025,
+    '0026_tts_cache': m0026,
   }; } } });
   const result = await migrator.migrateToLatest();
   if (result.error) throw result.error;

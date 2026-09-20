@@ -1,4 +1,4 @@
-import { AgentRunTaskPayloadSchema, SafeError, TaskEnvelopeSchema, parseOrThrow } from '@home-health/contracts';
+import { AgentRunTaskPayloadSchema, SafeError, TaskEnvelopeSchema, TtsGenerateTaskPayloadSchema, parseOrThrow } from '@home-health/contracts';
 import { Type, type TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import type { TaskEnvelope } from './task-queue';
@@ -6,6 +6,9 @@ import { CloseBatchTaskPayloadSchema,BuildTopicsTaskPayloadSchema,RebuildSummary
 import { AttachmentPartTaskPayloadSchema,AttachmentPrepareTaskPayloadSchema } from '../attachment-processing/contracts';
 
 export const MaintenancePeriodPayloadSchema=Type.Object({periodKey:Type.String({pattern:'^\\d{4}-\\d{2}-\\d{2}T\\d{2}$'})},{additionalProperties:false});
+export const ReminderMaterializeTaskPayloadSchema=Type.Object({requestedAt:Type.String({format:'date-time'})},{additionalProperties:false});
+export const ReminderFireTaskPayloadSchema=Type.Object({reminderInstanceId:Type.String({format:'uuid'})},{additionalProperties:false});
+export const PushTaskPayloadSchema=Type.Object({reminderInstanceId:Type.String({format:'uuid'}),generation:Type.Integer({minimum:1})},{additionalProperties:false});
 export type TaskQueueName='agent'|'attachment'|'summary'|'reminder'|'media'|'maintenance';
 type EnabledTask={queueName:TaskQueueName;payloadSchema:TSchema};
 const enabled=new Map<string,EnabledTask>([
@@ -16,6 +19,11 @@ const enabled=new Map<string,EnabledTask>([
  ['summary.close_batch/v1',{queueName:'summary',payloadSchema:CloseBatchTaskPayloadSchema}],
  ['summary.build_topics/v1',{queueName:'summary',payloadSchema:BuildTopicsTaskPayloadSchema}],
  ['summary.rebuild/v1',{queueName:'summary',payloadSchema:RebuildSummaryTaskPayloadSchema}],
+ ['reminder.materialize/v1',{queueName:'reminder',payloadSchema:ReminderMaterializeTaskPayloadSchema}],
+ ['reminder.fire/v1',{queueName:'reminder',payloadSchema:ReminderFireTaskPayloadSchema}],
+ ['notification.push/v1',{queueName:'reminder',payloadSchema:PushTaskPayloadSchema}],
+ ['notification.reconcile_unknown/v1',{queueName:'reminder',payloadSchema:PushTaskPayloadSchema}],
+ ['tts.generate/v1',{queueName:'media',payloadSchema:TtsGenerateTaskPayloadSchema}],
  ['maintenance.publish_pending/v1',{queueName:'maintenance',payloadSchema:MaintenancePeriodPayloadSchema}],
  ['maintenance.reconcile_tasks/v1',{queueName:'maintenance',payloadSchema:MaintenancePeriodPayloadSchema}],
 ]);
