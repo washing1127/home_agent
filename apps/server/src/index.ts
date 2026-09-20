@@ -14,6 +14,7 @@ import type { MemberEventStore, MemberEventWakeups } from '@home-health/infrastr
 import { registerReminderRoutes } from './modules/reminders/routes';
 import { registerPushRoutes } from './modules/push/routes';
 import { registerTtsRoutes } from './modules/tts/routes';
+import { registerConfirmationRoutes, type ConfirmationHttpStore } from './modules/confirmations/routes';
 
 export { loadApplicationConfig, parseApplicationConfig } from './bootstrap/config';
 export {
@@ -25,7 +26,7 @@ export {
   type SecretSource,
 } from './bootstrap/secrets';
 
-export type ServerAuthOptions={authStore:AuthStore;rotationSecret:string;allowedOrigins:readonly string[];sessionTtlSeconds:number;rotationWindowSeconds:number;rotationOverlapSeconds:number;lastSeenThrottleSeconds?:number;previewRateLimitPerMinute:number;redeemRateLimitPerMinute:number;attachmentStore?:AttachmentStore;objectStorage?:ObjectStorage;messageStore?:ReliableMessageStore;queryStore?:QueryStore;eventStore?:MemberEventStore;eventWakeups?:MemberEventWakeups;reminderStore?:ReminderSchedulingStore;pushStore?:PushDeliveryStore;ttsStore?:TtsStore;sseHeartbeatMs?:number;ssePollMs?:number;sseSessionRevalidateMs?:number;sseMaxConnectionsPerSession?:number;attachmentMaxBytes?:number;attachmentRateLimitPerMinute?:number;messageRateLimitPerMinute?:number;ttsRateLimitPerMinute?:number};
+export type ServerAuthOptions={authStore:AuthStore;rotationSecret:string;allowedOrigins:readonly string[];sessionTtlSeconds:number;rotationWindowSeconds:number;rotationOverlapSeconds:number;lastSeenThrottleSeconds?:number;previewRateLimitPerMinute:number;redeemRateLimitPerMinute:number;attachmentStore?:AttachmentStore;objectStorage?:ObjectStorage;messageStore?:ReliableMessageStore;queryStore?:QueryStore;eventStore?:MemberEventStore;eventWakeups?:MemberEventWakeups;reminderStore?:ReminderSchedulingStore;pushStore?:PushDeliveryStore;ttsStore?:TtsStore;confirmationStore?:ConfirmationHttpStore;sseHeartbeatMs?:number;ssePollMs?:number;sseSessionRevalidateMs?:number;sseMaxConnectionsPerSession?:number;attachmentMaxBytes?:number;attachmentRateLimitPerMinute?:number;messageRateLimitPerMinute?:number;ttsRateLimitPerMinute?:number};
 export function buildServer(options?: ServerAuthOptions) {
   const app = Fastify({ logger: false, ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
   installHttpSecurity(app);
@@ -51,6 +52,7 @@ export function buildServer(options?: ServerAuthOptions) {
     if(options.reminderStore)registerReminderRoutes(app,{store:options.reminderStore,authService:service,allowedOrigins:options.allowedOrigins});
     if(options.pushStore)registerPushRoutes(app,{store:options.pushStore,authStore:options.authStore,rotationSecret:options.rotationSecret,allowedOrigins:options.allowedOrigins,sessionTtlSeconds:options.sessionTtlSeconds,rotationWindowSeconds:options.rotationWindowSeconds,rotationOverlapSeconds:options.rotationOverlapSeconds});
     if(options.ttsStore)registerTtsRoutes(app,{store:options.ttsStore,authService:service,allowedOrigins:options.allowedOrigins,rateLimitPerMinute:options.ttsRateLimitPerMinute??30,voice:'default',format:'audio/mpeg',voiceConfigVersion:'v1',providerServiceVersion:'unconfigured-v1'});
+    if(options.confirmationStore)registerConfirmationRoutes(app,{store:options.confirmationStore,authService:service,allowedOrigins:options.allowedOrigins});
   }
   return app;
 }

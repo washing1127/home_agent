@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="家庭健康助理">
+  <rect width="512" height="512" rx="112" fill="#0f766e"/>
+  <path d="M256 400C160 340 112 278 112 202c0-52 39-90 89-90 27 0 47 12 55 30 8-18 28-30 55-30 50 0 89 38 89 90 0 76-48 138-144 198Z" fill="#fff"/>
+  <path d="M236 168h40v68h68v40h-68v68h-40v-68h-68v-40h68z" fill="#0f766e"/>
+</svg>

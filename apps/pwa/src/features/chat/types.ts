@@ -1,0 +1,65 @@
+export type ConnectionState = 'online' | 'reconnecting' | 'offline' | 'session_invalid';
+
+export type MessageDelivery = 'transient' | 'saved' | 'send_failed';
+export type AssistantState = 'streaming' | 'complete' | 'superseded' | 'failed';
+export type ConfirmationStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'superseded';
+export type TtsStatus = 'ready' | 'generating' | 'playing' | 'paused' | 'failed';
+export type AttachmentState = 'uploading' | 'stored' | 'failed';
+export type TodoState = 'due' | 'overdue' | 'upcoming' | 'completed' | 'snoozed' | 'cancelled';
+
+export interface ConfirmationCardModel {
+  readonly id: string;
+  readonly summary: string;
+  readonly about: string;
+  readonly status: ConfirmationStatus;
+}
+
+export interface MemoryCardModel {
+  readonly id: string;
+  readonly summary: string;
+  readonly about: string;
+  readonly status: 'active' | 'retracted';
+}
+
+export interface TtsModel {
+  readonly status: TtsStatus;
+}
+
+export interface ChatMessage {
+  readonly id: string;
+  readonly role: 'user' | 'assistant' | 'system';
+  readonly text: string;
+  readonly delivery: MessageDelivery;
+  readonly assistantState?: AssistantState;
+  readonly confirmation?: ConfirmationCardModel;
+  readonly memory?: MemoryCardModel;
+  readonly tts?: TtsModel;
+}
+
+export interface AttachmentModel {
+  readonly id: string;
+  readonly serverId?: string;
+  readonly file?: File;
+  readonly clientAttachmentKey?: string;
+  readonly fileName: string;
+  readonly state: AttachmentState;
+  readonly error?: string;
+}
+
+export interface TodoModel {
+  readonly id: string;
+  readonly title: string;
+  readonly timing: string;
+  readonly state: TodoState;
+}
+
+export interface PwaUiActions {
+  readonly onSend?: (text: string) => boolean | void | Promise<boolean | void>;
+  readonly onRedeemInvite?: (inviteLink: string) => void | Promise<void>;
+  readonly onAddAttachment?: (file?: File) => void;
+  readonly onRetryAttachment?: (attachmentId: string) => void;
+  readonly onRemoveAttachment?: (attachmentId: string) => void;
+  readonly onConfirm?: (confirmationId: string, decision: 'approve' | 'reject') => void;
+  readonly onTodoAction?: (todoId: string, action: 'complete' | 'snooze') => void;
+  readonly onTtsAction?: (messageId: string, action: 'request' | 'pause' | 'resume' | 'stop') => void;
+}

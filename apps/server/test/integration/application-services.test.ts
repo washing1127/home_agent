@@ -26,9 +26,24 @@ async function setup() {
     const input = command(proposal, key);
     return { ...input, sourceMessageId: response.id, proposal: { ...input.proposal, sourceRefs: [responseSource.id] } };
   };
-  return { actor, command, responseCommand, dependencies, subject, source, message, conversation };
+  return { actor, command, responseCommand, dependencies, subject, source, message, conversation, session };
 }
 const time = { originalExpression: '测试当天18点', start: '2026-09-16T10:00:00.000Z', precision: 'instant' as const, timezone: 'Asia/Shanghai' };
+test('确认 HTTP 存储原子创建可信响应来源、执行业务决议并保持幂等', async () => {
+  const { actor, command, dependencies, subject, session } = await setup();
+  const pending = await createMemoryService(dependencies).execute(actor, command({ action: 'memory.propose', payload: { relatedMemberRefs: [subject.id], memoryKind: 'health_fact', contentSchemaVersion: 1, content: { fieldType: 'allergy', substance: '虚构花粉' }, sensitivity: 'ordinary' } }));
+  const confirmationId = pending.confirmation!.confirmationRef;
+  const identity = { ...actor, sessionId: session.id };
+  const first = await database.confirmationHttp.resolve(identity, confirmationId, { clientActionKey: 'confirmation-button-1', decision: 'approve' });
+  const repeated = await database.confirmationHttp.resolve(identity, confirmationId, { clientActionKey: 'confirmation-button-1', decision: 'approve' });
+  expect(repeated).toEqual(first);
+  expect((await database.repositories.confirmationRequests.findByIdIncludingHistory(actor.householdId, confirmationId))?.status).toBe('confirmed');
+  const sources = (await database.repositories.sourceItems.listIncludingHistory(actor.householdId)).items.filter(item => item.sourceKind === 'user_confirmation');
+  expect(sources).toHaveLength(1);
+  const events = await database.memberEvents.replay({ householdId: actor.householdId, memberId: actor.operatorMemberId }, { limit: 100 });
+  expect(events.kind).toBe('events');
+  if (events.kind === 'events') expect(events.events.map(event => event.eventType)).toEqual(expect.arrayContaining(['message_saved', 'confirmation_changed']));
+});
 test('真实Repository：并发相同动作仅提交一个事件和同一回执', async () => {
   const { actor, command, dependencies, subject } = await setup();
   const service = createHealthEventService(dependencies);

@@ -1,0 +1,37 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
+import { ChatScreen } from './ChatScreen';
+
+afterEach(cleanup);
+
+test('superseded reply remains available in a collapsed, inert bubble', () => {
+  render(<ChatScreen messages={[{ id: 'old-reply', role: 'assistant', text: '这是已显示的一段旧回复。', assistantState: 'superseded', delivery: 'saved', tts: { status: 'ready' }, confirmation: { id: 'confirmation-1', summary: '记录血压 140/90', about: '王阿姨', status: 'pending' } }]} />);
+  expect(screen.getByText('已停止，正在根据你的新消息重新处理')).toBeDefined();
+  expect(screen.queryByRole('button', { name: '播放回复' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '确认记录' })).toBeNull();
+  expect(screen.getByRole('button', { name: '展开旧回复' })).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: '展开旧回复' }));
+  expect(screen.getByText('这是已显示的一段旧回复。')).toBeDefined();
+});
+
+test('failed attachment gives a clear reason and preserves retry and remove choices', () => {
+  const onRetryAttachment = vi.fn();
+  const onRemoveAttachment = vi.fn();
+  render(<ChatScreen messages={[]} attachments={[{ id: 'bad-pdf', fileName: '检查报告.pdf', state: 'failed', error: '文件过大，单个文件最大支持 25 MiB。' }]} actions={{ onRetryAttachment, onRemoveAttachment }} />);
+  expect(screen.getByText('文件过大，单个文件最大支持 25 MiB。')).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: '重试检查报告.pdf' }));
+  fireEvent.click(screen.getByRole('button', { name: '移除检查报告.pdf' }));
+  expect(onRetryAttachment).toHaveBeenCalledWith('bad-pdf');
+  expect(onRemoveAttachment).toHaveBeenCalledWith('bad-pdf');
+});
+
+test('pending confirmation names the candidate and disables itself after a result', () => {
+  const onConfirm = vi.fn();
+  const { rerender } = render(<ChatScreen messages={[{ id: 'reply', role: 'assistant', text: '请确认。', delivery: 'saved', assistantState: 'complete', confirmation: { id: 'c1', summary: '记录对青霉素过敏', about: '王阿姨', status: 'pending' } }]} actions={{ onConfirm }} />);
+  fireEvent.click(screen.getByRole('button', { name: '确认记录' }));
+  expect(onConfirm).toHaveBeenCalledWith('c1', 'approve');
+  rerender(<ChatScreen messages={[{ id: 'reply', role: 'assistant', text: '请确认。', delivery: 'saved', assistantState: 'complete', confirmation: { id: 'c1', summary: '记录对青霉素过敏', about: '王阿姨', status: 'approved' } }]} />);
+  expect(screen.getByText('已确认')).toBeDefined();
+  expect(screen.getByRole('button', { name: '确认记录' }).hasAttribute('disabled')).toBe(true);
+});

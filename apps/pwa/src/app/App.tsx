@@ -1,8 +1,78 @@
 import { Route, Routes } from 'react-router-dom';
-export function App() {
+import { useState } from 'react';
+import { ChatComposer } from '../features/chat/ChatComposer';
+import { ChatScreen } from '../features/chat/ChatScreen';
+import type { AttachmentModel, ChatMessage, ConnectionState, PwaUiActions, TodoModel } from '../features/chat/types';
+import { TodoPanel } from '../features/todos/TodoPanel';
+import './app.css';
+
+export interface PwaUiModel {
+  readonly session: { readonly kind: 'active'; readonly memberName: string; readonly connection: ConnectionState } | { readonly kind: 'invite' } | { readonly kind: 'invalid' };
+  readonly messages: readonly ChatMessage[];
+  readonly attachments?: readonly AttachmentModel[] | undefined;
+  readonly todos: readonly TodoModel[];
+  readonly actionError?: string;
+}
+
+export interface AppProps {
+  readonly model?: PwaUiModel | undefined;
+  readonly actions?: PwaUiActions | undefined;
+}
+
+const defaultModel: PwaUiModel = { session: { kind: 'invite' }, messages: [], todos: [] };
+
+function InviteView({ onRedeemInvite }: { readonly onRedeemInvite?: PwaUiActions['onRedeemInvite'] | undefined }) {
+  const [inviteLink, setInviteLink] = useState('');
+  return <main className="invite-view">
+    <h1>加入家庭健康助理</h1>
+    <p>请粘贴管理员发给你的邀请链接。</p>
+    <label htmlFor="invite-link">邀请链接</label>
+    <input id="invite-link" value={inviteLink} onChange={(event) => setInviteLink(event.target.value)} />
+    <button type="button" disabled={inviteLink.trim().length === 0} onClick={() => { void onRedeemInvite?.(inviteLink.trim()); }}>开始使用</button>
+  </main>;
+}
+
+function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly actions?: PwaUiActions | undefined }) {
+  const [showTodos, setShowTodos] = useState(false);
+  const [optimisticMessages, setOptimisticMessages] = useState<readonly ChatMessage[]>([]);
+  if (model.session.kind === 'invalid') return <main className="invite-view"><h1>登录已失效</h1><p role="alert">请联系管理员重新邀请。</p></main>;
+  const member = model.session.kind === 'active' ? model.session : undefined;
+  if (member === undefined) return <InviteView onRedeemInvite={actions?.onRedeemInvite} />;
+  const offline = member.connection === 'offline';
+  const messages = [...model.messages, ...optimisticMessages];
+  const submit = (text: string): boolean => {
+    const delivery = offline ? 'send_failed' : 'transient';
+    const id = `local-${crypto.randomUUID()}`;
+    setOptimisticMessages((current) => [...current, { id, role: 'user', text, delivery }]);
+    if (offline) return false;
+    Promise.resolve(actions?.onSend?.(text)).then((saved) => {
+      if (saved === false) return;
+      setOptimisticMessages((current) => current.filter((message) => message.id !== id));
+    }).catch(() => {
+      setOptimisticMessages((current) => current.map((message) => message.id === id ? { ...message, delivery: 'send_failed' } : message));
+    });
+    return true;
+  };
+  const todoCount = model.todos.filter((todo) => todo.state === 'due' || todo.state === 'overdue' || todo.state === 'upcoming').length;
+
+  const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return <main className="pwa-shell" data-reduced-motion={reducedMotion ? 'true' : 'false'}>
+    <header className="app-header">
+      <div><h1>家庭健康助理</h1><p>{member.memberName}</p><p role="status" aria-live="polite">{offline ? '当前离线，消息尚未发送' : member.connection === 'reconnecting' ? '正在重新连接' : member.connection === 'session_invalid' ? '登录已失效，请联系管理员重新邀请' : '连接正常'}</p></div>
+      <button type="button" aria-expanded={showTodos} onClick={() => setShowTodos((value) => !value)}>今日待办，{todoCount} 项</button>
+    </header>
+    {offline ? <p className="offline-notice" role="status">当前离线，消息尚未发送</p> : null}
+    {model.actionError ? <p className="offline-notice" role="alert">{model.actionError}</p> : null}
+    {showTodos ? <TodoPanel todos={model.todos} onTodoAction={actions?.onTodoAction} /> : null}
+    <ChatScreen messages={messages} attachments={model.attachments} actions={actions} />
+    <ChatComposer disabled={member.connection === 'session_invalid'} hasReadyAttachment={model.attachments?.some(item => item.state === 'stored')} onSend={submit} onAddAttachment={actions?.onAddAttachment} />
+  </main>;
+}
+
+export function App({ model = defaultModel, actions }: AppProps) {
   return (
     <Routes>
-      <Route path="/" element={<main><h1>家庭健康助理</h1></main>} />
+      <Route path="/" element={<ChatHome model={model} actions={actions} />} />
       <Route path="*" element={<main><h1>页面不存在</h1></main>} />
     </Routes>
   );

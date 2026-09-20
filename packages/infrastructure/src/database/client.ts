@@ -21,6 +21,7 @@ import { createMemberEventWakeups } from './member-event-wakeups';
 import { createTtsStore } from './tts-store';
 import { createReminderSchedulingStore } from './reminder-scheduling-store';
 import { createPushDeliveryStore } from './push-delivery-store';
+import { createConfirmationHttpStore } from './confirmation-http-store';
 
 /** Internal connection factory. Never handed to application code or Agent Core. */
 export function createKysely(connectionString: string): Kysely<DatabaseSchema> {
@@ -52,6 +53,7 @@ export function createDatabase(connectionString: string, options: { queryCursorS
     tts: createTtsStore(db),
     reminderScheduling: createReminderSchedulingStore(db),
     pushDelivery,
+    confirmationHttp: createConfirmationHttpStore(db),
     queries: createQueryStore(db, options.queryCursorSecret ?? randomBytes(32).toString('base64url'), options.queryHooks),
     close: async () => { await memberEventWakeups.close(); await pushDelivery.close(); await db.destroy(); },
   };

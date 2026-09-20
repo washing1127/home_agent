@@ -1,0 +1,33 @@
+:root { color: #1d2939; background: #f5f7f4; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Noto Sans SC", sans-serif; font-size: 18px; line-height: 1.55; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, textarea { font: inherit; }
+button, .attachment-button { min-width: 44px; min-height: 44px; border: 0; border-radius: 10px; padding: 0.45rem 0.75rem; background: #176b4d; color: #fff; cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: 0.65; }
+.pwa-shell, .invite-view { width: min(100%, 720px); min-height: 100dvh; margin: 0 auto; padding: 1rem; }
+.app-header { display: flex; align-items: start; justify-content: space-between; gap: 0.75rem; border-bottom: 1px solid #d5ded8; }
+.app-header h1, .invite-view h1 { margin: 0; font-size: 1.35rem; }
+.app-header p, .card-meta, .message-status, .card-kicker { margin: 0.15rem 0; color: #52635b; font-size: 0.9rem; }
+.chat-screen { padding: 1rem 0; }
+.message-list { display: grid; gap: 0.8rem; }
+.message { max-width: 88%; padding: 0.8rem; border-radius: 14px; background: #fff; box-shadow: 0 1px 2px #16251d1a; }
+.message p { margin: 0 0 0.35rem; white-space: pre-wrap; }
+.message--user { margin-left: auto; background: #d9f1e4; }
+.message--superseded { color: #66736b; background: #e9edeb; }
+.link-button { min-height: 36px; padding: 0; color: #315d4c; background: transparent; text-decoration: underline; }
+.interaction-card, .todo-panel, .attachment { margin-top: 0.65rem; padding: 0.75rem; border: 1px solid #bdd3c8; border-radius: 12px; background: #fbfdfb; }
+.card-kicker { font-weight: 700; color: #8d5300; }
+.card-actions, .inline-actions, .composer-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.attachment-list, .todo-panel ul { padding: 0; list-style: none; }
+.todo-item { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.75rem 0; border-bottom: 1px solid #d5ded8; }
+.todo-item p { margin: 0; }
+.chat-composer { position: sticky; bottom: 0; display: grid; gap: 0.5rem; padding: 0.75rem 0 max(0.75rem, env(safe-area-inset-bottom)); background: #f5f7f4; }
+.chat-composer textarea, .invite-view input { width: 100%; min-height: 44px; padding: 0.65rem; border: 1px solid #718078; border-radius: 10px; background: #fff; }
+.composer-actions { justify-content: space-between; }
+.attachment-button { position: relative; display: inline-flex; align-items: center; }
+.attachment-button input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.offline-notice { padding: 0.6rem; border-radius: 8px; background: #fff0d5; color: #6b4500; }
+.invite-view { display: grid; align-content: center; gap: 0.75rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } }
+@media (max-width: 480px) { .app-header, .todo-item { align-items: stretch; flex-direction: column; } .message { max-width: 94%; } }
