@@ -11,7 +11,7 @@ export type RunStatus = typeof RUN_STATES[number];
 export type FinalResponse = Extract<ModelTurnOutput, { kind: 'final_response' }>;
 export type TaskLease = { taskRecordId: string; workerId: string; version: number };
 export type RunIdentity = { lease?: TaskLease; actionExecutionId?: string; householdId: string; runId: string; conversationId: string; processingVersion: string };
-export type RunSnapshot = RunIdentity & { status: RunStatus; actor: ActorContext; triggerMessageId: string; progress: RunProgress };
+export type RunSnapshot = RunIdentity & { replyPublished?: boolean; status: RunStatus; actor: ActorContext; triggerMessageId: string; progress: RunProgress };
 export type ReferenceEntry = { id: string; label: string };
 export type InputSnapshot = {
   previousRunReceipts?: ExecutionReceipt[];
@@ -47,6 +47,7 @@ export interface AgentRunStore {
   transition(run: RunIdentity, next: RunStatus, reason: string): Promise<RunStatus>;
   inputs(run: RunSnapshot): Promise<InputSnapshot>;
   saveProgress(run: RunIdentity, progress: RunProgress): Promise<void>;
+  publishValidatedReply(run: RunIdentity, response: FinalResponse): Promise<{ streamId: string; messageId: string }>;
   saveResponse(run: RunIdentity, response: FinalResponse, progress: RunProgress, status: 'completed' | 'completed_needs_confirmation'): Promise<string>;
   services(run: RunIdentity): ServiceDependencies;
 }

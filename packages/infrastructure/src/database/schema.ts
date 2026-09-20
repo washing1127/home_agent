@@ -114,9 +114,37 @@ export interface MessagesTable {
   original_text: string | null;
   reply_to_message_id: string | null;
   assistant_status: 'draft' | 'complete' | 'superseded' | 'failed' | null;
+  assistant_visible: Generated<boolean>;
   submitted_via_session_id: string | null;
   client_message_key: string | null;
   created_at: Generated<Date>;
+}
+
+export interface MemberEventStreamsTable {
+  household_id: string;
+  member_id: string;
+  last_event_id: Generated<string>;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export interface MemberEventsTable {
+  event_id: string;
+  household_id: string;
+  member_id: string;
+  event_type: 'message_saved' | 'agent_run_progress' | 'attachment_progress' | 'reply_started' | 'reply_chunk' | 'reply_completed' | 'reply_superseded' | 'confirmation_changed' | 'memory_changed' | 'reminder_changed' | 'tts_changed' | 'resync_required' | 'session_revoked';
+  conversation_id: string | null;
+  entity_version: string | null;
+  schema_version: 1;
+  payload_json: JsonValue;
+  occurred_at: Generated<Date>;
+  expires_at: Date;
+  target_connection_id: string | null;
+}
+export interface ReplyStreamsTable {
+  id: string; household_id: string; member_id: string; conversation_id: string; run_id: string; message_id: string;
+  processing_version: Int64; rendered_text_sha256: string; status: 'started' | 'completed' | 'superseded'; chunk_count: Generated<number>;
+  created_at: Generated<Date>; completed_at: Timestamp | null; superseded_at: Timestamp | null;
 }
 
 export interface AttachmentBlobsTable {
@@ -132,6 +160,7 @@ export interface AttachmentBlobsTable {
 }
 
 export interface AttachmentsTable {
+  public_version: Generated<string>;
   id: string;
   household_id: string;
   message_id: string | null;
@@ -186,6 +215,7 @@ export interface AttachmentProcessingPlansTable {
 }
 
 export interface AgentRunsTable {
+  public_version: Generated<string>;
   id: string;
   household_id: string;
   conversation_id: string;
@@ -561,6 +591,7 @@ export interface FamilyKnowledgeApplicableMembersTable {
 }
 
 export interface ConfirmationRequestsTable {
+  public_version: Generated<string>;
   id: string;
   household_id: string;
   conversation_id: string;
@@ -910,6 +941,9 @@ export interface DatabaseSchema {
   device_sessions: DeviceSessionsTable;
   conversations: ConversationsTable;
   messages: MessagesTable;
+  member_event_streams: MemberEventStreamsTable;
+  member_events: MemberEventsTable;
+  reply_streams: ReplyStreamsTable;
   attachment_blobs: AttachmentBlobsTable;
   attachments: AttachmentsTable;
   attachment_derivatives: AttachmentDerivativesTable;

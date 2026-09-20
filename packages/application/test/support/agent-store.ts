@@ -8,6 +8,7 @@ export class FakeAgentStore implements AgentRunStore {
   snapshot: RunSnapshot = { ...ACTOR, actor: ACTOR, runId: IDS.run, conversationId: IDS.conversation, triggerMessageId: IDS.message, processingVersion: '1', status: 'queued', progress: { receipts: [] } };
   version = '1';
   responses: FinalResponse[] = [];
+  publishedResponses: FinalResponse[] = [];
   history: RunStatus[] = [];
   checkpoints = 0;
   onCheck?: (store: FakeAgentStore) => void;
@@ -24,6 +25,7 @@ export class FakeAgentStore implements AgentRunStore {
   }
   async inputs(): Promise<InputSnapshot> { return { messages: [{ id: IDS.message, sourceId: IDS.source, text: '虚构健康记录', role: 'user' as const }], members: [{ id: IDS.actor, label: '自己' }, { id: IDS.child, label: '孩子' }], confirmations: [] }; }
   async saveProgress(run: RunIdentity, progress: RunProgress) { await this.assertCurrent(run); this.snapshot.progress = structuredClone(progress); }
+  async publishValidatedReply(run: RunIdentity, response: FinalResponse) { await this.assertCurrent(run); this.publishedResponses.push(structuredClone(response)); return { streamId: newId(), messageId: newId() }; }
   async saveResponse(run: RunIdentity, response: FinalResponse, progress: RunProgress, status: 'completed' | 'completed_needs_confirmation') {
     await this.assertCurrent(run); this.responses.push(response); this.snapshot.progress = structuredClone(progress); await this.transition(run, status); return newId();
   }

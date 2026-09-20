@@ -65,10 +65,29 @@ export async function closeTestDatabase(database: TestDatabaseContext): Promise<
   contexts.delete(database);
 }
 
+export async function captureMemberEventWakeup(database: TestDatabaseContext, action: () => Promise<void>, timeoutMs = 5_000): Promise<string> {
+  const client = await state(database).pool.connect();
+  try {
+    await client.query('LISTEN home_health_member_events');
+    const notification = new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('member event notification timeout')), timeoutMs);
+      client.once('notification', message => { clearTimeout(timer); resolve(message.payload ?? ''); });
+    });
+    await action();
+    return await notification;
+  } finally {
+    await client.query('UNLISTEN home_health_member_events').catch(() => undefined);
+    client.release();
+  }
+}
+
 /** Fixed allowlist only: no DROP SCHEMA, dynamic relation discovery, or CASCADE. */
 export async function resetTestDatabase(database: TestDatabaseContext): Promise<void> {
   const { pool } = state(database);
   await pool.query(`TRUNCATE TABLE
+    member_events,
+    member_event_streams,
+    reply_streams,
     households,
     members,
     member_profile_records,

@@ -1,4 +1,5 @@
 import { sql, type Kysely, type Transaction } from 'kysely';
+import { createHash } from 'node:crypto';
 import { v7 } from 'uuid';
 import { Type } from '@sinclair/typebox';
 import { ActionProposalSchema, ExecutionReceiptSchema } from '../../../contracts/src/actions';
@@ -11,6 +12,8 @@ import type { ExecutionReceipt } from '../../../contracts/src/actions';
 import { fingerprint, json } from '../../../application/src/ports/context';
 import { createRepositories } from './repositories';
 import type { DatabaseSchema } from './schema';
+import { appendMemberEvent } from './event-store';
+import { supersedeVisibleReply } from './reply-lifecycle';
 
 const BindingsSchema = StrictDictionary(SafeIdentifierSchema, UUIDSchema, { maxProperties: 256 });
 const boundedContextJsonSchema=(id:string)=>Type.Recursive(Self=>Type.Union([Type.Null(),Type.Boolean(),Type.Number(),Type.String({maxLength:4_000}),Type.Array(Self,{maxItems:64}),Type.Record(Type.String({minLength:1,maxLength:128}),Self,{maxProperties:64})]),{$id:id});
@@ -42,16 +45,19 @@ const RetrievalCoverageSchema = StrictObject({
 });
 const ProgressSchema = StrictObject({ modelCallId: Type.Optional(UUIDSchema), toolAttempts: Type.Optional(Type.Integer({ minimum: 0 })), inputSnapshot: Type.Optional(JsonValueRef), objectBindings: Type.Optional(BindingsSchema), confirmationBindings: Type.Optional(BindingsSchema), retrievalContext: Type.Optional(Type.Array(RetrievedContextItemSchema, { maxItems: 128 })), retrievalTargetBindings: Type.Optional(BindingsSchema), retrievalEvidenceBindings: Type.Optional(BindingsSchema), retrievalCoverage: Type.Optional(RetrievalCoverageSchema), finalResponse: Type.Optional(JsonValueRef), attemptErrors: Type.Optional(Type.Array(StrictObject({ code: Type.String(), at: Type.String() }), { maxItems: 32 })), receipts: Type.Array(ExecutionReceiptSchema, { maxItems: 128 }), proposals: Type.Optional(Type.Array(ActionProposalSchema, { maxItems: 128 })), fallback_template_used: Type.Optional(Type.Boolean()), fallback_template_version: Type.Optional(Type.Integer()), final_model_error: Type.Optional(Type.String({ maxLength: 128 })) });
 const progressOf = (value: unknown): RunProgress => value === null ? { receipts: [] } : parseOrThrow(ProgressSchema, value) as unknown as RunProgress;
+const taskCancelled = () => new SafeError({ code: 'TASK_CANCELLED', category: 'cancelled', retryable: false, userMessage: '后台任务已取消。' });
 const stale = () => new SafeError({ code: 'RUN_SUPERSEDED', category: 'cancelled', retryable: false, userMessage: '已由新消息取代。' });
 type Executor = Kysely<DatabaseSchema> | Transaction<DatabaseSchema>;
-async function lockRun(tx: Executor, run: RunIdentity) {
+async function lockRun(tx: Executor, run: RunIdentity, cancellationCleanup = false) {
   await sql`SELECT set_config('lock_timeout', '5000', true), set_config('statement_timeout', '5000', true)`.execute(tx);
   // The same lock order as ingress is the commit barrier: conversation, then run.
   const conversation = await tx.selectFrom('conversations').selectAll().where('household_id', '=', run.householdId).where('id', '=', run.conversationId).forUpdate().executeTakeFirst();
   const row = await tx.selectFrom('agent_runs').selectAll().where('household_id', '=', run.householdId).where('id', '=', run.runId).forUpdate().executeTakeFirst();
   if (run.lease) {
     const task = await tx.selectFrom('task_records').selectAll().where('id', '=', run.lease.taskRecordId).where('household_id', '=', run.householdId).forUpdate().executeTakeFirst();
-    if (!task || task.target_id !== run.runId || task.status !== 'running' || task.lease_worker_id !== run.lease.workerId || task.lease_version !== run.lease.version || !task.lease_expires_at || task.lease_expires_at.getTime() <= Date.now() || task.cancellation_requested_at) throw new SafeError({ code: 'STALE_TASK_LEASE', category: 'conflict', retryable: false, userMessage: '任务已由其他执行器接管。' });
+    if (!task || task.target_id !== run.runId || task.status !== 'running' || task.lease_worker_id !== run.lease.workerId || task.lease_version !== run.lease.version || !task.lease_expires_at || task.lease_expires_at.getTime() <= Date.now()) throw new SafeError({ code: 'STALE_TASK_LEASE', category: 'conflict', retryable: false, userMessage: '任务已由其他执行器接管。' });
+    // Only the current, unexpired lease may acknowledge cancellation; ordinary writes remain fenced.
+    if (task.cancellation_requested_at && !cancellationCleanup) throw taskCancelled();
   }
   if (!conversation || !row || row.conversation_id !== conversation.id) throw stale();
   return { conversation, row };
@@ -59,9 +65,12 @@ async function lockRun(tx: Executor, run: RunIdentity) {
 function requireCurrent(locked: Awaited<ReturnType<typeof lockRun>>, run: RunIdentity) {
   if (locked.conversation.processing_version !== run.processingVersion || locked.row.processing_version !== run.processingVersion || isTerminal(locked.row.status)) throw stale();
 }
-async function change(tx: Executor, run: RunIdentity, from: RunStatus, to: RunStatus, reason: string) {
+async function change(tx: Transaction<DatabaseSchema>, run: RunIdentity, from: RunStatus, to: RunStatus, reason: string) {
   assertRunTransition(from, to); if (from === to) return;
-  await tx.updateTable('agent_runs').set({ status: to, ...(to === 'preparing_inputs' ? { started_at: new Date() } : {}), ...(isTerminal(to) ? { finished_at: new Date() } : {}) }).where('id', '=', run.runId).where('household_id', '=', run.householdId).execute();
+  const updated = await tx.updateTable('agent_runs').set({ status: to, ...(to === 'preparing_inputs' ? { started_at: new Date() } : {}), ...(isTerminal(to) ? { finished_at: new Date() } : {}) }).where('id', '=', run.runId).where('household_id', '=', run.householdId).returning('public_version').executeTakeFirstOrThrow();
+  const conversation = await tx.selectFrom('conversations').select('owner_member_id').where('household_id', '=', run.householdId).where('id', '=', run.conversationId).executeTakeFirstOrThrow();
+  await appendMemberEvent(tx, { householdId: run.householdId, memberId: conversation.owner_member_id }, { eventType: 'agent_run_progress', conversationId: run.conversationId, entityVersion: updated.public_version, payload: { runId: run.runId, status: to } });
+  if (isTerminal(to) && to !== 'completed' && to !== 'completed_needs_confirmation') await supersedeVisibleReply(tx, run.householdId, run.runId, to === 'superseded' ? 'newer_message' : to === 'cancelled' ? 'run_cancelled' : reason === 'VALIDATION_ERROR' || reason === 'FINAL_RESPONSE_REQUIRED' ? 'validation_failed' : 'run_failed');
   await tx.insertInto('agent_run_transitions').values({ id: v7(), household_id: run.householdId, run_id: run.runId, from_status: from, to_status: to, reason_code: reason, trigger_message_id: null, task_id: null, metadata_json: { processingVersion: run.processingVersion } }).execute();
   await sql`SELECT pg_notify('home_health_agent_run', ${run.runId})`.execute(tx);
 }
@@ -133,19 +142,21 @@ export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
       const conversation = await db.selectFrom('conversations').selectAll().where('household_id', '=', householdId).where('id', '=', row.conversation_id).executeTakeFirstOrThrow();
       const household = await db.selectFrom('households').select('default_timezone').where('id', '=', householdId).executeTakeFirstOrThrow();
       if (message.role !== 'user' || conversation.owner_member_id !== actor.id) throw stale();
-      return { householdId, runId, conversationId: row.conversation_id, triggerMessageId: row.trigger_message_id, processingVersion: row.processing_version, status: row.status, actor: { householdId, operatorMemberId: actor.id, role: actor.role, timezone: household.default_timezone }, progress: progressOf(row.progress_summary_json) };
+      const reply = await db.selectFrom('reply_streams').select('id').where('household_id', '=', householdId).where('run_id', '=', runId).executeTakeFirst();
+      return { replyPublished: !!reply, householdId, runId, conversationId: row.conversation_id, triggerMessageId: row.trigger_message_id, processingVersion: row.processing_version, status: row.status, actor: { householdId, operatorMemberId: actor.id, role: actor.role, timezone: household.default_timezone }, progress: progressOf(row.progress_summary_json) };
     },
     async assertCurrent(run) {
       if (run.lease) {
-        const task = await db.selectFrom('task_records').select('id').where('id', '=', run.lease.taskRecordId).where('household_id', '=', run.householdId).where('target_id', '=', run.runId).where('lease_worker_id', '=', run.lease.workerId).where('lease_version', '=', run.lease.version).where('status', '=', 'running').where('lease_expires_at', '>', new Date()).where('cancellation_requested_at', 'is', null).executeTakeFirst();
+        const task = await db.selectFrom('task_records').select(['id', 'cancellation_requested_at']).where('id', '=', run.lease.taskRecordId).where('household_id', '=', run.householdId).where('target_id', '=', run.runId).where('lease_worker_id', '=', run.lease.workerId).where('lease_version', '=', run.lease.version).where('status', '=', 'running').where('lease_expires_at', '>', new Date()).executeTakeFirst();
         if (!task) throw new SafeError({ code: 'STALE_TASK_LEASE', category: 'conflict', retryable: false, userMessage: '任务已由其他执行器接管。' });
+        if (task.cancellation_requested_at) throw taskCancelled();
       }
       const row = await db.selectFrom('agent_runs as r').innerJoin('conversations as c', 'c.id', 'r.conversation_id').select(['r.status', 'r.processing_version as run_version', 'c.processing_version']).where('r.household_id', '=', run.householdId).where('r.id', '=', run.runId).where('c.id', '=', run.conversationId).executeTakeFirst();
       if (!row || row.run_version !== run.processingVersion || row.processing_version !== run.processingVersion || isTerminal(row.status)) throw stale();
     },
     async transition(run, status, reason) {
       return db.transaction().execute(async tx => {
-        const locked = await lockRun(tx, run);
+        const locked = await lockRun(tx, run, status === 'cancelled');
         if (isTerminal(locked.row.status)) { if (locked.row.status === status || locked.row.status === 'superseded') return locked.row.status; assertRunTransition(locked.row.status, status); }
         if (!isTerminal(status)) requireCurrent(locked, run);
         await change(tx, run, locked.row.status, status, reason); return status;
@@ -179,12 +190,44 @@ export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
     async saveProgress(run, progress) {
       await db.transaction().execute(async tx => { const locked = await lockRun(tx, run); requireCurrent(locked, run); const prior = progressOf(locked.row.progress_summary_json); const objectBindings = { ...prior.objectBindings, ...progress.objectBindings }, confirmationBindings = { ...prior.confirmationBindings, ...progress.confirmationBindings }; const receipts = [...new Map([...prior.receipts, ...progress.receipts].map(item => [item.receiptRef, item])).values()]; await tx.updateTable('agent_runs').set({ progress_summary_json: json(parseOrThrow(ProgressSchema, { ...progress, receipts, objectBindings, confirmationBindings })) }).where('id', '=', run.runId).execute(); });
     },
+    async publishValidatedReply(run, response) {
+      return db.transaction().execute(async tx => {
+        const locked = await lockRun(tx, run); requireCurrent(locked, run);
+        if (locked.row.status !== 'composing_response') throw new SafeError({ code: 'RUN_REPLY_STATE_INVALID', category: 'conflict', retryable: false, userMessage: '回复尚未进入可发布状态。' });
+        const existing = await tx.selectFrom('reply_streams').selectAll().where('household_id', '=', run.householdId).where('run_id', '=', run.runId).forUpdate().executeTakeFirst();
+        const renderedTextSha256 = createHash('sha256').update(response.message.text).digest('hex');
+        if (existing) {
+          if (existing.rendered_text_sha256 !== renderedTextSha256) throw new SafeError({ code: 'STATE_CONFLICT', category: 'conflict', retryable: false, userMessage: '回复内容与已发布版本不一致。' });
+          return { streamId: existing.id, messageId: existing.message_id };
+        }
+        const streamId = v7(), messageId = v7();
+        await tx.insertInto('messages').values({ id: messageId, household_id: run.householdId, conversation_id: run.conversationId, sequence_no: locked.conversation.next_sequence, role: 'assistant', operator_member_id: null, content_type: 'text', original_text: response.message.text, reply_to_message_id: locked.row.trigger_message_id, assistant_status: 'draft', assistant_visible: true, submitted_via_session_id: null, client_message_key: null }).execute();
+        await tx.updateTable('conversations').set({ next_sequence: (BigInt(locked.conversation.next_sequence) + 1n).toString(), last_message_at: new Date() }).where('household_id', '=', run.householdId).where('id', '=', run.conversationId).execute();
+        await tx.insertInto('reply_streams').values({ id: streamId, household_id: run.householdId, member_id: locked.conversation.owner_member_id, conversation_id: run.conversationId, run_id: run.runId, message_id: messageId, processing_version: run.processingVersion, rendered_text_sha256: renderedTextSha256, status: 'started', chunk_count: 1, completed_at: null, superseded_at: null }).execute();
+        const identity = { householdId: run.householdId, memberId: locked.conversation.owner_member_id };
+        await appendMemberEvent(tx, identity, { eventType: 'reply_started', conversationId: run.conversationId, entityVersion: '1', payload: { runId: run.runId, streamId } });
+        await appendMemberEvent(tx, identity, { eventType: 'reply_chunk', conversationId: run.conversationId, entityVersion: '2', payload: { runId: run.runId, streamId, chunkIndex: 0, text: response.message.text } });
+        return { streamId, messageId };
+      });
+    },
     async saveResponse(run, response, progress, status) {
       return db.transaction().execute(async tx => {
         const locked = await lockRun(tx, run); requireCurrent(locked, run); assertRunTransition(locked.row.status, status);
-        const id = v7();
-        await tx.insertInto('messages').values({ id, household_id: run.householdId, conversation_id: run.conversationId, sequence_no: locked.conversation.next_sequence, role: 'assistant', operator_member_id: null, content_type: 'text', original_text: response.message.text, reply_to_message_id: locked.row.trigger_message_id, assistant_status: 'complete', submitted_via_session_id: null, client_message_key: null }).execute();
-        await tx.updateTable('conversations').set({ next_sequence: (BigInt(locked.conversation.next_sequence) + 1n).toString(), last_message_at: new Date() }).where('id', '=', run.conversationId).execute();
+        const stream = await tx.selectFrom('reply_streams').selectAll().where('household_id', '=', run.householdId).where('run_id', '=', run.runId).forUpdate().executeTakeFirst();
+        const id = stream?.message_id ?? v7();
+        if (stream) {
+          if (stream.status !== 'started' || stream.processing_version !== run.processingVersion) throw stale();
+          const renderedTextSha256 = createHash('sha256').update(response.message.text).digest('hex');
+          if (stream.rendered_text_sha256 !== renderedTextSha256) throw new SafeError({ code: 'STATE_CONFLICT', category: 'conflict', retryable: false, userMessage: '回复内容与已发布版本不一致。' });
+          const message = await tx.selectFrom('messages').select('original_text').where('household_id', '=', run.householdId).where('id', '=', id).forUpdate().executeTakeFirstOrThrow();
+          if (message.original_text === null || createHash('sha256').update(message.original_text).digest('hex') !== stream.rendered_text_sha256) throw new SafeError({ code: 'STATE_CONFLICT', category: 'conflict', retryable: false, userMessage: '已发布回复内容已发生变化。' });
+          await tx.updateTable('messages').set({ assistant_status: 'complete', assistant_visible: true }).where('household_id', '=', run.householdId).where('id', '=', id).where('assistant_status', '=', 'draft').executeTakeFirstOrThrow();
+          await tx.updateTable('reply_streams').set({ status: 'completed', completed_at: new Date() }).where('household_id', '=', run.householdId).where('id', '=', stream.id).where('status', '=', 'started').executeTakeFirstOrThrow();
+          await appendMemberEvent(tx, { householdId: run.householdId, memberId: stream.member_id }, { eventType: 'reply_completed', conversationId: run.conversationId, entityVersion: (stream.chunk_count + 2).toString(), payload: { runId: run.runId, streamId: stream.id, messageId: id, textSha256: stream.rendered_text_sha256, text: message.original_text, cards: [], assistantState: 'complete' } });
+        } else {
+          await tx.insertInto('messages').values({ id, household_id: run.householdId, conversation_id: run.conversationId, sequence_no: locked.conversation.next_sequence, role: 'assistant', operator_member_id: null, content_type: 'text', original_text: response.message.text, reply_to_message_id: locked.row.trigger_message_id, assistant_status: 'complete', assistant_visible: false, submitted_via_session_id: null, client_message_key: null }).execute();
+          await tx.updateTable('conversations').set({ next_sequence: (BigInt(locked.conversation.next_sequence) + 1n).toString(), last_message_at: new Date() }).where('id', '=', run.conversationId).execute();
+        }
         await tx.updateTable('agent_runs').set({ progress_summary_json: json(parseOrThrow(ProgressSchema, { ...progressOf(locked.row.progress_summary_json), ...progress, finalResponse: response })) }).where('id', '=', run.runId).execute();
         await change(tx, run, locked.row.status, status, progress.fallback_template_used ? 'fallback_reply_saved' : 'reply_saved'); return id;
       });

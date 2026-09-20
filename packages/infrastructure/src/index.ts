@@ -18,3 +18,6 @@ export * from './providers/fake/index';
 export * from './database/summary-store';
 
 export * from './database/attachment-processing-store';
+export * from './database/event-store';
+export * from './database/query-store';
+export * from './database/member-event-wakeups';

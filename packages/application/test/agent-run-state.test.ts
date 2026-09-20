@@ -55,16 +55,15 @@ test('正在模型调用时新消息取消 Provider 并丢弃迟到动作', asyn
   expect(await agent.execute(IDS.household, IDS.run)).toMatchObject({ status: 'superseded' });
   expect(runSeen?.signal.aborted).toBe(true); expect(store.responses).toHaveLength(0); expect(store.db.rows('health_events')).toHaveLength(0);
 });
-test('流式回复中断使草稿失效且不保存完整回复，已成功动作保留', async () => {
+test('完整验证前不向模型提供流式出口，已成功动作只发布验证后的回复', async () => {
   const store = new FakeAgentStore(); const chunks: string[] = []; let invalidated = false;
   const model: ModelEngine = { async invoke(_run, request, _turn, stream) {
     if (request.purpose === 'decide_next_step') return actionOutput(request);
-    await stream?.chunk('正在'); store.version = '2'; await new Promise(resolve => setTimeout(resolve, 20));
-    await stream?.chunk('迟到文本'); return final(request.priorReceipts.map(x => x.receiptRef));
+    expect(stream).toBeUndefined(); return final(request.priorReceipts.map(x => x.receiptRef));
   } };
   const agent = await coordinator(store, model);
-  expect(await agent.execute(IDS.household, IDS.run, { stream: { async chunk(text) { chunks.push(text); }, async invalidate() { invalidated = true; } } })).toMatchObject({ status: 'superseded' });
-  expect(invalidated).toBe(true); expect(chunks).toEqual(['正在']); expect(store.responses).toHaveLength(0); expect(store.db.rows('health_events')).toHaveLength(1);
+  expect(await agent.execute(IDS.household, IDS.run, { stream: { async chunk(text) { chunks.push(text); }, async invalidate() { invalidated = true; } } })).toMatchObject({ status: 'completed' });
+  expect(invalidated).toBe(false); expect(chunks).toEqual([]); expect(store.responses).toHaveLength(1); expect(store.db.rows('health_events')).toHaveLength(1);
 });
 
 test('没有成功回执时模型不能直接声称已记录', async () => {
@@ -166,12 +165,29 @@ test('R2 compose在deadline后monitor前返回仍保存回执模板', async () =
   expect(await agent.execute(IDS.household, IDS.run)).toMatchObject({ status: 'completed' });
   expect(store.responses[0]?.message.text).toContain('已完成');
 });
-test('R2 错误成功声称chunks必须在完成前invalidate', async () => {
+test('R2 错误成功声称在服务端渲染完成前不会形成可见chunks', async () => {
   const store = new FakeAgentStore(); const visible: string[] = []; let invalidated = 0;
   const agent = await coordinator(store, { async invoke(_run, request, _turn, stream) {
     if (request.purpose === 'decide_next_step') return actionOutput(request);
-    await stream?.chunk('提醒已经设定好。'); return final(request.priorReceipts.map(item => item.receiptRef), '提醒已经设定好。');
+    expect(stream).toBeUndefined(); return final(request.priorReceipts.map(item => item.receiptRef), '提醒已经设定好。');
   } });
   expect(await agent.execute(IDS.household, IDS.run, { stream: { async chunk(text) { visible.push(text); }, async invalidate() { visible.length = 0; invalidated++; } } })).toMatchObject({ status: 'completed' });
-  expect(invalidated).toBe(1); expect(visible).toEqual([]); expect(store.responses[0]?.message.text).not.toContain('提醒');
+  expect(invalidated).toBe(0); expect(visible).toEqual([]); expect(store.responses[0]?.message.text).not.toContain('提醒');
+});
+
+test('R2 composing异常生成的超长多回执fallback在publisher前被完整校验拒绝', async () => {
+  const { SafeError } = await import('../../contracts/src/errors');
+  const store = new FakeAgentStore();
+  store.snapshot.status = 'composing_response';
+  store.snapshot.progress.receipts = Array.from({ length: 17 }, (_, index) => ({
+    receiptRef: `receipt-${index}`,
+    proposalKey: `proposal-${index}`,
+    action: 'health_event.record' as const,
+    status: 'succeeded' as const,
+    result: { summary: `${index}`.padEnd(1_000, '长') },
+  }));
+  const agent = await coordinator(store, { async invoke() { throw new SafeError({ code: 'MODEL_OUTPUT_INVALID', category: 'protocol', retryable: false, userMessage: '模型输出无效。' }); } });
+  await expect(agent.execute(IDS.household, IDS.run, { finalAttempt: true })).resolves.toMatchObject({ status: 'failed_terminal' });
+  expect(store.publishedResponses).toEqual([]);
+  expect(store.responses).toEqual([]);
 });

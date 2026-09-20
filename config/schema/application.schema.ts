@@ -49,6 +49,10 @@ export const ApplicationConfigSchema = StrictObject({
     lastSeenThrottleSeconds: Type.Integer({ minimum: 10, maximum: 86_400 }),
     previewRateLimitPerMinute: Type.Integer({ minimum: 1, maximum: 1000 }),
     redeemRateLimitPerMinute: Type.Integer({ minimum: 1, maximum: 100 }),
+    sseMaxConnectionsPerSession: Type.Optional(Type.Integer({ minimum: 1, maximum: 16 })),
+    sseHeartbeatSeconds: Type.Optional(Type.Integer({ minimum: 5, maximum: 300 })),
+    ssePollSeconds: Type.Optional(Type.Integer({ minimum: 1, maximum: 60 })),
+    sseSessionRevalidateSeconds: Type.Optional(Type.Integer({ minimum: 1, maximum: 300 })),
     rotationSecretRef: SecretNameSchema,
   }),
   attachments: Type.Optional(StrictObject({

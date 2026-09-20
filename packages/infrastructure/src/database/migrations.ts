@@ -19,6 +19,11 @@ import * as m0015 from '../../../../db/migrations/0015_task_runtime';
 import * as m0016 from '../../../../db/migrations/0016_task_publication_claim';
 import * as m0017 from '../../../../db/migrations/0017_attachment_processing';
 import * as m0018 from '../../../../db/migrations/0018_processing_plans_and_summary_models';
+import * as m0019 from '../../../../db/migrations/0019_member_event_stream';
+import * as m0020 from '../../../../db/migrations/0020_reply_visibility';
+import * as m0021 from '../../../../db/migrations/0021_connection_scoped_member_events';
+import * as m0022 from '../../../../db/migrations/0022_reply_streams';
+import * as m0023 from '../../../../db/migrations/0023_public_entity_versions';
 export async function migrateDatabase(database: Kysely<DatabaseSchema>): Promise<void> {
   const migrator = new Migrator({ db: database, provider: { async getMigrations() { return {
     '0001_extensions': m0001,
@@ -39,6 +44,11 @@ export async function migrateDatabase(database: Kysely<DatabaseSchema>): Promise
     '0016_task_publication_claim': m0016,
     '0017_attachment_processing': m0017,
     '0018_processing_plans_and_summary_models': m0018,
+    '0019_member_event_stream': m0019,
+    '0020_reply_visibility': m0020,
+    '0021_connection_scoped_member_events': m0021,
+    '0022_reply_streams': m0022,
+    '0023_public_entity_versions': m0023,
   }; } } });
   const result = await migrator.migrateToLatest();
   if (result.error) throw result.error;

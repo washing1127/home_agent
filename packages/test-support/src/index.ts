@@ -2,6 +2,7 @@ export {
   closeTestDatabase,
   createTestDatabase,
   migrateTestDatabase,
+  captureMemberEventWakeup,
   resetTestDatabase,
 } from './postgres';
 export type { TestDatabaseConnection, TestDatabaseContext } from './postgres';

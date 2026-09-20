@@ -27,6 +27,10 @@ import {
   TaskResultSchema,
   ToolExecutionResultSchema,
   parseModelTurnOutput,
+  SseEnvelopeSchema,
+  MessageViewSchema,
+  CurrentConversationStateSchema,
+  AttachmentViewSchema,
   parseOrThrow,
   toSafeError,
 } from '../src/index';
@@ -35,6 +39,73 @@ const UUID_A = '018f4f9e-7890-7abc-8def-0123456789ab';
 const INSTANT = '2026-09-16T01:02:03.000Z';
 
 describe('strict runtime validation', () => {
+  test('SSE envelopes reject unknown fields and mismatched payloads', () => {
+    expect(() => parseOrThrow(SseEnvelopeSchema, {
+      schemaVersion: 1,
+      eventId: '1',
+      eventType: 'reply_chunk',
+      occurredAt: INSTANT,
+      entityVersion: '2',
+      payload: { runId: UUID_A, streamId: UUID_A, chunkIndex: 0, text: '片段', leaked: true },
+    })).toThrowError(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
+    expect(() => parseOrThrow(SseEnvelopeSchema, {
+      schemaVersion: 1,
+      eventId: '1',
+      eventType: 'message_saved',
+      occurredAt: INSTANT,
+      payload: { runId: UUID_A },
+    })).toThrowError(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
+  });
+  test('SSE mutable variants require entity versions and reject non-public states', () => {
+    const statusMutable = [
+      ['agent_run_progress', { runId: UUID_A, status: 'calling_model' }],
+      ['attachment_progress', { attachmentId: UUID_A, status: 'processing' }],
+      ['confirmation_changed', { confirmationId: UUID_A, status: 'pending' }],
+      ['memory_changed', { memoryId: UUID_A, status: 'active' }],
+      ['reminder_changed', { reminderId: UUID_A, status: 'active' }],
+      ['tts_changed', { ttsId: UUID_A, status: 'queued' }],
+    ] as const;
+    const versioned = [
+      ...statusMutable,
+      ['reply_started', { runId: UUID_A, streamId: UUID_A }],
+      ['reply_chunk', { runId: UUID_A, streamId: UUID_A, chunkIndex: 0, text: '片段' }],
+      ['reply_completed', { runId: UUID_A, streamId: UUID_A, messageId: UUID_A, textSha256: 'a'.repeat(64), text: '完整回复', cards: [], assistantState: 'complete' }],
+      ['reply_superseded', { runId: UUID_A, streamId: UUID_A, reason: 'newer_message' }],
+    ] as const;
+    for (const [eventType, payload] of versioned) {
+      expect(() => parseOrThrow(SseEnvelopeSchema, { schemaVersion: 1, eventId: '1', eventType, occurredAt: INSTANT, payload }))
+        .toThrowError(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
+    }
+    for (const [eventType, payload] of statusMutable) {
+      expect(() => parseOrThrow(SseEnvelopeSchema, { schemaVersion: 1, eventId: '1', eventType, occurredAt: INSTANT, entityVersion: '1', payload: { ...payload, status: 'internal_typo' } }))
+        .toThrowError(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
+    }
+  });
+  test('query views reject JSON placeholders and illegal run states', () => {
+    expect(() => parseOrThrow(MessageViewSchema, {
+      id: UUID_A, sequenceNo: '1', role: 'user', createdAt: INSTANT,
+      content: { privatePrompt: 'not a public content view' }, attachments: [], deliveryState: 'saved',
+    })).toThrowError(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
+    expect(() => parseOrThrow(CurrentConversationStateSchema, {
+      conversation: { id: UUID_A, latestSequenceNo: '1', processingVersion: '1', eventWatermark: '1' },
+      activeRuns: [{ id: UUID_A, triggerMessageId: UUID_A, status: 'invented', processingVersion: '1', userMessageKey: 'analyzing', entityVersion: '1' }],
+      attachments: [], confirmations: [],
+    })).toThrowError(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
+  });
+  test('attachment views represent files above the configurable 25 MiB default', () => {
+    const attachment = {
+      id: UUID_A,
+      entityVersion: '1',
+      fileName: 'fictional-scan.pdf',
+      mediaType: 'application/pdf',
+      sizeBytes: 32 * 1024 * 1024,
+      uploadState: 'stored',
+      processingState: 'not_requested',
+    } as const;
+    expect(parseOrThrow(AttachmentViewSchema, attachment)).toMatchObject({ sizeBytes: 32 * 1024 * 1024 });
+    expect(() => parseOrThrow(AttachmentViewSchema, { ...attachment, sizeBytes: -1 })).toThrowError(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
+    expect(() => parseOrThrow(AttachmentViewSchema, { ...attachment, sizeBytes: Number.MAX_SAFE_INTEGER + 1 })).toThrowError(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
+  });
   test('rejects unknown properties without exposing the rejected value', () => {
     const rejectedValue = 'private-health-note';
 

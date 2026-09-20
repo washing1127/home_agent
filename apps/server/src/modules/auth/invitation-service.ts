@@ -9,6 +9,7 @@ export function createInvitationService(options:InvitationServiceOptions){
  if(options.rotationSecret.length<32)throw new Error('Rotation secret must contain at least 32 characters');
  const now=options.now??(()=>new Date()); const ttl=options.sessionTtlMs??1000*60*60*24*90;const window=options.rotationWindowMs??1000*60*60*24*7;const overlap=options.rotationOverlapMs??300_000;const throttle=options.lastSeenThrottleMs??300_000;const rotationSecret=options.rotationSecret;
  return {
+  sessionTtlSeconds: Math.floor(ttl / 1000),
   preview:async(token:string)=>options.store.preview(digest(token),now()),
   async redeem(token:string,deviceLabel:string){
    const secret=randomBytes(32).toString('base64url'), sessionId=newDatabaseId();
@@ -17,7 +18,7 @@ export function createInvitationService(options:InvitationServiceOptions){
    if(!result) throw invalid();
    return {...result,credential:`${sessionId}.${secret}`};
   },
-  async authenticate(credential:string){
+ async authenticate(credential:string){
    const [sessionId,secret,...rest]=credential.split('.');
    if(!sessionId||!secret||rest.length) throw invalid();
    const at=now();const credentialHash=digest(secret);const result=await options.store.findSession(sessionId,credentialHash,at);
@@ -25,7 +26,11 @@ export function createInvitationService(options:InvitationServiceOptions){
    await options.store.touchLastSeen(result.session.id,result.deviceId,at,throttle);
    if(result.session.expiresAt.getTime()-at.getTime()<=window){const successorSecret=createHmac('sha256',rotationSecret).update(credential).digest('base64url');const rotated=await options.store.rotateSession({sessionId,credentialHash,successorId:newDatabaseId(),successorCredentialHash:digest(successorSecret),now:at,expiresAt:new Date(at.getTime()+ttl),overlapUntil:new Date(at.getTime()+overlap)});if(rotated)return {...result,rotatedCredential:`${rotated.successorId}.${successorSecret}`};}
    return {...result,rotatedCredential:undefined};
-  }
+  },
+  async revalidate(credential:string){
+   const [sessionId,secret,...rest]=credential.split('.');if(!sessionId||!secret||rest.length)throw invalid();
+   const result=await options.store.findSession(sessionId,digest(secret),now());if(!result)throw invalid();return result;
+  },
  };
 }
 export type InvitationService=ReturnType<typeof createInvitationService>;

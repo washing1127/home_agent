@@ -1,11 +1,16 @@
 import Fastify from 'fastify';
 import type { AuthStore } from '@home-health/infrastructure';
+import type { QueryStore } from '@home-health/infrastructure';
 import { installHttpSecurity } from './bootstrap/http-security';
 import { createInvitationService } from './modules/auth/invitation-service';
 import { registerAuthRoutes } from './modules/auth/routes';
 import type { AttachmentStore, ObjectStorage, ReliableMessageStore } from '@home-health/application';
 import { registerAttachmentRoutes } from './modules/attachments/routes';
 import { registerMessageRoutes } from './modules/messages/routes';
+import { registerConversationQueryRoutes } from './modules/conversations/routes';
+import { registerAgentRunQueryRoutes } from './modules/agent-runs/routes';
+import { registerSseRoute } from './modules/events/sse-route';
+import type { MemberEventStore, MemberEventWakeups } from '@home-health/infrastructure';
 
 export { loadApplicationConfig, parseApplicationConfig } from './bootstrap/config';
 export {
@@ -17,7 +22,7 @@ export {
   type SecretSource,
 } from './bootstrap/secrets';
 
-export type ServerAuthOptions={authStore:AuthStore;rotationSecret:string;allowedOrigins:readonly string[];sessionTtlSeconds:number;rotationWindowSeconds:number;rotationOverlapSeconds:number;lastSeenThrottleSeconds?:number;previewRateLimitPerMinute:number;redeemRateLimitPerMinute:number;attachmentStore?:AttachmentStore;objectStorage?:ObjectStorage;messageStore?:ReliableMessageStore;attachmentMaxBytes?:number;attachmentRateLimitPerMinute?:number;messageRateLimitPerMinute?:number};
+export type ServerAuthOptions={authStore:AuthStore;rotationSecret:string;allowedOrigins:readonly string[];sessionTtlSeconds:number;rotationWindowSeconds:number;rotationOverlapSeconds:number;lastSeenThrottleSeconds?:number;previewRateLimitPerMinute:number;redeemRateLimitPerMinute:number;attachmentStore?:AttachmentStore;objectStorage?:ObjectStorage;messageStore?:ReliableMessageStore;queryStore?:QueryStore;eventStore?:MemberEventStore;eventWakeups?:MemberEventWakeups;sseHeartbeatMs?:number;ssePollMs?:number;sseSessionRevalidateMs?:number;sseMaxConnectionsPerSession?:number;attachmentMaxBytes?:number;attachmentRateLimitPerMinute?:number;messageRateLimitPerMinute?:number};
 export function buildServer(options?: ServerAuthOptions) {
   const app = Fastify({ logger: false, ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
   installHttpSecurity(app);
@@ -38,6 +43,8 @@ export function buildServer(options?: ServerAuthOptions) {
     registerAuthRoutes(app, { service, allowedOrigins:options.allowedOrigins,sessionTtlSeconds:options.sessionTtlSeconds,previewRateLimitPerMinute:options.previewRateLimitPerMinute,redeemRateLimitPerMinute:options.redeemRateLimitPerMinute });
     if(options.attachmentStore&&options.objectStorage)registerAttachmentRoutes(app,{store:options.attachmentStore,storage:options.objectStorage,authService:service,allowedOrigins:options.allowedOrigins,rateLimitPerMinute:options.attachmentRateLimitPerMinute??30,...(options.attachmentMaxBytes?{maxBytes:options.attachmentMaxBytes}:{})});
     if(options.messageStore)registerMessageRoutes(app,{store:options.messageStore,authService:service,allowedOrigins:options.allowedOrigins,rateLimitPerMinute:options.messageRateLimitPerMinute??60});
+    if(options.queryStore){registerConversationQueryRoutes(app,{store:options.queryStore,authService:service});registerAgentRunQueryRoutes(app,{store:options.queryStore,authService:service});}
+    if(options.eventStore&&options.eventWakeups)registerSseRoute(app,{store:options.eventStore,wakeups:options.eventWakeups,authService:service,allowedOrigins:options.allowedOrigins,sessionTtlSeconds:options.sessionTtlSeconds,...(options.sseHeartbeatMs!==undefined?{heartbeatMs:options.sseHeartbeatMs}:{}),...(options.ssePollMs!==undefined?{pollMs:options.ssePollMs}:{}),...(options.sseSessionRevalidateMs!==undefined?{revalidateMs:options.sseSessionRevalidateMs}:{}),...(options.sseMaxConnectionsPerSession!==undefined?{maxConnectionsPerSession:options.sseMaxConnectionsPerSession}:{})});
   }
   return app;
 }
@@ -45,5 +52,6 @@ export function buildServer(options?: ServerAuthOptions) {
 export { createInvitationService, hashInvitationToken } from './modules/auth/invitation-service';
 export { getTrustedHttpContext, type TrustedHttpContext } from './modules/auth/session-hook';
 export { createSessionHook } from './modules/auth/session-hook';
+export { registerSseRoute } from './modules/events/sse-route';
 export { createCsrfHook } from './modules/auth/csrf-hook';
 export { installHttpSecurity } from './bootstrap/http-security';

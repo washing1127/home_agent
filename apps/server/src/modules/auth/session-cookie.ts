@@ -1,0 +1,1 @@
+export const sessionCookie = (credential: string, ttl: number, now = new Date()) => `hh_session=${credential}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${ttl}; Expires=${new Date(now.getTime() + ttl * 1000).toUTCString()}`;

@@ -34,6 +34,11 @@ export function receiptFallback(run: TrustedRunContext): FinalResponse {
   }).join('\n');
   return { protocol: MODEL_TURN_PROTOCOL, kind: 'final_response', schemaVersion: 1, message: { text: text || '处理暂时未完成，请稍后再试。', evidenceRefs: [], receiptRefs: run.receipts.map(receipt => receipt.receiptRef) } };
 }
+function validateFinalReply(output: unknown, run: TrustedRunContext): FinalResponse {
+  const validated = parseModelTurnOutput(output, references(run));
+  if (validated.kind !== 'final_response') throw protocolError('FINAL_RESPONSE_REQUIRED');
+  return validated;
+}
 export class AgentRunCoordinator {
   readonly #active = new Map<string, AbortController>();
   readonly #executing = new Map<string, Promise<{ status: RunStatus }>>();
@@ -61,9 +66,18 @@ export class AgentRunCoordinator {
     };
     const monitor = setInterval(() => { if (!finalizing && !checking) { checking = true; void assertCurrent().catch(error => { interrupted = error; controller.abort(); }).finally(() => { checking = false; }); } }, this.dependencies.pollIntervalMs ?? 100);
     const run: TrustedRunContext = { ...snapshot, signal: controller.signal, deadlineAt, memberRefs: new Map(), evidenceRefs: new Map(), targetRefs: new Map(), confirmationRefs: new Map(), confirmationActionTypes: new Map(), receipts: structuredClone(snapshot.progress.receipts), allowedTools: new Set(), allowedActions: new Set(), assertCurrent };
-    let progress: RunProgress = run.progress; let streamed = false;
-    const stream = options.stream ? { chunk: async (text: string) => { await assertCurrent(); streamed = true; await options.stream!.chunk(text); }, invalidate: async () => { await options.stream!.invalidate(); streamed = false; } } : undefined;
+    let progress: RunProgress = run.progress;
+    let replyPublished = snapshot.replyPublished ?? false;
     const transition = async (next: RunStatus) => { await assertCurrent(); run.status = await store.transition(run, next, 'agent_step'); };
+    const terminalize = async (status: RunStatus, reason: string): Promise<RunStatus> => {
+      try { return await store.transition(run, status, reason); }
+      catch (error) {
+        if (status === 'cancelled' || !(error instanceof SafeError) || error.code !== 'TASK_CANCELLED') throw error;
+        // Cancellation may commit after the catch chose its outcome. Retry only cancellation cleanup,
+        // once; the store rechecks owner, version and expiry under the task lock on this attempt.
+        return store.transition(run, 'cancelled', 'TASK_CANCELLED');
+      }
+    };
     try {
       await assertCurrent();
       if (run.status === 'queued') await transition('preparing_inputs');
@@ -91,7 +105,7 @@ export class AgentRunCoordinator {
           delete run.progress.modelCallId;
           let audited = false;
           const auditRawOutput = async (value: unknown) => { await assertCurrent(); await store.recordModelOutput?.(run, value, turn); audited = true; };
-          const raw = await abortable(this.dependencies.model.invoke(run, request, turn, composing ? stream : undefined, auditRawOutput), run.signal);
+          const raw = await abortable(this.dependencies.model.invoke(run, request, turn, undefined, auditRawOutput), run.signal);
           await assertCurrent(); if (!audited) await auditRawOutput(raw);
           output = parseModelTurnOutput(raw, references(run));
           if (composing && output.kind !== 'final_response') throw protocolError('FINAL_RESPONSE_REQUIRED');
@@ -105,7 +119,6 @@ export class AgentRunCoordinator {
           if (composing && run.receipts.length && timeout && (!interrupted || interrupted === timeout)) { interrupted = timeout; finalizing = true; finalizeDeadline = Date.now() + 5_000; }
           await assertCurrent();
           if (!composing || !run.receipts.length) throw error;
-          if (streamed) await stream?.invalidate();
           output = receiptFallback(run); progress = { ...progress, fallback_template_used: true, fallback_template_version: 1, final_model_error: error instanceof SafeError ? error.code : 'FINAL_MODEL_FAILED' };
         }
         if (output.kind === 'tool_requests') { await transition('executing_tools'); const results = await tools.executeBatch(run, output.requests); request = { ...request, toolResults: [...request.toolResults, ...results] }; await transition('calling_model'); continue; }
@@ -115,23 +128,28 @@ export class AgentRunCoordinator {
           progress = { ...progress, receipts: structuredClone(run.receipts) }; await store.saveProgress(run, progress); await transition('composing_response'); continue;
         }
         if (run.status !== 'composing_response') await transition('composing_response');
+        output = validateFinalReply(output, run);
         await assertCurrent();
         const status = !progress.fallback_template_used && run.receipts.some(receipt => receipt.status === 'needs_confirmation') ? 'completed_needs_confirmation' : 'completed';
-        // Draft chunks are untrusted and may differ from the validated, rendered reply.
-        if (streamed) await stream?.invalidate();
+        await store.publishValidatedReply(run, output);
+        replyPublished = true;
+        await assertCurrent();
         await store.saveResponse(run, output, progress, status); return { status };
       }
       throw protocolError('MODEL_TURN_BUDGET_EXCEEDED');
     } catch (error) {
-      if (streamed) await stream?.invalidate();
       const safe = (interrupted ?? error) instanceof SafeError ? (interrupted ?? error) as SafeError : new SafeError({ code: 'AGENT_FAILED', category: 'internal', retryable: true, userMessage: '处理暂时不可用。' });
       if (safe.code === 'STALE_TASK_LEASE') throw safe;
-      const status = safe.code === 'RUN_SUPERSEDED' ? 'superseded' : safe.code === 'RUN_CANCELLED' ? 'cancelled' : safe.retryable ? 'failed_retryable' : 'failed_terminal';
-      if (status === 'failed_retryable' && !options.finalAttempt) {
+      const status = safe.code === 'RUN_SUPERSEDED' ? 'superseded' : safe.code === 'RUN_CANCELLED' || safe.code === 'TASK_CANCELLED' ? 'cancelled' : safe.retryable ? 'failed_retryable' : 'failed_terminal';
+      if (status === 'failed_retryable' && !options.finalAttempt && !replyPublished) {
         progress = { ...progress, receipts: structuredClone(run.receipts), attemptErrors: [...(progress.attemptErrors ?? []), { code: safe.code, at: new Date().toISOString() }].slice(-32) };
-        await store.saveProgress(run, progress); return { status };
+        try { await store.saveProgress(run, progress); return { status }; }
+        catch (error) {
+          if (!(error instanceof SafeError) || error.code !== 'TASK_CANCELLED') throw error;
+          return { status: await terminalize('cancelled', 'TASK_CANCELLED') };
+        }
       }
-      const persisted = await store.transition(run, status === 'failed_retryable' ? 'failed_terminal' : status, safe.code); return { status: persisted };
+      const persisted = await terminalize(status === 'failed_retryable' ? 'failed_terminal' : status, safe.code); return { status: persisted };
     } finally { clearInterval(monitor); options.signal?.removeEventListener('abort', cancel); this.#active.delete(`${householdId}:${runId}`); }
   }
 }

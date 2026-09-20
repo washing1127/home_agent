@@ -1,4 +1,5 @@
 import { Kysely, PostgresDialect } from 'kysely';
+import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import type { DatabaseSchema } from './schema';
 import { createRepositories } from './repositories';
@@ -14,6 +15,9 @@ import { createProviderCallAuditStore } from './provider-call-audit-store';
 import { createRetrievalRepository } from './retrieval-repository';
 import { createSummaryStore } from './summary-store';
 import { createAttachmentProcessingStore } from './attachment-processing-store';
+import { createMemberEventStore } from './event-store';
+import { createQueryStore, type QueryStoreHooks } from './query-store';
+import { createMemberEventWakeups } from './member-event-wakeups';
 
 /** Internal connection factory. Never handed to application code or Agent Core. */
 export function createKysely(connectionString: string): Kysely<DatabaseSchema> {
@@ -21,8 +25,9 @@ export function createKysely(connectionString: string): Kysely<DatabaseSchema> {
   if (!['postgres:', 'postgresql:'].includes(url.protocol)) throw new Error('Invalid PostgreSQL URL');
   return new Kysely<DatabaseSchema>({ dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString, max: 10, connectionTimeoutMillis: 5_000 }) }) });
 }
-export function createDatabase(connectionString: string) {
+export function createDatabase(connectionString: string, options: { queryCursorSecret?: string; queryHooks?: QueryStoreHooks } = {}) {
   const db = createKysely(connectionString);
+  const memberEventWakeups=createMemberEventWakeups(connectionString);
   return {
     households: { create: (input: Parameters<typeof insert<'households'>>[3]) => insert(db, 'households', null, input) },
     repositories: createRepositories(db),
@@ -38,7 +43,10 @@ export function createDatabase(connectionString: string) {
     retrieval: createRetrievalRepository(db),
     summaries: createSummaryStore(db),
     attachmentProcessing: createAttachmentProcessingStore(db),
-    close: () => db.destroy(),
+    memberEvents: createMemberEventStore(db),
+    memberEventWakeups,
+    queries: createQueryStore(db, options.queryCursorSecret ?? randomBytes(32).toString('base64url'), options.queryHooks),
+    close: async () => { await memberEventWakeups.close(); await db.destroy(); },
   };
 }
 export type Database = ReturnType<typeof createDatabase>;

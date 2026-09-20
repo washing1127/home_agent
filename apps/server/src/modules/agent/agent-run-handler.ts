@@ -7,7 +7,8 @@ export function createAgentRunHandler(dependencies: { store: AgentRunStore; coor
   return { async execute(value: unknown, context: TaskExecutionContext): Promise<TaskOutcome> {
     const input = parseOrThrow(AgentRunTaskPayloadSchema, value);
     const householdId = parseOrThrow(UUIDSchema, context.householdId);
-    await context.assertCurrent();
+    // The Coordinator owns the first checkpoint so a persisted cancellation can close a published reply.
+    // Loading and validating the binding is read-only; all execution still passes its lease checks.
     const run = await dependencies.store.load(householdId, input.runId);
     if (run.processingVersion !== input.processingVersion || run.triggerMessageId !== input.messageId) throw new SafeError({ code: 'AGENT_TASK_BINDING_INVALID', category: 'permission', retryable: false, userMessage: '任务与运行记录不匹配。' });
     const outcome = await dependencies.coordinator.execute(householdId, input.runId, { signal: context.signal, checkpoint: context.assertCurrent, finalAttempt: context.attempt >= 3, ...(context.lease ? { lease: context.lease } : {}) });
