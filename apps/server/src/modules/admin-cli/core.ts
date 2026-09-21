@@ -45,7 +45,8 @@ function oneTimeInvitationOutput(value: AdminResult): AdminResult {
   return typeof value.invitationToken === 'string' ? { ...safe, invitationToken: value.invitationToken } : safe;
 }
 function withoutInvitationToken(value: AdminResult): AdminResult {
-  const { invitationToken: _invitationToken, ...summary } = value;
+  const summary = { ...value };
+  delete summary.invitationToken;
   return summary;
 }
 function print(write: (value: string) => void, value: AdminResult): void { write(JSON.stringify(value)); }
