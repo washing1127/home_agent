@@ -87,7 +87,7 @@ services:
       - postgres_password
     networks: [backend]
     healthcheck:
-      test: [CMD-SHELL, pg_isready -U home_health_test -d home_health_test]
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U home_health_test -d home_health_test]
       interval: 2s
       timeout: 3s
       retries: 30
