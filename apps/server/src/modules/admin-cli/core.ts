@@ -9,6 +9,7 @@ export interface AdminApplicationServices {
   preview(command: string, input: Readonly<Record<string, string>>): Promise<ChangePreview>;
   execute(command: string, input: Readonly<Record<string, string>>, context: Readonly<{ actor: AdminActor; operationKey: string; reason: string }>): Promise<AdminResult>;
   auditFailure?(command:string,targetId:string,reason:string,result:string,osAccount:string):Promise<void>;
+  auditSuccess?(command:string,targetId:string,reason:string,operationKey:string,osAccount:string):Promise<void>;
 }
 type LedgerEntry = Readonly<{ fingerprint: string; result: CliResult }>;
 export interface OperationLedger { get(key: string): Promise<LedgerEntry | undefined>; put(key: string, entry: LedgerEntry): Promise<void> }
@@ -72,6 +73,7 @@ export function createAdminCli(input: Readonly<{ actor: AdminActor; services: Ad
       const deliveredValue = parsed.command === 'invitations:create' ? oneTimeInvitationOutput(value) : safeAdminOutput(value) as AdminResult;
       const replayValue = parsed.command === 'invitations:create' ? withoutInvitationToken(deliveredValue) : deliveredValue;
       const result: CliResult = { exitCode: 0, value: deliveredValue };
+      await input.services.auditSuccess?.(parsed.command, String(deliveredValue.targetId ?? preview.targetId), reason, operationKey, input.actor.osAccount);
       await input.ledger.put(operationKey, { fingerprint: hash, result: { exitCode: 0, value: replayValue } });
       print(write, deliveredValue);
       return result;

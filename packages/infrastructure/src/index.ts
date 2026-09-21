@@ -26,3 +26,8 @@ export * from './database/reminder-scheduling-store';
 export * from './database/tts-store';
 export * from './database/push-delivery-store';
 export * from './database/confirmation-http-store';
+export * from './backup/manifest';
+export * from './backup/restic-repository';
+export * from './backup/restore-validation';
+export * from './backup/pg-dump';
+export * from './backup/postgres-preparation';

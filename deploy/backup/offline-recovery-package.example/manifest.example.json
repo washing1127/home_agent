@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "resticVersion": "PIN_AT_PACKAGE_CREATION",
+  "resticBinarySha256": "REPLACE_WITH_OFFICIAL_VERIFIED_SHA256",
+  "resticReleaseUrl": "https://github.com/restic/restic/releases",
+  "repositoryCredentialRecoveryInstructions": "STORE_SEPARATELY",
+  "encryptionKeyRecoveryInstructions": "STORE_SEPARATELY",
+  "applicationCommit": "REPLACE_WITH_REVIEWED_COMMIT"
+}

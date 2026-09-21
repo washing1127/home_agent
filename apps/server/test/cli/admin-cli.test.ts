@@ -1,5 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import { createAdminCli, InMemoryOperationLedger, type AdminApplicationServices } from '../../src/modules/admin-cli/core';
+import { createBackupAdminOperations } from '../../src/modules/admin-cli/backup-operations';
+import { assertWorkerAllowed, isolatedRuntimePolicy } from '../../src/bootstrap/isolated-runtime';
 
 const target = '018f0000-0000-7000-8000-000000000123';
 function services(): AdminApplicationServices {
@@ -62,5 +64,50 @@ describe('admin CLI safety boundary', () => {
     expect(replay).toMatchObject({ replayed: true });
     expect(replay.value).not.toHaveProperty('invitationToken');
     expect(output.filter(value => value.includes('one-time-secret'))).toHaveLength(1);
+  });
+
+  test('registers backup reads and requires exact confirmation for isolated restore plans', async () => {
+    const api = services();
+    vi.mocked(api.read).mockResolvedValue({ schemaVersion: 1, snapshots: [{ id: 'snapshot-1', status: 'verified' }] });
+    vi.mocked(api.preview).mockResolvedValue({ targetId: 'snapshot-1', current: 'verified', next: 'isolated_restore_plan', reversible: true });
+    const cli = createAdminCli({ actor: { memberId: target, householdId: target, role: 'admin', osAccount: 'operator' }, services: api, ledger: new InMemoryOperationLedger() });
+    expect((await cli.run(['backup:list'])).exitCode).toBe(0);
+    const restore = ['restore:plan', '--snapshot', 'snapshot-1', '--target', 'isolated-1', '--reason', 'quarterly drill', '--operation-key', 'restore-plan-1'];
+    expect((await cli.run(restore, async () => 'wrong')).errorCode).toBe('CONFIRMATION_MISMATCH');
+    expect(api.execute).not.toHaveBeenCalled();
+  });
+
+  test('dispatches backup commands to real backup services instead of the generic admin store', async () => {
+    const repository = {
+      createSnapshot: vi.fn(async () => ({ id: 'f'.repeat(64), recoveryPointId: 'rp', createdAt: new Date().toISOString() })),
+      listSnapshots: vi.fn(async () => [{ id: 'f'.repeat(64), recoveryPointId: 'rp', createdAt: new Date().toISOString() }]),
+      verifySnapshot: vi.fn(async (snapshotId: string) => ({ snapshotId, readable: true, verifiedAt: new Date().toISOString() })),
+      restoreSnapshot: vi.fn(async () => undefined), applyRetention: vi.fn(async () => undefined),
+    };
+    const preparation = { stageConsistent: vi.fn(async () => ({ stagingDirectory: '/tmp/staged' })), verifyLocal: vi.fn(async () => undefined), cleanup: vi.fn(async () => undefined) };
+    const api = createBackupAdminOperations({ repository, preparation, planRoot: '/tmp/home-health-test-plans', restoreRoot: '/tmp/home-health-test-restores', now: () => new Date('2026-09-21T00:00:00Z') });
+    const cli = createAdminCli({ actor: { memberId: target, householdId: target, role: 'admin', osAccount: 'operator' }, services: api, ledger: new InMemoryOperationLedger() });
+    expect((await cli.run(['backup:list'])).exitCode).toBe(0);
+    expect((await cli.run(['backup:run', '--reason', 'scheduled backup', '--operation-key', 'backup-1'])).exitCode).toBe(0);
+    expect(preparation.stageConsistent).toHaveBeenCalledOnce();
+    expect(repository.createSnapshot).toHaveBeenCalledOnce();
+    expect(repository.applyRetention).toHaveBeenCalledWith({ daily: 7, weekly: 4, monthly: 12 });
+  });
+
+  test('audits a successful external operation before persisting its replay result', async () => {
+    const api = services(), ledger = new InMemoryOperationLedger(), order: string[] = [];
+    api.auditSuccess = vi.fn(async () => { order.push('audit'); });
+    const originalPut = ledger.put.bind(ledger);
+    ledger.put = async (key, entry) => { order.push('ledger'); await originalPut(key, entry); };
+    const cli = createAdminCli({ actor: { memberId: target, householdId: target, role: 'admin', osAccount: 'operator' }, services: api, ledger });
+    expect((await cli.run(['backup:run', '--reason', 'scheduled backup', '--operation-key', 'backup-audit'])).exitCode).toBe(0);
+    expect(api.auditSuccess).toHaveBeenCalledWith('backup:run', target, 'scheduled backup', 'backup-audit', 'operator');
+    expect(order).toEqual(['audit', 'ledger']);
+  });
+
+  test('enforces isolated restore side-effect shutdown at the runtime boundary', () => {
+    expect(isolatedRuntimePolicy({ HOME_HEALTH_ISOLATED_RESTORE: '1', HOME_HEALTH_PROVIDER_MODULE: 'unsafe-provider' })).toEqual({ isolated: true, providersEnabled: false, workerEnabled: false, remindersEnabled: false, webPushEnabled: false });
+    expect(() => assertWorkerAllowed({ HOME_HEALTH_ISOLATED_RESTORE: '1' })).toThrow('ISOLATED_RESTORE_WORKER_DISABLED');
+    expect(() => assertWorkerAllowed({})).not.toThrow();
   });
 });
