@@ -1,0 +1,5 @@
+import type { AdminCommandSpec } from './registry';
+export const memberCommands = [
+  { name: 'members:list', risk: 'read', required: [] }, { name: 'members:show', risk: 'read', required: ['member'] },
+  { name: 'members:create', risk: 'modify', required: ['name', 'kind', 'reason', 'operation-key'] },
+] as const satisfies readonly AdminCommandSpec[];

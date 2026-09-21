@@ -1,5 +1,8 @@
 import { createDatabase, LocalObjectStorage } from '@home-health/infrastructure';
 import { buildServer, FileEnvironmentSecretResolver, loadApplicationConfig } from '../index';
+import { createOperationalLogger } from '../bootstrap/logging';
+import { operationalMetrics } from '../bootstrap/metrics';
+const logger=createOperationalLogger({service:'web',version:process.env.npm_package_version??'0.0.0'});
 const config=await loadApplicationConfig(process.env.HOME_HEALTH_CONFIG_FILE??'/app/config/application.json');
 const resolver=new FileEnvironmentSecretResolver({controlledRoot:process.env.HOME_HEALTH_SECRETS_ROOT??'/run/secrets',sources:{[config.databaseUrlSecretRef]:{kind:'file',relativePath:'database_url'},[config.httpAuth.rotationSecretRef]:{kind:'file',relativePath:'auth_rotation_secret'}}});
 const databaseUrl=(await resolver.getRequired(config.databaseUrlSecretRef)).reveal();
@@ -13,8 +16,9 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 try {
   await app.listen({ host: '0.0.0.0', port: 3000 });
+  operationalMetrics.setWebUp(true);logger.info({status:'started'},'event');
 } catch {
-  console.error('Web failed to start.');
+  operationalMetrics.setWebUp(false);logger.error({status:'failed',errorCategory:'startup'},'event');
   await database.close();
   process.exitCode = 1;
 }

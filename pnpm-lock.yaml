@@ -93,6 +93,9 @@ importers:
       fastify:
         specifier: ^5.6.0
         version: 5.12.4
+      pino:
+        specifier: ^10.3.1
+        version: 10.3.1
     devDependencies:
       '@home-health/domain':
         specifier: workspace:*

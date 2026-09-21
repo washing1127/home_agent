@@ -1,0 +1,50 @@
+import { describe, expect, test, vi } from 'vitest';
+import { createAdminCli, InMemoryOperationLedger, type AdminApplicationServices } from '../../src/modules/admin-cli/core';
+
+const target = '018f0000-0000-7000-8000-000000000123';
+function services(): AdminApplicationServices {
+  return {
+    read: vi.fn(async () => ({ items: [] })),
+    preview: vi.fn(async (_command, input) => ({ targetId: String(input.device ?? input.target), current: 'active', next: 'revoked', reversible: false })),
+    execute: vi.fn(async () => ({ status: 'succeeded', targetId: target })),
+  };
+}
+
+describe('admin CLI safety boundary', () => {
+  test('rejects execution when the trusted CLI actor is not an administrator', async () => {
+    const result = await createAdminCli({ actor: { memberId: target, householdId: target, role: 'member', osAccount: 'operator' }, services: services(), ledger: new InMemoryOperationLedger() }).run(['members:list']);
+    expect(result).toMatchObject({ exitCode: 4, errorCode: 'ADMIN_REQUIRED' });
+  });
+
+  test('rejects a high-risk operation without a reason', async () => {
+    const result = await createAdminCli({ actor: { memberId: target, householdId: target, role: 'admin', osAccount: 'operator' }, services: services(), ledger: new InMemoryOperationLedger() }).run(['devices:revoke', '--device', target, '--operation-key', 'revoke-1'], async () => `CONFIRM ${target}`);
+    expect(result).toMatchObject({ exitCode: 2, errorCode: 'REASON_REQUIRED' });
+  });
+
+  test('shows the exact change and rejects an incorrect confirmation phrase', async () => {
+    const output: string[] = [];
+    const api = services();
+    const result = await createAdminCli({ actor: { memberId: target, householdId: target, role: 'admin', osAccount: 'operator' }, services: api, ledger: new InMemoryOperationLedger(), write: value => output.push(value) }).run(['devices:revoke', '--device', target, '--reason', 'lost device', '--operation-key', 'revoke-2'], async () => 'yes');
+    expect(output.join('\n')).toContain(`active -> revoked`);
+    expect(result).toMatchObject({ exitCode: 4, errorCode: 'CONFIRMATION_MISMATCH' });
+    expect(api.execute).not.toHaveBeenCalled();
+  });
+
+  test('replays the same operation-key and rejects the key with changed parameters', async () => {
+    const api = services(), ledger = new InMemoryOperationLedger();
+    const cli = createAdminCli({ actor: { memberId: target, householdId: target, role: 'admin', osAccount: 'operator' }, services: api, ledger });
+    const args = ['devices:revoke', '--device', target, '--reason', 'lost device', '--operation-key', 'once'];
+    expect((await cli.run(args, async () => `CONFIRM ${target}`)).exitCode).toBe(0);
+    expect((await cli.run(args, async () => `CONFIRM ${target}`)).replayed).toBe(true);
+    expect((await cli.run(['devices:revoke', '--device', target, '--reason', 'different', '--operation-key', 'once'], async () => `CONFIRM ${target}`)).errorCode).toBe('OPERATION_KEY_CONFLICT');
+    expect(api.execute).toHaveBeenCalledTimes(1);
+  });
+
+  test('never prints complete invitation, cookie, API key, attachment path or health body', async () => {
+    const output: string[] = [], api = services();
+    vi.mocked(api.read).mockResolvedValue({ schemaVersion: 1, invitationUrl: 'https://example.invalid/invite/full-token', cookie: 'session=secret', apiKey: 'sk-secret', attachmentPath: '/private/family/report.pdf', healthText: 'private diagnosis', status: 'ok' });
+    await createAdminCli({ actor: { memberId: target, householdId: target, role: 'admin', osAccount: 'operator' }, services: api, ledger: new InMemoryOperationLedger(), write: value => output.push(value) }).run(['system:status', '--json']);
+    expect(output.join('\n')).toContain('schemaVersion');
+    expect(output.join('\n')).not.toMatch(/full-token|session=secret|sk-secret|\/private\/family|private diagnosis/);
+  });
+});

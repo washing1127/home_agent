@@ -12,6 +12,7 @@ export * from './attachments/object-storage';
 export * from './attachments/attachment-service';
 export * from './messages/reliable-ingress';
 export * from './tasks/index';
+export * from './admin/service';
 export * from './providers/index';
 export { AgentRunCoordinator, assertRunTransition, isTerminal, receiptFallback } from './agent/run-coordinator';
 export { ContextAssembler } from './agent/context-assembler';

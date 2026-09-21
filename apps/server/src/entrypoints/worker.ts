@@ -7,6 +7,9 @@ import { reconcileTasks } from '../modules/maintenance/reconcile-tasks';
 import { registerReminderTaskHandlers } from '../modules/tasks/reminder-handlers';
 import { createPushTaskHandler } from '../modules/tasks/push-handlers';
 import { registerTtsTaskHandler, type TtsSynthesizer } from '../modules/tasks/tts-handler';
+import { createOperationalLogger } from '../bootstrap/logging';
+import { operationalMetrics } from '../bootstrap/metrics';
+const logger=createOperationalLogger({service:'worker',version:process.env.npm_package_version??'0.0.0'});
 
 export async function stopWorkerRuntime(input:{stopConsumers:readonly (()=>Promise<void>)[];shutdown:AbortController;active:ReadonlySet<Promise<unknown>>;stopQueue:()=>Promise<void>;closeDatabase:()=>Promise<void>},activeWaitMs=3_000){
  const consumerStops=Promise.allSettled(input.stopConsumers.map(stop=>stop()));
@@ -45,6 +48,7 @@ export async function startWorker(databaseUrl:string, options: WorkerOptions = {
  const stopMedia=options.tts?await consume('media'):undefined;
  const maintain=async()=>{if(stopping)return;await database.taskRecovery.ensurePeriodicMaintenance();if(options.reminders!==false)await reminderScheduler.materialize({now:new Date()});await reconcileTasks(database.taskRecovery,(name,id)=>queue.jobState(name,id));await publishPendingTasks(database.taskRecovery,queue);};
  await maintain();const stopTick=await queue.workMaintenanceTick(maintain);
- return {agentEnabled:!!options.agent,attachmentEnabled:!!options.attachment,summaryEnabled:!!options.summary,remindersEnabled:options.reminders!==false,pushEnabled:!!options.push,ttsEnabled:!!options.tts,async stop(){if(stopping)return;stopping=true;await stopWorkerRuntime({stopConsumers:[stopWork,stopTick,...(stopAgent?[stopAgent]:[]),...(stopAttachment?[stopAttachment]:[]),...(stopSummary?[stopSummary]:[]),...(stopReminder?[stopReminder]:[]),...(stopMedia?[stopMedia]:[])],shutdown,active,stopQueue:()=>queue.stop(),closeDatabase:()=>database.close()});}};
+ operationalMetrics.setWorkerUp(true);logger.info({status:'started'},'event');
+ return {agentEnabled:!!options.agent,attachmentEnabled:!!options.attachment,summaryEnabled:!!options.summary,remindersEnabled:options.reminders!==false,pushEnabled:!!options.push,ttsEnabled:!!options.tts,async stop(){if(stopping)return;stopping=true;operationalMetrics.setWorkerUp(false);logger.info({status:'stopped'},'event');await stopWorkerRuntime({stopConsumers:[stopWork,stopTick,...(stopAgent?[stopAgent]:[]),...(stopAttachment?[stopAttachment]:[]),...(stopSummary?[stopSummary]:[]),...(stopReminder?[stopReminder]:[]),...(stopMedia?[stopMedia]:[])],shutdown,active,stopQueue:()=>queue.stop(),closeDatabase:()=>database.close()});}};
 }
 if(process.env.NODE_ENV!=='test'){const path=process.env.DATABASE_URL_FILE??'/run/secrets/database_url';void readFile(path,'utf8').then(async value=>{const databaseUrl=value.trim(),database=createDatabase(databaseUrl);try{return await startWorker(databaseUrl,await loadConfiguredWorkerFeatures(process.env,database),database);}catch(error){await database.close();throw error;}}).then(worker=>{for(const signal of ['SIGINT','SIGTERM'] as const)process.once(signal,()=>void worker.stop());}).catch(()=>{process.exitCode=1;});}

@@ -14,6 +14,7 @@ FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 RUN printf '{"type":"module"}\n' > package.json
+RUN printf '#!/bin/sh\nexec node /app/dist/server/admin.js "$@"\n' > /usr/local/bin/home-health-admin && chmod 0755 /usr/local/bin/home-health-admin
 COPY --from=build --chown=node:node /workspace/dist/server ./dist/server
 COPY --from=build --chown=node:node /workspace/apps/pwa/dist ./public
 USER node
