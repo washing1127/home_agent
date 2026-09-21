@@ -1,0 +1,170 @@
+# 示例只包含逻辑 Secret 名，不包含任何 API Key、VAPID 私钥或真实家庭数据。
+providers:
+  - instanceName: deepseek-primary
+    providerType: model
+    adapterName: deepseek
+    enabled: true
+    endpoint: https://api.deepseek.com
+    serviceOrModel: deepseek-chat
+    secretRefs:
+      credential: provider.deepseek.api_key
+    capabilities:
+      supportsAbort: true
+      supportsProviderIdempotency: false
+      supportsResultLookup: false
+      reportsUsage: true
+      reportsCost: false
+      supportsNativeJsonSchema: false
+      supportsTextStreaming: false
+      supportsImages: false
+    limits:
+      maxInputTokens: 64000
+      maxOutputTokens: 8192
+
+  - instanceName: deepseek-vision
+    providerType: vision
+    adapterName: deepseek-vision
+    enabled: true
+    endpoint: https://api.deepseek.com
+    serviceOrModel: deepseek-flash
+    secretRefs:
+      credential: provider.deepseek.api_key
+    capabilities:
+      supportsAbort: true
+      supportsProviderIdempotency: false
+      supportsResultLookup: false
+      reportsUsage: true
+      reportsCost: false
+      supportsImages: true
+      supportsPdf: false
+    limits:
+      maxRequestBytes: 50331648
+      maxImageBytes: 33554432
+      maxImagesPerRequest: 1
+
+  # PDF 先在本地逐页渲染成图片，再调用 deepseek-flash；不向 API 直接发送 PDF。
+  - instanceName: deepseek-pdf-pages
+    providerType: document
+    adapterName: deepseek-pdf-pages
+    enabled: true
+    endpoint: https://api.deepseek.com
+    serviceOrModel: deepseek-flash
+    secretRefs:
+      credential: provider.deepseek.api_key
+    capabilities:
+      supportsAbort: true
+      supportsProviderIdempotency: false
+      supportsResultLookup: false
+      reportsUsage: true
+      reportsCost: false
+      supportsTextLocations: true
+      supportsStructuredExtraction: false
+    limits:
+      maxImageBytes: 33554432
+      maxPages: 100
+
+  - instanceName: siliconflow-asr-primary
+    providerType: speech_to_text
+    adapterName: siliconflow-asr
+    enabled: true
+    endpoint: https://api.siliconflow.cn
+    serviceOrModel: XingChenAGI/XingChenASR-V3.2-Ultra
+    secretRefs:
+      credential: provider.siliconflow.api_key
+    capabilities:
+      supportsAbort: true
+      supportsProviderIdempotency: false
+      supportsResultLookup: false
+      reportsUsage: true
+      reportsCost: false
+      supportsSegmentTimestamps: false
+      supportsSpeakerDiarization: false
+      supportsDialectHints: false
+    limits:
+      maxAudioBytes: 26214400
+      maxAudioSeconds: 1800
+
+  - instanceName: siliconflow-asr-backup
+    providerType: speech_to_text
+    adapterName: siliconflow-asr
+    enabled: true
+    endpoint: https://api.siliconflow.cn
+    serviceOrModel: FunAudioLLM/SenseVoiceSmall
+    secretRefs:
+      credential: provider.siliconflow.api_key
+    capabilities:
+      supportsAbort: true
+      supportsProviderIdempotency: false
+      supportsResultLookup: false
+      reportsUsage: true
+      reportsCost: false
+      supportsSegmentTimestamps: false
+      supportsSpeakerDiarization: false
+      supportsDialectHints: false
+    limits:
+      maxAudioBytes: 26214400
+      maxAudioSeconds: 1800
+
+  - instanceName: siliconflow-tts
+    providerType: text_to_speech
+    adapterName: siliconflow-tts
+    enabled: true
+    endpoint: https://api.siliconflow.cn
+    serviceOrModel: FunAudioLLM/CosyVoice2-0.5B
+    secretRefs:
+      credential: provider.siliconflow.api_key
+    capabilities:
+      supportsAbort: true
+      supportsProviderIdempotency: false
+      supportsResultLookup: false
+      reportsUsage: false
+      reportsCost: false
+      supportsAudioStreaming: false
+    limits:
+      maxCharacters: 4096
+      maxAudioBytes: 16777216
+
+  - instanceName: browser-web-push
+    providerType: notification
+    adapterName: standard-web-push
+    enabled: true
+    serviceOrModel: web-push-v1
+    secretRefs:
+      publicKey: notification.web_push.vapid_public_key
+      privateKey: notification.web_push.vapid_private_key
+    capabilities:
+      supportsAbort: false
+      supportsProviderIdempotency: false
+      supportsResultLookup: false
+      reportsUsage: false
+      reportsCost: false
+      supportsWebPush: true
+      supportsDeliveryLookup: false
+    limits:
+      maxPayloadBytes: 1024
+
+routes:
+  model: &single_route
+    preferred: deepseek-primary
+    fallbacks: []
+    retry: { maxAttemptsPerProvider: 2, baseDelayMs: 500, maxDelayMs: 5000 }
+    circuit: { failureThreshold: 3, cooldownMs: 30000, probeLimit: 1 }
+  vision:
+    <<: *single_route
+    preferred: deepseek-vision
+  document:
+    <<: *single_route
+    preferred: deepseek-pdf-pages
+  speech_to_text:
+    <<: *single_route
+    preferred: siliconflow-asr-primary
+    fallbacks: [siliconflow-asr-backup]
+  text_to_speech:
+    <<: *single_route
+    preferred: siliconflow-tts
+  notification:
+    <<: *single_route
+    preferred: browser-web-push
+
+# 降级：模型失败保留消息并提示稍后重试；ASR 失败保留原音频；图片/PDF 失败保留原件；
+# TTS 失败继续显示文字；Web Push 失败不影响“今日待办”，由 PWA 下次打开时读取。

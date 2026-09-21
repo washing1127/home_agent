@@ -1,0 +1,167 @@
+import { createHash } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
+import { expect, test, vi } from 'vitest';
+import { ProviderRegistry } from '@home-health/application';
+import {
+  DeepSeekModelProvider,
+  DeepSeekVisionProvider,
+  DeepSeekDocumentPageProvider,
+  SiliconFlowSpeechToTextProvider,
+  SiliconFlowTextToSpeechSynthesizer,
+  WebPushNotificationProvider,
+  createInitialCloudProviderRegistrations,
+  webPushTopic,
+  CliAttachmentMediaTools,
+} from '../../src/providers/cloud/index';
+
+const attempt = (signal = new AbortController().signal) => ({
+  householdId: '018f0f4d-7b35-7cc0-9d39-01b718eef001', configSnapshotId: 'test', purpose: 'contract',
+  idempotencyKey: 'test-key', deadlineAt: '2099-01-01T00:00:00.000Z', signal,
+  trace: { requestId: 'request-1' }, providerCallId: '018f0f4d-7b35-7cc0-9d39-01b718eef002', attemptNo: 1,
+});
+const secret = { reveal: () => 'test-secret-never-log' };
+const response = (body: unknown, init: ResponseInit = {}) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json', ...init.headers }, ...init });
+const file = (bytes: Uint8Array, mediaType: string) => ({ objectId: 'object-1', mediaType, sizeBytes: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex'), async openStream() { return (async function* () { yield bytes; })(); } });
+
+test('DeepSeek model uses bearer authentication, strict JSON output and reports token usage', async () => {
+  const output = '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"final_response","message":{"text":"回复","evidenceRefs":[],"receiptRefs":[]}}';
+  const fetcher = vi.fn(async (...args: [string | URL | Request, RequestInit?]) => { void args; return response({ id: 'req-model', choices: [{ message: { content: output } }], usage: { prompt_tokens: 12, completion_tokens: 7, prompt_cache_hit_tokens: 3 } }); });
+  const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: fetcher });
+  const result = await provider.composeFinalResponse({ operation: 'compose_final_response', input: '{"protocol":"test"}' }, attempt());
+  expect(result).toMatchObject({ ok: true, value: { output, structured: { protocol: 'home-health-agent/model-turn/v1', schemaVersion: 1, kind: 'final_response' } }, metadata: { providerRequestId: 'req-model', usage: { inputTokens: 12, outputTokens: 7, cachedInputTokens: 3 } } });
+  const [, init] = fetcher.mock.calls[0]!; const headers = new Headers(init!.headers); const sent = JSON.parse(String(init!.body));
+  expect(headers.get('authorization')).toBe('Bearer test-secret-never-log');
+  expect(sent).toMatchObject({ model: 'deepseek-chat', response_format: { type: 'json_object' } });
+  expect(JSON.stringify(result)).not.toContain('test-secret-never-log');
+});
+
+test('DeepSeek model exposes generic JSON invocation for routed summaries', async () => {
+  const fetcher = vi.fn(async (...args: [string | URL | Request, RequestInit?]) => { void args; return response({ choices: [{ message: { content: '{"title":"一周摘要","body":"情况稳定","sourceRefs":[]}' } }] }); });
+  const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: fetcher });
+  await expect(provider.invoke({ messages: [], members: [], dependencies: [] }, attempt())).resolves.toMatchObject({ ok: true, value: { title: '一周摘要', body: '情况稳定', sourceRefs: [] } });
+});
+
+test('DeepSeek model rejects JSON that does not match the versioned ModelTurn protocol', async () => {
+  const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: async () => response({ choices: [{ message: { content: '{}' } }] }) });
+  await expect(provider.decideNextStep({ operation: 'decide_next_step', input: '{}' }, attempt())).resolves.toMatchObject({ ok: false, error: { category: 'invalid_response', retryable: false, switchProviderAllowed: false } });
+});
+
+test('DeepSeek maps retryable and terminal HTTP errors without leaking supplier response bodies', async () => {
+  for (const [status, category, switchProviderAllowed] of [[429, 'rate_limited', true], [401, 'authentication', false], [400, 'invalid_request', false]] as const) {
+    const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: async () => response({ error: { message: `secret body ${status}` } }, { status }) });
+    const result = await provider.decideNextStep({ operation: 'decide_next_step', input: '{}' }, attempt());
+    expect(result).toMatchObject({ ok: false, error: { category, switchProviderAllowed, providerStatus: status } });
+    expect(JSON.stringify(result)).not.toContain('secret body');
+  }
+});
+
+test('local media limits are terminal input errors and never permit provider switching', async () => {
+  const provider = new DeepSeekVisionProvider({ instanceName: 'deepseek-vision', model: 'deepseek-flash', apiKey: secret, maxImageBytes: 1, fetch: async () => { throw new Error('must not fetch'); } });
+  await expect(provider.invoke({ attachmentId: '018f0f4d-7b35-7cc0-9d39-01b718eef003', processingVersion: 1, partNo: 1, partCount: 1 }, file(new Uint8Array([1, 2]), 'image/png'), attempt())).resolves.toMatchObject({ ok: false, error: { category: 'invalid_request', retryable: false, switchProviderAllowed: false } });
+});
+
+test('DeepSeek vision sends only supported image bytes and binds the source hash', async () => {
+  const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  const fetcher = vi.fn(async (...args: [string | URL | Request, RequestInit?]) => { void args; return response({ id: 'req-vision', choices: [{ message: { content: '体检单图片文字' } }], usage: { prompt_tokens: 8, completion_tokens: 2 } }); });
+  const provider = new DeepSeekVisionProvider({ instanceName: 'deepseek-vision', model: 'deepseek-flash', apiKey: secret, fetch: fetcher });
+  const result = await provider.invoke({ attachmentId: '018f0f4d-7b35-7cc0-9d39-01b718eef003', processingVersion: 1, partNo: 1, partCount: 2 }, file(bytes, 'image/jpeg'), attempt());
+  expect(result).toMatchObject({ ok: true, value: { inputSha256: file(bytes, 'image/jpeg').sha256, text: '体检单图片文字', warnings: [], region: { x: 0, y: 0, width: 1, height: 1 } } });
+  expect(String(fetcher.mock.calls[0]![1]!.body)).toContain('data:image/jpeg;base64,/9j/2Q==');
+  await expect(provider.invoke({ attachmentId: '018f0f4d-7b35-7cc0-9d39-01b718eef003', processingVersion: 1, partNo: 1, partCount: 1 }, file(new Uint8Array([1]), 'application/pdf'), attempt())).resolves.toMatchObject({ ok: false, error: { category: 'invalid_request' } });
+});
+
+test('PDF pages are analyzed as images while preserving the page number', async () => {
+  const page = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+  const provider = new DeepSeekDocumentPageProvider({ instanceName: 'deepseek-pdf', model: 'deepseek-flash', apiKey: secret, fetch: async () => response({ choices: [{ message: { content: '第二页检查结果' } }] }) });
+  for (const partNo of [1, 2, 3]) await expect(provider.invoke({ attachmentId: '018f0f4d-7b35-7cc0-9d39-01b718eef003', processingVersion: 1, partNo, partCount: 3 }, file(page, 'image/png'), attempt())).resolves.toMatchObject({ ok: true, value: { text: '第二页检查结果', pageNo: partNo } });
+});
+
+test('SiliconFlow ASR accepts prepared Android WebM/MP4 segments and preserves dialect transcripts', async () => {
+  const bytes = new TextEncoder().encode('synthetic audio');
+  const fetcher = vi.fn(async (...args: [string | URL | Request, RequestInit?]) => { void args; return response({ text: '侬今朝血压一百二十。', language: 'zh', duration: 1.5 }); });
+  const provider = new SiliconFlowSpeechToTextProvider({ instanceName: 'siliconflow-asr', model: 'XingChenAGI/XingChenASR-V3.2-Ultra', apiKey: secret, fetch: fetcher });
+  for (const mediaType of ['audio/webm', 'audio/mp4']) {
+    const result = await provider.invoke({ attachmentId: '018f0f4d-7b35-7cc0-9d39-01b718eef003', processingVersion: 1, partNo: 1, partCount: 1 }, file(bytes, mediaType), attempt());
+    expect(result).toMatchObject({ ok: true, value: { inputSha256: file(bytes, mediaType).sha256, text: '侬今朝血压一百二十。', startedAtMs: 0, endedAtMs: 1500 }, metadata: { usage: { audioSeconds: 1.5 } } });
+  }
+  for (const [, init] of fetcher.mock.calls) { expect(init!.body).toBeInstanceOf(FormData); expect((init!.body as FormData).get('model')).toBe('XingChenAGI/XingChenASR-V3.2-Ultra'); }
+});
+
+test('SiliconFlow TTS returns browser-playable bytes and propagates cancellation', async () => {
+  const bytes = new Uint8Array([1, 2, 3]); const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => { expect(init?.signal?.aborted).toBe(false); return new Response(bytes, { headers: { 'content-type': 'audio/mpeg' } }); });
+  const provider = new SiliconFlowTextToSpeechSynthesizer({ model: 'FunAudioLLM/CosyVoice2-0.5B', apiKey: secret, fetch: fetcher });
+  await expect(provider.synthesize({ text: '请按医嘱服药。', voice: 'FunAudioLLM/CosyVoice2-0.5B:claire', format: 'mp3' }, { signal: new AbortController().signal, taskRecordId: 'task-1' })).resolves.toEqual({ audio: bytes, mimeType: 'audio/mpeg' });
+  await provider.synthesize({ text: '请按医嘱服药。', voice: 'default', format: 'audio/mpeg' }, { signal: new AbortController().signal, taskRecordId: 'task-production' });
+  expect(JSON.parse(String(fetcher.mock.calls[1]![1]!.body))).toMatchObject({ voice: 'FunAudioLLM/CosyVoice2-0.5B:claire', response_format: 'mp3' });
+  const controller = new AbortController(); controller.abort();
+  await expect(provider.synthesize({ text: '文字', voice: 'voice', format: 'mp3' }, { signal: controller.signal, taskRecordId: 'task-2' })).rejects.toMatchObject({ category: 'cancelled' });
+});
+
+test('SiliconFlow TTS rejects successful non-audio and empty responses', async () => {
+  for (const returned of [new Response('{"error":"bad"}', { headers: { 'content-type': 'application/json' } }), new Response(new Uint8Array(), { headers: { 'content-type': 'audio/mpeg' } })]) {
+    const provider = new SiliconFlowTextToSpeechSynthesizer({ model: 'FunAudioLLM/CosyVoice2-0.5B', apiKey: secret, fetch: async () => returned });
+    await expect(provider.synthesize({ text: '文字', voice: 'default', format: 'audio/mpeg' }, { signal: new AbortController().signal, taskRecordId: 'task' })).rejects.toMatchObject({ retryable: false });
+  }
+});
+
+test('Web Push sends only the safe notification template and treats missing lookup as unknown', async () => {
+  const send = vi.fn(async () => ({ statusCode: 201, headers: {} })), resolveSubscription = vi.fn(async () => ({ endpoint: 'https://push.example.invalid/id', keys: { auth: 'auth', p256dh: 'p256dh' } }));
+  const provider = new WebPushNotificationProvider({ instanceName: 'web-push', vapidSubject: 'mailto:admin@example.invalid', publicKey: secret, privateKey: secret, resolveSubscription, send });
+  const request = { recipientId: 'subscription-1', templateId: 'reminder_due_v1', variables: { summary: '提醒已到期', reminderInstanceRef: 'ref-1', target: '/reminders' } };
+  await expect(provider.send(request, attempt())).resolves.toMatchObject({ ok: true, value: { status: 'accepted' } });
+  expect(resolveSubscription).toHaveBeenCalledWith('subscription-1', '018f0f4d-7b35-7cc0-9d39-01b718eef001');
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ endpoint: 'https://push.example.invalid/id' }), JSON.stringify({ title: '家庭健康助理', body: '提醒已到期', target: '/reminders', reminderInstanceRef: 'ref-1' }), expect.objectContaining({ subject: 'mailto:admin@example.invalid', publicKey: 'test-secret-never-log', privateKey: 'test-secret-never-log' }), expect.any(Object));
+  await expect(provider.lookupResult(request, attempt())).resolves.toMatchObject({ ok: true, value: { status: 'unknown' } });
+});
+
+test('Web Push transport failure after send begins is result_unknown and cannot switch providers', async () => {
+  const provider = new WebPushNotificationProvider({ instanceName: 'web-push', vapidSubject: 'mailto:admin@example.invalid', publicKey: secret, privateKey: secret, resolveSubscription: async () => ({ endpoint: 'https://push.example.invalid/id', keys: { auth: 'auth', p256dh: 'p256dh' } }), send: async () => { throw new Error('socket reset'); } });
+  await expect(provider.send({ recipientId: 'subscription-1', templateId: 'reminder_due_v1', variables: {} }, attempt())).resolves.toMatchObject({ ok: false, error: { category: 'result_unknown', retryable: false, switchProviderAllowed: false } });
+});
+
+test('initial cloud registrations cover model, vision, PDF pages, ASR, TTS and standard Web Push', () => {
+  const registrations = createInitialCloudProviderRegistrations();
+  expect(registrations.map(value => `${value.providerType}:${value.adapterName}`)).toEqual([
+    'model:deepseek', 'vision:deepseek-vision', 'document:deepseek-pdf-pages', 'speech_to_text:siliconflow-asr', 'text_to_speech:siliconflow-tts', 'notification:standard-web-push',
+  ]);
+  expect(registrations.every(value => value.requiredSecretSlots.length > 0)).toBe(true);
+});
+
+test('all initial adapters instantiate through the production ProviderRegistry with logical secrets', async () => {
+  const common = { supportsAbort: true, supportsProviderIdempotency: false, supportsResultLookup: false, reportsUsage: true, reportsCost: false };
+  const registrations = createInitialCloudProviderRegistrations({ fetch: async () => response({}), webPush: { vapidSubject: 'mailto:admin@example.invalid', resolveSubscription: async () => undefined, send: async () => ({ statusCode: 201 }) } });
+  const instances = [
+    { instanceName: 'model', providerType: 'model' as const, adapterName: 'deepseek', enabled: true, serviceOrModel: 'deepseek-chat', secretRefs: { credential: 'deepseek.key' }, capabilities: { ...common, supportsNativeJsonSchema: false, supportsTextStreaming: false, supportsImages: false }, limits: { maxInputTokens: 64000, maxOutputTokens: 8192 } },
+    { instanceName: 'vision', providerType: 'vision' as const, adapterName: 'deepseek-vision', enabled: true, serviceOrModel: 'deepseek-flash', secretRefs: { credential: 'deepseek.key' }, capabilities: { ...common, supportsImages: true, supportsPdf: false }, limits: { maxImageBytes: 1024, maxImagesPerRequest: 1 } },
+    { instanceName: 'document', providerType: 'document' as const, adapterName: 'deepseek-pdf-pages', enabled: true, serviceOrModel: 'deepseek-flash', secretRefs: { credential: 'deepseek.key' }, capabilities: { ...common, supportsTextLocations: true, supportsStructuredExtraction: false }, limits: { maxImageBytes: 1024, maxPages: 10 } },
+    { instanceName: 'asr', providerType: 'speech_to_text' as const, adapterName: 'siliconflow-asr', enabled: true, serviceOrModel: 'XingChenAGI/XingChenASR-V3.2-Ultra', secretRefs: { credential: 'siliconflow.key' }, capabilities: { ...common, supportsSegmentTimestamps: false, supportsSpeakerDiarization: false, supportsDialectHints: false }, limits: { maxAudioBytes: 1024, maxAudioSeconds: 60 } },
+    { instanceName: 'tts', providerType: 'text_to_speech' as const, adapterName: 'siliconflow-tts', enabled: true, serviceOrModel: 'FunAudioLLM/CosyVoice2-0.5B', secretRefs: { credential: 'siliconflow.key' }, capabilities: { ...common, supportsAudioStreaming: false }, limits: { maxCharacters: 4096, maxAudioBytes: 1024 } },
+    { instanceName: 'push', providerType: 'notification' as const, adapterName: 'standard-web-push', enabled: true, serviceOrModel: 'web-push-v1', secretRefs: { publicKey: 'push.public', privateKey: 'push.private' }, capabilities: { ...common, reportsUsage: false, supportsWebPush: true, supportsDeliveryLookup: false }, limits: { maxPayloadBytes: 1024 } },
+  ];
+  const registry = await ProviderRegistry.build({ registrations, instances, routes: {}, secrets: { async getRequired() { return secret; } } });
+  expect(instances.map(value => (registry.get(value.instanceName)?.provider as { providerType?: string }).providerType)).toEqual(['model', 'vision', 'document', 'speech_to_text', undefined, 'notification']);
+  expect(registry.get('tts')?.provider).toMatchObject({ options: { model: 'FunAudioLLM/CosyVoice2-0.5B' } });
+});
+
+test('Web Push topic is a valid opaque value instead of a truncated business key', () => {
+  const topic = webPushTopic('push:reminder:subscription:generation');
+  expect(topic).toMatch(/^[A-Za-z0-9_-]{1,32}$/);
+  expect(topic).not.toContain(':');
+  expect(webPushTopic('push:reminder:subscription:generation')).toBe(topic);
+});
+
+test('production media tools inspect, transcode Android audio and render individual PDF pages with controlled argv', async () => {
+  const calls: { executable: string; args: readonly string[] }[] = [];
+  const tools = new CliAttachmentMediaTools(async (executable, args) => {
+    calls.push({ executable, args });
+    if (executable === 'ffprobe') return { stdout: '{"format":{"duration":"2.5"},"streams":[{"codec_name":"opus"}]}', stderr: '' };
+    if (executable === 'pdfinfo') return { stdout: 'Pages:          3\n', stderr: '' };
+    const output = executable === 'pdftoppm' ? `${args.at(-1)}.png` : String(args.at(-1)); await writeFile(output, new Uint8Array([1, 2, 3, 4])); return { stdout: '', stderr: '' };
+  });
+  await expect(tools.inspect(file(new Uint8Array([1]), 'audio/webm'))).resolves.toEqual({ durationMs: 2500, codecSupported: false });
+  const audio = await tools.prepareAudioSegment(file(new Uint8Array([1]), 'audio/mp4'), { startMs: 500, endMs: 1500 }); expect(audio).toMatchObject({ mediaType: 'audio/wav', sizeBytes: 4 });
+  await expect(tools.inspect(file(new Uint8Array([1]), 'application/pdf'))).resolves.toEqual({ pageCount: 3 });
+  const page = await tools.preparePdfPage(file(new Uint8Array([1]), 'application/pdf'), 2); expect(page).toMatchObject({ mediaType: 'image/png', sizeBytes: 4 });
+  expect(calls.find(value => value.executable === 'ffmpeg')?.args).toEqual(expect.arrayContaining(['-ss', '0.500', '-to', '1.500', '-c:a', 'pcm_s16le']));
+  expect(calls.find(value => value.executable === 'pdftoppm')?.args).toEqual(expect.arrayContaining(['-f', '2', '-l', '2', '-singlefile', '-png']));
+});

@@ -15,6 +15,7 @@ export { createAdminOperationsStore } from './database/admin-operations-store';
 export { createRetrievalRepository } from './database/retrieval-repository';
 export { migrateDatabaseUrl } from './database/migration-entrypoint';
 export * from './providers/fake/index';
+export * from './providers/cloud/index';
 
 export * from './database/summary-store';
 
