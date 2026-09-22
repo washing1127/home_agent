@@ -11,6 +11,6 @@ test('chat controls remain usable with reduced motion and touch targets', async 
   const box = await send.boundingBox();
   expect(box?.width).toBeGreaterThanOrEqual(44);
   expect(box?.height).toBeGreaterThanOrEqual(44);
-  await expect(page.getByRole('status')).toBeVisible();
+  await expect(page.getByRole('status', { name: '' }).filter({ hasText: /连接|离线|登录已失效/ })).toBeVisible();
   await expect(send).toHaveCSS('animation-duration', '1e-05s');
 });

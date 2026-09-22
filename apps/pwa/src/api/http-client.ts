@@ -19,6 +19,8 @@ import {
   SubmitMessageResultSchema,
   TtsRequestResultSchema,
   UploadAttachmentResultSchema,
+  PushConfigSchema,
+  PushSubscriptionResultSchema,
 } from './schemas';
 
 export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -78,6 +80,8 @@ export class ApiClient {
   cancelReminder(reminderId: string, actionKey: string, signal?: AbortSignal) { return this.post(`/api/v1/reminders/${encodeURIComponent(reminderId)}/cancel`, parseOrThrow(ClientActionRequestSchema, { schemaVersion: 1, actionKey }), CancelReminderResultSchema, signal); }
   requestTts(messageId: string, clientActionKey: string, signal?: AbortSignal) { return this.post(`/api/v1/messages/${encodeURIComponent(messageId)}/tts`, { clientActionKey }, TtsRequestResultSchema, signal); }
   resolveConfirmation(confirmationId: string, clientActionKey: string, decision: 'approve' | 'reject', signal?: AbortSignal) { return this.post(`/api/v1/confirmations/${encodeURIComponent(confirmationId)}/resolve`, { schemaVersion: 1, clientActionKey, decision }, ResolveConfirmationResultSchema, signal); }
+  getPushConfig(signal?:AbortSignal){return this.get('/api/v1/push-subscription/config',PushConfigSchema,signal);}
+  savePushSubscription(body:{endpoint:string;keys:{p256dh:string;auth:string}},signal?:AbortSignal){return this.request('/api/v1/push-subscription',PushSubscriptionResultSchema,{method:'PUT',body:{schemaVersion:1,...body},...(signal?{signal}:{})});}
   async uploadAttachment(file: File, clientAttachmentKey: string, signal?: AbortSignal) {
     const form = new FormData();
     form.append('clientAttachmentKey', clientAttachmentKey);
@@ -96,7 +100,7 @@ export class ApiClient {
     return envelope.data;
   }
 
-  private async request<T extends TSchema>(path: string, schema: T, options: Readonly<{ method: 'GET' | 'POST'; body?: unknown; signal?: AbortSignal }>): Promise<Static<T>> {
+  private async request<T extends TSchema>(path: string, schema: T, options: Readonly<{ method: 'GET' | 'POST' | 'PUT'; body?: unknown; signal?: AbortSignal }>): Promise<Static<T>> {
     const headers = new Headers({ accept: 'application/json' });
     if (options.method !== 'GET') {
       headers.set('content-type', 'application/json');

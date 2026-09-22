@@ -25,10 +25,13 @@ export type { AgentRunStore, TrustedRunContext, RunIdentity, RunSnapshot, RunPro
 export { AgentToolRegistry } from './tools/registry';
 export type { AgentTool, ReadOnlyToolContext } from './tools/registry';
 export { ToolExecutor } from './tools/executor';
+export { createExternalDataTools } from './tools/external-data';
+export type { ExternalDataDependencies, PlaceSearchResult, WeatherResult, FoodSearchResult, FoodDetailsResult, WebPageResult } from './tools/external-data';
 export { ActionExecutor } from './actions/executor';
 export { createActionRegistry } from './actions/registry';
 export * from './retrieval/index';
 export * from './summaries';
+export * from './health-insights/index';
 
 export * from './attachment-processing';
 export * from './notifications/push-delivery';

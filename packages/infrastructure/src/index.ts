@@ -32,3 +32,4 @@ export * from './backup/restic-repository';
 export * from './backup/restore-validation';
 export * from './backup/pg-dump';
 export * from './backup/postgres-preparation';
+export { SafePublicWebReader } from './web/safe-public-web-reader';

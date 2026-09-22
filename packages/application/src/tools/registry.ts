@@ -2,7 +2,7 @@ import type { TSchema } from '@sinclair/typebox';
 import type { JsonValue } from '../../../contracts/src/common';
 import { protocolError } from '../agent/references';
 
-export type ReadOnlyToolContext = { readonly householdId: string; readonly operatorMemberId: string; readonly signal: AbortSignal; readonly deadlineAt: Date };
+export type ReadOnlyToolContext = { readonly householdId: string; readonly operatorMemberId: string; readonly signal: AbortSignal; readonly deadlineAt: Date; resolveUrlRef(ref:string):string };
 export type AgentTool = {
   name: string; version: number; sideEffect: 'read_only'; inputSchema: TSchema; outputSchema: TSchema;
   execute(input: unknown, context: ReadOnlyToolContext): Promise<{ data: JsonValue; evidenceRefs: string[]; validUntil?: string }>;

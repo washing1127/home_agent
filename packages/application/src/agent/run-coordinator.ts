@@ -65,7 +65,7 @@ export class AgentRunCoordinator {
       try { await options.checkpoint?.(); await store.assertCurrent(snapshot); } catch (error) { interrupted = error; controller.abort('superseded'); throw error; }
     };
     const monitor = setInterval(() => { if (!finalizing && !checking) { checking = true; void assertCurrent().catch(error => { interrupted = error; controller.abort(); }).finally(() => { checking = false; }); } }, this.dependencies.pollIntervalMs ?? 100);
-    const run: TrustedRunContext = { ...snapshot, signal: controller.signal, deadlineAt, memberRefs: new Map(), evidenceRefs: new Map(), targetRefs: new Map(), confirmationRefs: new Map(), confirmationActionTypes: new Map(), receipts: structuredClone(snapshot.progress.receipts), allowedTools: new Set(), allowedActions: new Set(), assertCurrent };
+    const run: TrustedRunContext = { ...snapshot, signal: controller.signal, deadlineAt, memberRefs: new Map(), evidenceRefs: new Map(),urlRefs:new Map(), targetRefs: new Map(), confirmationRefs: new Map(), confirmationActionTypes: new Map(), receipts: structuredClone(snapshot.progress.receipts), allowedTools: new Set(), allowedActions: new Set(), assertCurrent };
     let progress: RunProgress = run.progress;
     let replyPublished = snapshot.replyPublished ?? false;
     const transition = async (next: RunStatus) => { await assertCurrent(); run.status = await store.transition(run, next, 'agent_step'); };

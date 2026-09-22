@@ -12,6 +12,7 @@ export interface PwaUiModel {
   readonly attachments?: readonly AttachmentModel[] | undefined;
   readonly todos: readonly TodoModel[];
   readonly actionError?: string;
+  readonly notification?: { readonly status: 'available' | 'enabling' | 'enabled' | 'denied' | 'unavailable' };
 }
 
 export interface AppProps {
@@ -20,6 +21,7 @@ export interface AppProps {
 }
 
 const defaultModel: PwaUiModel = { session: { kind: 'invite' }, messages: [], todos: [] };
+const scrollPageToEnd=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>window.scrollTo({top:document.documentElement.scrollHeight,behavior:'auto'})));
 
 function InviteView({ onRedeemInvite }: { readonly onRedeemInvite?: PwaUiActions['onRedeemInvite'] | undefined }) {
   const [inviteLink, setInviteLink] = useState('');
@@ -44,6 +46,7 @@ function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly act
     const delivery = offline ? 'send_failed' : 'transient';
     const id = `local-${crypto.randomUUID()}`;
     setOptimisticMessages((current) => [...current, { id, role: 'user', text, delivery }]);
+    scrollPageToEnd();
     if (offline) return false;
     Promise.resolve(actions?.onSend?.(text)).then((saved) => {
       if (saved === false) return;
@@ -59,7 +62,13 @@ function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly act
   return <main className="pwa-shell" data-reduced-motion={reducedMotion ? 'true' : 'false'}>
     <header className="app-header">
       <div><h1>家庭健康助理</h1><p>{member.memberName}</p><p role="status" aria-live="polite">{offline ? '当前离线，消息尚未发送' : member.connection === 'reconnecting' ? '正在重新连接' : member.connection === 'session_invalid' ? '登录已失效，请联系管理员重新邀请' : '连接正常'}</p></div>
-      <button type="button" aria-expanded={showTodos} onClick={() => setShowTodos((value) => !value)}>今日待办，{todoCount} 项</button>
+      <div className="header-actions">
+        {model.notification?.status === 'available' ? <button type="button" onClick={() => { void actions?.onEnableNotifications?.(); }}>开启通知</button> : null}
+        {model.notification?.status === 'enabling' ? <p role="status">正在开启通知</p> : null}
+        {model.notification?.status === 'enabled' ? <p role="status">通知已开启</p> : null}
+        {model.notification?.status === 'denied' ? <p role="status">通知权限已关闭，可在浏览器设置中重新开启</p> : null}
+        <button type="button" aria-expanded={showTodos} onClick={() => setShowTodos((value) => !value)}>今日待办，{todoCount} 项</button>
+      </div>
     </header>
     {offline ? <p className="offline-notice" role="status">当前离线，消息尚未发送</p> : null}
     {model.actionError ? <p className="offline-notice" role="alert">{model.actionError}</p> : null}

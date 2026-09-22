@@ -13,6 +13,8 @@ export type SseClientOptions = Readonly<{
   onSessionRevoked?: () => void;
   onIgnoredEvent?: (eventType: string) => void;
   onProtocolError?: () => void;
+  onTransportError?: () => void;
+  onOpen?: () => void;
   lastEventId?: string;
 }>;
 
@@ -44,6 +46,8 @@ export function createSseClient(options: SseClientOptions) {
       if (source) return;
       const query = cursor === undefined ? '' : `?${new URLSearchParams({ lastEventId: cursor }).toString()}`;
       source = factory(`/api/v1/events${query}`);
+      source.addEventListener('error', () => options.onTransportError?.());
+      source.addEventListener('open', () => options.onOpen?.());
       for (const type of eventTypes) source.addEventListener(type, event => { try { consume(type, JSON.parse(event.data)); } catch { options.onProtocolError?.(); } });
     },
     stop(): void { source?.close(); source = undefined; },

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, test, vi } from 'vitest';
 import { App, type PwaUiModel } from './App';
-afterEach(cleanup);
+afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 
 const chatModel: PwaUiModel = {
   session: { kind: 'active', memberName: '王阿姨', connection: 'online' },
@@ -22,13 +22,16 @@ test('chat is the mobile-first home screen with saved messages and a todo entry 
 });
 
 test('sending adds a clearly transient message before the server has saved it', () => {
-  const onSend = vi.fn();
+  const onSend = vi.fn(),scrollTo=vi.fn();
+  vi.stubGlobal('requestAnimationFrame',(callback:FrameRequestCallback)=>{callback(0);return 1;});
+  Object.defineProperty(window,'scrollTo',{value:scrollTo,writable:true,configurable:true});
   render(<MemoryRouter><App model={chatModel} actions={{ onSend }} /></MemoryRouter>);
   fireEvent.change(screen.getByRole('textbox', { name: '消息' }), { target: { value: '晚饭后吃药' } });
   fireEvent.click(screen.getByRole('button', { name: '发送' }));
   expect(onSend).toHaveBeenCalledWith('晚饭后吃药');
   expect(screen.getByText('正在发送')).toBeDefined();
   expect(screen.getByText('晚饭后吃药')).toBeDefined();
+  expect(scrollTo).toHaveBeenCalledWith({top:document.documentElement.scrollHeight,behavior:'auto'});
 });
 
 test('signed-out people see an invitation login view instead of chat controls', () => {
@@ -41,4 +44,11 @@ test('signed-out people see an invitation login view instead of chat controls', 
 test('unknown routes render a plain not-found page', () => {
   render(<MemoryRouter initialEntries={['/missing']}><App model={chatModel} /></MemoryRouter>);
   expect(screen.getByRole('heading', { name: '页面不存在' })).toBeDefined();
+});
+
+test('active member can explicitly enable notifications and sees the current state', () => {
+  const onEnableNotifications = vi.fn();
+  render(<MemoryRouter><App model={{ ...chatModel, notification: { status: 'available' } }} actions={{ onEnableNotifications }} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: '开启通知' }));
+  expect(onEnableNotifications).toHaveBeenCalledOnce();
 });

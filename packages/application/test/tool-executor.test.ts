@@ -39,3 +39,12 @@ test('工具预算计算实际调用次数，过期同指纹不能无限重试',
   await executor.executeBatch(run, [request]); await executor.executeBatch(run, [{ ...request, requestKey: 'second' }]);
   await expect(executor.executeBatch(run, [{ ...request, requestKey: 'third' }])).rejects.toMatchObject({ code: 'TOOL_BUDGET_EXCEEDED' }); expect(calls).toBe(2);
 });
+test('已审计的外部工具调用成为受控证据引用并写入恢复绑定', async () => {
+  const registry = new AgentToolRegistry(); registry.register({ ...definition, async execute() { return { data: { value: 1 }, evidenceRefs: [] }; } });
+  const run = runContext(); run.allowedTools.add('test.read/v1');
+  const audit = { async toolStarted() { return '10000000-0000-7000-8000-000000000088'; }, async toolFinished() {} };
+  const [result] = await new ToolExecutor(registry, undefined, audit).executeBatch(run, [request]);
+  expect(result?.evidenceRefs).toEqual([result?.toolCallRef]);
+  expect(run.evidenceRefs.get(result!.toolCallRef)).toBe('10000000-0000-7000-8000-000000000088');
+  expect(run.progress.toolEvidenceBindings).toEqual({ [result!.toolCallRef]: '10000000-0000-7000-8000-000000000088' });
+});

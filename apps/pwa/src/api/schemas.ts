@@ -24,6 +24,8 @@ export const CancelReminderResultSchema = StrictObject({ id: UUIDSchema, status:
 export const ResolveConfirmationResultSchema = StrictObject({ confirmationId: UUIDSchema, status: Type.Union([Type.Literal('confirmed'), Type.Literal('rejected')]), messageId: UUIDSchema, receipt: Type.Unknown() });
 export const ClientActionRequestSchema = StrictObject({ schemaVersion: Type.Literal(API_SCHEMA_VERSION), actionKey: SafeIdentifierSchema });
 export const UploadAttachmentResultSchema = StrictObject({ attachmentId: UUIDSchema, clientAttachmentKey: SafeIdentifierSchema, fileName: Type.String({ minLength: 1, maxLength: 512 }), mediaType: Type.String({ minLength: 3, maxLength: 255 }), sizeBytes: Type.Integer({ minimum: 0 }), uploadState: Type.Literal('stored'), processingState: Type.Literal('not_requested') });
+export const PushConfigSchema = StrictObject({ publicKey: Type.String({ minLength: 1, maxLength: 1024 }) });
+export const PushSubscriptionResultSchema = StrictObject({ id: UUIDSchema, status: Type.Literal('active') });
 
 export type SessionResponse = Static<typeof SessionViewSchema>;
 export type CurrentConversationResponse = Static<typeof CurrentConversationViewSchema>;

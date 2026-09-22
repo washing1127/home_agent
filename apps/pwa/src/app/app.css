@@ -6,6 +6,8 @@ button, .attachment-button { min-width: 44px; min-height: 44px; border: 0; borde
 button:disabled { cursor: not-allowed; opacity: 0.65; }
 .pwa-shell, .invite-view { width: min(100%, 720px); min-height: 100dvh; margin: 0 auto; padding: 1rem; }
 .app-header { display: flex; align-items: start; justify-content: space-between; gap: 0.75rem; border-bottom: 1px solid #d5ded8; }
+.header-actions { display: grid; justify-items: end; gap: 0.4rem; }
+.header-actions p { margin: 0; font-size: 0.85rem; color: #52635b; }
 .app-header h1, .invite-view h1 { margin: 0; font-size: 1.35rem; }
 .app-header p, .card-meta, .message-status, .card-kicker { margin: 0.15rem 0; color: #52635b; font-size: 0.9rem; }
 .chat-screen { padding: 1rem 0; }

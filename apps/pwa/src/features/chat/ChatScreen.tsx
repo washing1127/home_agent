@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AttachmentList } from '../attachments/AttachmentList';
 import { ConfirmationCard } from '../confirmations/ConfirmationCard';
 import { MemoryCard } from '../confirmations/MemoryCard';
@@ -38,8 +38,20 @@ function MessageBubble({ message, actions }: { readonly message: ChatMessage; re
 }
 
 export function ChatScreen({ messages, attachments = [], actions }: ChatScreenProps) {
+  const end=useRef<HTMLDivElement>(null),nearBottom=useRef(true),lastMessageId=useRef<string|undefined>(undefined);
+  useEffect(()=>{
+    const update=()=>{nearBottom.current=window.scrollY+window.innerHeight>=document.documentElement.scrollHeight-80;};
+    window.addEventListener('scroll',update,{passive:true});update();
+    return()=>window.removeEventListener('scroll',update);
+  },[]);
+  useEffect(()=>{
+    const latest=messages.at(-1);
+    if(latest&&latest.id!==lastMessageId.current&&(nearBottom.current||latest.role==='user')&&typeof end.current?.scrollIntoView==='function')end.current.scrollIntoView({block:'end',behavior:latest.role==='user'?'auto':'smooth'});
+    lastMessageId.current=latest?.id;
+  },[messages]);
   return <section className="chat-screen" aria-label="聊天内容">
     <div className="message-list" aria-live="off">{messages.map((message) => <MessageBubble key={message.id} message={message} actions={actions} />)}</div>
     <AttachmentList attachments={attachments} actions={actions} />
+    <div ref={end} aria-hidden="true" />
   </section>;
 }

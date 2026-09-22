@@ -35,3 +35,11 @@ test('pending confirmation names the candidate and disables itself after a resul
   expect(screen.getByText('已确认')).toBeDefined();
   expect(screen.getByRole('button', { name: '确认记录' }).hasAttribute('disabled')).toBe(true);
 });
+
+test('scrolls to the newest message after the user sends', () => {
+  const scrollIntoView=vi.fn();
+  Element.prototype.scrollIntoView=scrollIntoView;
+  const {rerender}=render(<ChatScreen messages={[]}/>);
+  rerender(<ChatScreen messages={[{id:'new-user-message',role:'user',text:'刚发送的内容',delivery:'transient'}]}/>);
+  expect(scrollIntoView).toHaveBeenCalledWith({block:'end',behavior:'auto'});
+});

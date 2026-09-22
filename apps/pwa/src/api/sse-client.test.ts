@@ -40,4 +40,15 @@ describe('SSE client', () => {
     expect(ignored).toHaveBeenCalledWith('future_event');
     expect(resync).toHaveBeenCalledWith({ reason: 'cursor_expired', watermark: '10' });
   });
+
+  test('reports transport failure and recovery so the app can refresh while SSE reconnects', () => {
+    const source = new FakeEventSource();
+    const onTransportError = vi.fn(), onOpen = vi.fn();
+    const client = createSseClient({ createEventSource: () => source, onEvent: vi.fn(), onTransportError, onOpen });
+    client.start();
+    source.emit('error', {});
+    source.emit('open', {});
+    expect(onTransportError).toHaveBeenCalledTimes(1);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
 });

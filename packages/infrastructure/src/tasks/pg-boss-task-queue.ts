@@ -16,4 +16,4 @@ export class PgBossTaskQueue implements TaskWorkerQueue {
  async workMaintenanceTick(handler:()=>Promise<void>){await this.registerMaintenanceTick();await this.boss.work('maintenance-tick',{batchSize:1},async()=>handler());return async()=>this.boss.offWork('maintenance-tick',{wait:false});}
  async work(queueName:TaskQueueName,handler:QueueHandler){await this.boss.createQueue(queueName,{policy:'short'});await this.boss.work(queueName,{batchSize:1},async jobs=>{for(const job of jobs)await handler({queueTaskId:job.id,envelope:job.data as never});});return async()=>this.boss.offWork(queueName,{wait:false});}
 }
-export function createPgBossTaskQueue(connectionString:string){return new PgBossTaskQueue(new PgBoss({connectionString,schema:'pgboss'}));}
+export function createPgBossTaskQueue(connectionString:string,schema='pgboss'){return new PgBossTaskQueue(new PgBoss({connectionString,schema}));}

@@ -18,6 +18,8 @@ test('中文当前问题规划可信目标成员、时间、类别和主题词�
   expect(plan.targetMemberIds).toEqual([IDS.child]); expect(plan.categories).toEqual(['measurement']); expect(plan.queryText).toBe('体温'); expect(plan.from).toBeDefined(); expect(plan.to).toBeDefined();
 });
 test.each([['血压','血压'],['体重','体重'],['腹泻','腹泻']])('规划器保留实际指标/症状 %s',(_label,term)=>{const plan=new RetrievalPlanner().plan({householdId:IDS.household,actorMemberId:IDS.actor,queryText:`我最近${term}怎么样`,members:[{id:IDS.actor,label:'自己'}],now:new Date('2026-09-18T12:00:00+08:00')});expect(plan.queryText).toBe(term);});
+test('症状关联问题同时检索近期症状、睡眠、饮食和日常健康，但不表述为因果',()=>{const plan=new RetrievalPlanner().plan({householdId:IDS.household,actorMemberId:IDS.actor,queryText:'我最近头疼，和睡眠有关系吗？',members:[{id:IDS.actor,label:'自己'}],now:new Date('2026-09-18T12:00:00+08:00')});expect(plan.categories).toEqual(['symptom','sleep','diet','daily_health']);expect(plan.from).toBeDefined();expect(plan.to).toBeDefined();});
+test('体检建议同时检索医疗、测量和症状历史',()=>{const plan=new RetrievalPlanner().plan({householdId:IDS.household,actorMemberId:IDS.actor,queryText:'根据历史推荐这次体检项目',members:[{id:IDS.actor,label:'自己'}],now:new Date('2026-09-18T12:00:00+08:00')});expect(plan.categories).toEqual(['medical','measurement','symptom']);});
 
 describe('RetrievalStrategy', () => {
   test('成员、时间、类别、共同事件和正式/待确认分区由元数据先过滤，记录者不等于主体', () => {

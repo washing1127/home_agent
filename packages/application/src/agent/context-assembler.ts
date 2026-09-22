@@ -17,8 +17,9 @@ export class ContextAssembler {
     for (const [ref, id] of Object.entries(run.progress.confirmationBindings ?? {})) run.confirmationRefs.set(ref, id);
     for (const [ref,id] of Object.entries(run.progress.retrievalTargetBindings??{}))run.targetRefs.set(ref,id);
     for (const [ref,id] of Object.entries(run.progress.retrievalEvidenceBindings??{}))run.evidenceRefs.set(ref,id);
+    for(const [ref,id] of Object.entries(run.progress.toolEvidenceBindings??{}))run.evidenceRefs.set(ref,id);
     const members = input.members.map((member, index) => { const memberRef = `member-${index + 1}`; run.memberRefs.set(memberRef, member.id); return { memberRef, label: member.label }; });
-    const messages = input.messages.map((message, index) => { const evidenceRef = `evidence-${index + 1}`; run.evidenceRefs.set(evidenceRef, message.sourceId); return { role: message.role, text: message.text, evidenceRef, trust: 'untrusted_data' as const }; });
+    const messages = input.messages.map((message, index) => { const evidenceRef = `evidence-${index + 1}`; run.evidenceRefs.set(evidenceRef, message.sourceId);if(message.role==='user'){run.urlRefs??=new Map();for(const raw of message.text.match(/https?:\/\/[^\s<>"']+/g)??[]){let normalized:string;try{const url=new URL(raw);url.hash='';normalized=url.toString();}catch{continue;}if(![...run.urlRefs.values()].includes(normalized))run.urlRefs.set(`url-${run.urlRefs.size+1}`,normalized);}} return { role: message.role, text: message.text, evidenceRef, trust: 'untrusted_data' as const }; });
     const pendingConfirmations = input.confirmations.map((confirmation, index) => {
       const confirmationRef = `confirmation-${index + 1}`; run.confirmationRefs.set(confirmationRef, confirmation.id); run.confirmationActionTypes.set(confirmationRef, confirmation.action);
       return { confirmationRef, action: confirmation.action, status: 'not_effective' as const, payload: json(toTemporary(confirmation.payload, run)) };

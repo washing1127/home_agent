@@ -53,11 +53,12 @@ export class ToolExecutor {
       try {
         if ((request.dependsOn ?? []).some(dependency => results.find(item => item.requestKey === dependency)?.status !== 'succeeded')) throw protocolError('TOOL_DEPENDENCY_FAILED');
         // No repositories, application commands or mutable run state are handed to tools.
-        const output = await boundedAwait(tool.execute(input, Object.freeze({ householdId: run.householdId, operatorMemberId: run.actor.operatorMemberId, signal: run.signal, deadlineAt: run.deadlineAt })), run.signal, run.deadlineAt);
+        const output = await boundedAwait(tool.execute(input, Object.freeze({ householdId: run.householdId, operatorMemberId: run.actor.operatorMemberId, signal: run.signal, deadlineAt: run.deadlineAt,resolveUrlRef:(ref:string)=>{const value=run.urlRefs?.get(ref);if(!value)throw protocolError('URL_REFERENCE_INVALID');return value;} })), run.signal, run.deadlineAt);
         await run.assertCurrent();
         const data = parseOrThrow(tool.outputSchema, output.data) as JsonValue;
         if (Buffer.byteLength(JSON.stringify(data)) > this.limits.maxResultBytes || output.evidenceRefs.some(ref => !run.evidenceRefs.has(ref))) throw protocolError('TOOL_RESULT_INVALID');
-        result = parseOrThrow(ToolExecutionResultSchema, { ...base, status: 'succeeded', data, evidenceRefs: output.evidenceRefs, ...(output.validUntil ? { validUntil: output.validUntil } : {}) });
+        const evidenceRefs=[...output.evidenceRefs];if(id){run.evidenceRefs.set(base.toolCallRef,id);run.progress.toolEvidenceBindings={...(run.progress.toolEvidenceBindings??{}),[base.toolCallRef]:id};evidenceRefs.push(base.toolCallRef);}
+        result = parseOrThrow(ToolExecutionResultSchema, { ...base, status: 'succeeded', data, evidenceRefs, ...(output.validUntil ? { validUntil: output.validUntil } : {}) });
       } catch (error) {
         if (error instanceof SafeError && ['RUN_TIMEOUT', 'RUN_CANCELLED', 'RUN_SUPERSEDED', 'STALE_TASK_LEASE'].includes(error.code)) {
           interruption = error;

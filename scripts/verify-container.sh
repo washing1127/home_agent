@@ -2,6 +2,7 @@
 # Uses synthetic data only. Never deletes host data or Docker volumes.
 set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+timeout_runner="$repo_root/scripts/fault-injection/run-with-timeout.sh"
 command -v docker >/dev/null || { echo 'FAIL: Docker is required.' >&2; exit 1; }
 # Refuse remote contexts, including environment overrides.
 if [[ -n "${DOCKER_CONTEXT:-}" ]]; then
@@ -60,8 +61,8 @@ cleanup() {
 }
 trap cleanup EXIT
 "${compose[@]}" config --quiet
-"${compose[@]}" build web
-"${compose[@]}" up --detach --wait --wait-timeout 120
+"$timeout_runner" 900 "${compose[@]}" build web
+"$timeout_runner" 180 "${compose[@]}" up --detach --wait --wait-timeout 120
 check_runtime() {
   local web_id worker_id service uid
   web_id="$("${compose[@]}" ps -q web)"
@@ -84,17 +85,17 @@ check_runtime
 "${compose[@]}" exec -T postgres psql -U home_health_test -d home_health_test -v ON_ERROR_STOP=1 -c "CREATE TABLE scaffold_smoke (marker text NOT NULL); INSERT INTO scaffold_smoke VALUES ('synthetic-phase-0');" >/dev/null
 "${compose[@]}" exec -T web node -e "require('node:fs').writeFileSync('/app/data/attachments/scaffold-marker.txt','synthetic-phase-0')"
 "${compose[@]}" stop
-"${compose[@]}" up --detach --wait --wait-timeout 120
+"$timeout_runner" 180 "${compose[@]}" up --detach --wait --wait-timeout 120
 check_persistence
 echo 'PASS: database and attachment survive stop/start.'
 "${compose[@]}" stop web worker
 "${compose[@]}" rm --force web worker
-"${compose[@]}" up --detach --wait --wait-timeout 120
+"$timeout_runner" 180 "${compose[@]}" up --detach --wait --wait-timeout 120
 check_runtime
 check_persistence
 echo 'PASS: database and attachment survive deletion and recreation of Web/Worker containers.'
 "${compose[@]}" down --timeout 30
-"${compose[@]}" up --detach --wait --wait-timeout 120
+"$timeout_runner" 180 "${compose[@]}" up --detach --wait --wait-timeout 120
 check_runtime
 check_persistence
 echo 'PASS: database and attachment survive complete Compose down/up without deleting volumes.'
