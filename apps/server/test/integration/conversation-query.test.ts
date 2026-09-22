@@ -2,8 +2,8 @@ import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
 import { createHmac } from 'node:crypto';
 import { parseOrThrow, AgentRunViewSchema, CurrentConversationStateSchema, CurrentConversationViewSchema, MessageViewSchema } from '@home-health/contracts';
 import { createDatabase, newDatabaseId, type Database } from '@home-health/infrastructure';
-import { closeTestDatabase, createFictionalHousehold, createTestDatabase, migrateTestDatabase, resetTestDatabase, type TestDatabaseContext } from '@home-health/test-support';
-import { buildServer, hashInvitationToken } from '../../src';
+import { closeTestDatabase, createFictionalHousehold, createTestSession, createTestDatabase, migrateTestDatabase, resetTestDatabase, type TestDatabaseContext } from '@home-health/test-support';
+import { buildServer } from '../../src';
 
 let context: TestDatabaseContext;
 let database: Database;
@@ -36,19 +36,9 @@ afterAll(async () => {
 async function login(label: string) {
   const { household, operator } = await createFictionalHousehold(database);
   const conversation = await database.repositories.conversations.create(household.id, { ownerMemberId: operator.id });
-  const token = `fictional-${label}-invitation-token-with-enough-entropy`;
-  await database.repositories.invitations.create(household.id, {
-    memberId: operator.id,
-    tokenHash: hashInvitationToken(token),
-    expiresAt: new Date('2099-01-01'),
-    usedAt: null,
-    revokedAt: null,
-    createdByMemberId: operator.id,
-  });
+  const session=await createTestSession(database,household.id,operator.id,label);
   const app = buildServer(serverOptions());
-  const response = await app.inject({ method: 'POST', url: `/api/v1/invitations/${token}/redeem`, headers: { origin }, payload: { schemaVersion: 1, deviceLabel: label } });
-  expect(response.statusCode).toBe(200);
-  return { app, household, operator, conversation, cookie: String(response.headers['set-cookie']).split(';')[0]! };
+  return { app, household, operator, conversation, cookie: session.cookie };
 }
 
 async function insertMessage(input: { householdId: string; conversationId: string; sequence: number; role: 'user' | 'assistant'; text: string | null; assistantStatus?: 'draft' | 'complete' | 'superseded' | 'failed' | null; assistantVisible?: boolean }) {

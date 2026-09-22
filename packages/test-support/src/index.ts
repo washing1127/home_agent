@@ -7,4 +7,4 @@ export {
 } from './postgres';
 export type { TestDatabaseConnection, TestDatabaseContext } from './postgres';
 export { validateTestDatabaseUrl } from './postgres';
-export { createFictionalHousehold, fixtureId } from './fixtures';
+export { createFictionalHousehold, createTestSession, fixtureId } from './fixtures';

@@ -34,11 +34,14 @@ test('sending adds a clearly transient message before the server has saved it', 
   expect(scrollTo).toHaveBeenCalledWith({top:document.documentElement.scrollHeight,behavior:'auto'});
 });
 
-test('signed-out people see an invitation login view instead of chat controls', () => {
-  render(<MemoryRouter><App model={{ session: { kind: 'invite' }, messages: [], todos: [] }} /></MemoryRouter>);
-  expect(screen.getByRole('heading', { name: '加入家庭健康助理' })).toBeDefined();
-  expect(screen.getByRole('textbox', { name: '邀请链接' })).toBeDefined();
-  expect(screen.getByRole('button', { name: '开始使用' })).toBeDefined();
+test('signed-out people can submit password-manager populated native fields', () => {
+  const onLogin=vi.fn();
+  render(<MemoryRouter><App model={{ session: { kind: 'invite' }, messages: [], todos: [] }} actions={{onLogin}} /></MemoryRouter>);
+  expect(screen.getByRole('heading', { name: '登录家庭健康助理' })).toBeDefined();
+  const username=screen.getByLabelText('用户名'),password=screen.getByLabelText('密码');
+  fireEvent.input(username,{target:{value:'alice'}});fireEvent.input(password,{target:{value:'fictional-password'}});
+  fireEvent.submit(screen.getByRole('button',{name:'登录'}).closest('form')!);
+  expect(onLogin).toHaveBeenCalledWith('alice','fictional-password');
   expect(screen.queryByRole('textbox', { name: '消息' })).toBeNull();
 });
 test('unknown routes render a plain not-found page', () => {

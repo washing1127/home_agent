@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Static } from '@sinclair/typebox';
-import { MessageViewSchema, SessionViewSchema, type SessionView } from '@home-health/contracts';
+import { MessageViewSchema, type SessionView } from '@home-health/contracts';
 import { ApiClient } from '../api/http-client';
 import { createSseClient } from '../api/sse-client';
 import type { AttachmentModel, ChatMessage, ConnectionState, TodoModel } from '../features/chat/types';
@@ -41,10 +41,6 @@ export function startReconnectPolling(refresh:()=>Promise<unknown>,intervalMs=3_
   return()=>{stopped=true;globalThis.clearInterval(timer);};
 }
 
-const tokenFrom = (value: string) => {
-  try { const url = new URL(value, window.location.origin); return url.pathname.split('/').filter(Boolean).at(-1) ?? value; }
-  catch { return value; }
-};
 const withoutAttachmentError = (item: AttachmentModel): AttachmentModel => ({ id: item.id, fileName: item.fileName, state: item.state, ...(item.serverId ? { serverId: item.serverId } : {}), ...(item.file ? { file: item.file } : {}), ...(item.clientAttachmentKey ? { clientAttachmentKey: item.clientAttachmentKey } : {}) });
 
 export function AppRuntime({ client }: { readonly client?: ApiClient }) {
@@ -104,11 +100,8 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
 
   const model: PwaUiModel = useMemo(() => ({ session: session ? { kind: 'active', memberName: session.memberName, connection } : sessionInvalid ? { kind: 'invalid' } : { kind: 'invite' }, messages, attachments, todos,notification:{status:notificationStatus}, ...(actionError ? { actionError } : {}) }), [actionError, attachments, connection, messages,notificationStatus, session, sessionInvalid, todos]);
   return <App model={model} actions={{
-    onRedeemInvite: async value => {
-      const token = tokenFrom(value);
-      const active = await runtimeClient.post(`/api/v1/invitations/${encodeURIComponent(token)}/redeem`, { schemaVersion: 1 }, SessionViewSchema);
-      runtimeClient.setCsrfToken(active.csrfToken); setSession(active); await load(active);
-    },
+    onLogin: async (username,password) => {setActionError(undefined);try{const active=await runtimeClient.login(username,password);runtimeClient.setCsrfToken(active.csrfToken);setSessionInvalid(false);setSession(active);await load(active);}catch{setActionError('用户名或密码错误。');}},
+    onLogout:async()=>{await runtimeClient.logout().catch(()=>undefined);loadGeneration.current+=1;localStorage.removeItem('home-health:last-event-id');pwaState.current=createPwaState();setSession(undefined);setSessionInvalid(false);setMessages([]);setAttachments([]);setTodos([]);setActionError(undefined);},
     onSend: async text => {
       const attachmentIds = attachments.flatMap(item => item.state === 'stored' && item.serverId ? [item.serverId] : []);
       const result = await runtimeClient.submitMessage({ schemaVersion: 1, clientMessageKey: crypto.randomUUID(), ...(text ? { text } : {}), ...(attachmentIds.length ? { attachmentIds } : {}) });

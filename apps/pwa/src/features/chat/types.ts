@@ -55,7 +55,8 @@ export interface TodoModel {
 
 export interface PwaUiActions {
   readonly onSend?: (text: string) => boolean | void | Promise<boolean | void>;
-  readonly onRedeemInvite?: (inviteLink: string) => void | Promise<void>;
+  readonly onLogin?: (username: string, password: string) => void | Promise<void>;
+  readonly onLogout?: () => void | Promise<void>;
   readonly onAddAttachment?: (file?: File) => void;
   readonly onRetryAttachment?: (attachmentId: string) => void;
   readonly onRemoveAttachment?: (attachmentId: string) => void;

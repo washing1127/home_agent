@@ -11,16 +11,16 @@ async function mockSignedInChat(page: Page) {
   await page.route('**/api/v1/events*', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
 }
 
-test('member can redeem an invitation and send a text message', async ({ page }) => {
-  let redeemed = false;
-  await page.route('**/api/v1/invitations/fictional-invitation/preview', route => route.fulfill({ json: api({ valid: true, householdName: '测试家庭', memberName: '小安' }) }));
+test('member can log in with password and send a text message', async ({ page }) => {
+  let authenticated = false;
   await mockSignedInChat(page);
-  await page.route('**/api/v1/session', route => redeemed ? route.fulfill({ json: api({ memberName: '小安', deviceName: '测试手机', timezone: 'Asia/Shanghai', features: ['chat'], csrfToken }) }) : route.fulfill({ status: 401, json: { ok: false, error: { code: 'AUTH_SESSION_INVALID', message: '登录已失效', retryable: false }, requestId: 'request-1', serverTime: '2026-09-20T00:00:00.000Z' } }));
-  await page.route('**/api/v1/invitations/fictional-invitation/redeem', route => { redeemed = true; return route.fulfill({ json: api({ memberName: '小安', deviceName: '测试手机', timezone: 'Asia/Shanghai', features: ['chat'], csrfToken }) }); });
+  await page.route('**/api/v1/session', route => authenticated ? route.fulfill({ json: api({ memberName: '小安', deviceName: '测试手机', timezone: 'Asia/Shanghai', features: ['chat'], csrfToken }) }) : route.fulfill({ status: 401, json: { ok: false, error: { code: 'AUTH_SESSION_INVALID', message: '登录已失效', retryable: false }, requestId: 'request-1', serverTime: '2026-09-20T00:00:00.000Z' } }));
+  await page.route('**/api/v1/auth/login', route => { authenticated = true; return route.fulfill({ json: api({ memberName: '小安', deviceName: '测试手机', timezone: 'Asia/Shanghai', features: ['chat'], csrfToken }) }); });
 
   await page.goto('/');
-  await page.getByLabel('邀请链接').fill('fictional-invitation');
-  await page.getByRole('button', { name: '开始使用' }).click();
+  await page.getByLabel('用户名').fill('alice');
+  await page.getByLabel('密码').fill('fictional-password');
+  await page.getByRole('button', { name: '登录' }).click();
   await expect(page.getByRole('heading', { name: '家庭健康助理' })).toBeVisible();
 
   await page.route('**/api/v1/conversations/current/messages', route => route.fulfill({ status: 202, json: api({ message: { id: '018f0f65-5c14-7d0e-8000-000000000002', originalText: '今天感觉不错', attachmentIds: [] }, run: { id: '018f0f65-5c14-7d0e-8000-000000000003', status: 'queued', processingVersion: '1' }, supersededRunIds: [] }) }));

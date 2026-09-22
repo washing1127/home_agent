@@ -55,8 +55,12 @@ export const tableMetadata = {
     "expires_at": {"type": "timestamptz", "nullable": false, "default": false},
     "used_at": {"type": "timestamptz", "nullable": true, "default": false},
     "revoked_at": {"type": "timestamptz", "nullable": true, "default": false},
+    "revoked_reason": {"type": "text", "nullable": true, "default": true},
     "created_by_member_id": {"type": "uuid", "nullable": false, "default": false},
     "created_at": {"type": "timestamptz", "nullable": false, "default": true},
+  },
+  "member_credentials": {
+    "id":{"type":"uuid","nullable":false,"default":false},"household_id":{"type":"uuid","nullable":false,"default":false},"member_id":{"type":"uuid","nullable":false,"default":false},"member_kind":{"type":"text","nullable":false,"default":true,"values":["login_capable"]},"normalized_username":{"type":"text","nullable":false,"default":false},"password_hash":{"type":"text","nullable":false,"default":false},"status":{"type":"text","nullable":false,"default":true,"values":["active","disabled"]},"failed_attempts":{"type":"integer","nullable":false,"default":true},"locked_until":{"type":"timestamptz","nullable":true,"default":false},"auth_epoch":{"type":"bigint","nullable":false,"default":true},"password_updated_at":{"type":"timestamptz","nullable":false,"default":false},"created_at":{"type":"timestamptz","nullable":false,"default":true},"updated_at":{"type":"timestamptz","nullable":false,"default":true}
   },
   "devices": {
     "id": {"type": "uuid", "nullable": false, "default": false},

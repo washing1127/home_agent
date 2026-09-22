@@ -20,6 +20,7 @@ export const SubmitMessageRequestSchema = StrictObject({
 export const ApiErrorCodeSchema = Type.Union([
   Type.Literal('VALIDATION_ERROR'),
   Type.Literal('AUTH_SESSION_INVALID'),
+  Type.Literal('AUTH_INVALID_CREDENTIALS'),
   Type.Literal('FORBIDDEN'),
   Type.Literal('NOT_FOUND'),
   Type.Literal('IDEMPOTENCY_CONFLICT'),

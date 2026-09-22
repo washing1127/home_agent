@@ -60,8 +60,25 @@ export interface InvitationsTable {
   expires_at: Timestamp;
   used_at: Timestamp | null;
   revoked_at: Timestamp | null;
+  revoked_reason: Generated<string | null>;
   created_by_member_id: string;
   created_at: Generated<Date>;
+}
+
+export interface MemberCredentialsTable {
+  id: string;
+  household_id: string;
+  member_id: string;
+  member_kind: 'login_capable';
+  normalized_username: string;
+  password_hash: string;
+  status: 'active' | 'disabled';
+  failed_attempts: Generated<number>;
+  locked_until: Timestamp | null;
+  auth_epoch: Generated<string>;
+  password_updated_at: Timestamp;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
 }
 
 export interface DevicesTable {
@@ -949,6 +966,7 @@ export interface DatabaseSchema {
   member_profile_records: MemberProfileRecordsTable;
   member_profile_versions: MemberProfileVersionsTable;
   invitations: InvitationsTable;
+  member_credentials: MemberCredentialsTable;
   devices: DevicesTable;
   device_sessions: DeviceSessionsTable;
   conversations: ConversationsTable;

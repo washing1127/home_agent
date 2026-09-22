@@ -91,6 +91,7 @@ export async function resetTestDatabase(database: TestDatabaseContext): Promise<
     tts_caches,
     households,
     members,
+    member_credentials,
     member_profile_records,
     member_profile_versions,
     invitations,

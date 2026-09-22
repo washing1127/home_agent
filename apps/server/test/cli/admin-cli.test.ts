@@ -50,20 +50,10 @@ describe('admin CLI safety boundary', () => {
     expect(output.join('\n')).not.toMatch(/full-token|session=secret|sk-secret|\/private\/family|private diagnosis/);
   });
 
-  test('prints a newly created invitation token exactly once and redacts it on operation replay', async () => {
-    const output: string[] = [], api = services(), ledger = new InMemoryOperationLedger();
-    vi.mocked(api.preview).mockResolvedValue({ targetId: target, current: 'new', next: 'create', reversible: true });
-    vi.mocked(api.execute).mockResolvedValue({ schemaVersion: 1, status: 'succeeded', targetId: target, invitationToken: 'one-time-secret' });
-    const cli = createAdminCli({ actor: { memberId: target, householdId: target, role: 'admin', osAccount: 'operator' }, services: api, ledger, write: value => output.push(value) });
-    const args = ['invitations:create', '--member', target, '--expires-in', '3600', '--reason', 'family setup', '--operation-key', 'invite-once'];
-
-    const first = await cli.run(args);
-    const replay = await cli.run(args);
-
-    expect(first.value).toMatchObject({ invitationToken: 'one-time-secret' });
-    expect(replay).toMatchObject({ replayed: true });
-    expect(replay.value).not.toHaveProperty('invitationToken');
-    expect(output.filter(value => value.includes('one-time-secret'))).toHaveLength(1);
+  test('retires invitation management commands', async () => {
+    const api=services(),cli=createAdminCli({actor:{memberId:target,householdId:target,role:'admin',osAccount:'operator'},services:api,ledger:new InMemoryOperationLedger()});
+    expect(await cli.run(['invitations:create'])).toEqual({exitCode:2,errorCode:'UNKNOWN_COMMAND'});
+    expect(api.execute).not.toHaveBeenCalled();
   });
 
   test('registers backup reads and requires exact confirmation for isolated restore plans', async () => {

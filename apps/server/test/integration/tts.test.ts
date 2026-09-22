@@ -3,9 +3,8 @@ import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
 import { createDatabase, newDatabaseId, type Database } from '@home-health/infrastructure';
 import { SafeError } from '@home-health/contracts';
-import { closeTestDatabase, createFictionalHousehold, createTestDatabase, migrateTestDatabase, resetTestDatabase, type TestDatabaseContext } from '@home-health/test-support';
-import { createInvitationService, hashInvitationToken } from '../../src';
-import { registerAuthRoutes } from '../../src/modules/auth/routes';
+import { closeTestDatabase, createFictionalHousehold, createTestSession, createTestDatabase, migrateTestDatabase, resetTestDatabase, type TestDatabaseContext } from '@home-health/test-support';
+import { createInvitationService } from '../../src';
 import { registerTtsRoutes } from '../../src/modules/tts/routes';
 import { createTtsTaskHandler } from '../../src/modules/tasks/tts-handler';
 import { installHttpSecurity } from '../../src/bootstrap/http-security';
@@ -24,17 +23,12 @@ async function fixture() {
   const messageId = newDatabaseId();
   const text = '这是一条完整且可朗读的虚构回复。';
   await context.query(`INSERT INTO messages(id,household_id,conversation_id,sequence_no,role,content_type,original_text,assistant_status,assistant_visible) VALUES($1,$2,$3,1,'assistant','text',$4,'complete',true)`, [messageId, household.id, conversation.id, text]);
-  const token = `fictional-tts-${newDatabaseId()}-invitation-token`;
-  await database.repositories.invitations.create(household.id, { memberId: operator.id, tokenHash: hashInvitationToken(token), expiresAt: new Date('2099-01-01'), usedAt: null, revokedAt: null, createdByMemberId: operator.id });
+  const session=await createTestSession(database,household.id,operator.id,'虚构 TTS 设备');
   const authService = createInvitationService({ store: database.auth, rotationSecret: 'fictional-rotation-secret-at-least-32-bytes', sessionTtlMs: 86_400_000, rotationWindowMs: 3_600_000, rotationOverlapMs: 300_000, lastSeenThrottleMs: 300_000 });
   const app = Fastify({ ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
   installHttpSecurity(app);
-  registerAuthRoutes(app, { service: authService, allowedOrigins: [origin], sessionTtlSeconds: 86400, previewRateLimitPerMinute: 30, redeemRateLimitPerMinute: 10 });
   registerTtsRoutes(app, { store: database.tts, authService, allowedOrigins: [origin], rateLimitPerMinute: 20, voice: 'family-default', format: 'audio/mpeg', voiceConfigVersion: 'voice-v1', providerServiceVersion: 'fake-tts-v1' });
-  const login = await app.inject({ method: 'POST', url: `/api/v1/invitations/${token}/redeem`, headers: { origin }, payload: { schemaVersion: 1, deviceLabel: '虚构 TTS 设备' } });
-  const cookie = String(login.headers['set-cookie']).split(';')[0]!;
-  const csrf = login.json().data.csrfToken as string;
-  return { app, household, operator, messageId, text, cookie, csrf };
+  return { app, household, operator, messageId, text, cookie:session.cookie, csrf:session.csrf };
 }
 
 test('authenticated TTS request queues identifiers only and worker reads canonical text', async () => {

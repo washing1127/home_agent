@@ -65,6 +65,8 @@ export class ApiClient {
   }
 
   getSession(signal?: AbortSignal) { return this.get('/api/v1/session', SessionViewSchema, signal); }
+  login(username:string,password:string,signal?:AbortSignal){return this.post('/api/v1/auth/login',{schemaVersion:1,username,password},SessionViewSchema,signal);}
+  async logout(signal?:AbortSignal){await this.#fetch('/api/v1/auth/logout',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'content-type':'application/json'},body:'{}',...(signal?{signal}:{})});this.#csrfToken=undefined;}
   getCurrentConversation(signal?: AbortSignal) { return this.get('/api/v1/conversations/current', CurrentConversationViewSchema, signal); }
   getCurrentState(signal?: AbortSignal) { return this.get('/api/v1/conversations/current/state', CurrentConversationStateSchema, signal); }
   getMessages(query: Readonly<{ limit?: number; cursor?: string }> = {}, signal?: AbortSignal) {

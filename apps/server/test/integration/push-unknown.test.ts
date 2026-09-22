@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
 import { FakeNotificationProvider, createDatabase, newDatabaseId, type Database } from '@home-health/infrastructure';
 import { FakeProgram } from '@home-health/infrastructure';
-import { closeTestDatabase, createFictionalHousehold, createTestDatabase, migrateTestDatabase, resetTestDatabase, type TestDatabaseContext } from '@home-health/test-support';
-import { buildServer, hashInvitationToken } from '../../src';
+import { closeTestDatabase, createFictionalHousehold, createTestSession, createTestDatabase, migrateTestDatabase, resetTestDatabase, type TestDatabaseContext } from '@home-health/test-support';
+import { buildServer } from '../../src';
 import { registerPushRoutes } from '../../src/modules/push/routes';
 import { PushDeliveryService } from '../../../../packages/application/src/notifications/push-delivery';
 import { createPushDeliveryStore } from '../../../../packages/infrastructure/src/database/push-delivery-store';
@@ -17,7 +17,7 @@ beforeAll(async()=>{context=await createTestDatabase();await migrateTestDatabase
 beforeEach(async()=>{await resetTestDatabase(context);});
 afterAll(async()=>{if(pushStore)await pushStore.close();if(database)await database.close();if(context){await resetTestDatabase(context);await closeTestDatabase(context);}});
 
-async function login(label:string){const {household,operator}=await createFictionalHousehold(database),token=`fictional-${label}-invitation-token-with-enough-entropy`;await database.repositories.invitations.create(household.id,{memberId:operator.id,tokenHash:hashInvitationToken(token),expiresAt:new Date('2099-01-01'),usedAt:null,revokedAt:null,createdByMemberId:operator.id});const app=buildServer(serverOptions());registerPushRoutes(app,{store:pushStore,publicKey:'fictional-vapid-public-key',authStore:database.auth,rotationSecret,allowedOrigins:[origin],sessionTtlSeconds:7_776_000,rotationWindowSeconds:604_800,rotationOverlapSeconds:300});const response=await app.inject({method:'POST',url:`/api/v1/invitations/${token}/redeem`,headers:{origin},payload:{schemaVersion:1,deviceLabel:label}});return{app,household,operator,cookie:String(response.headers['set-cookie']).split(';')[0]!,csrf:response.json().data.csrfToken as string};}
+async function login(label:string){const {household,operator}=await createFictionalHousehold(database),session=await createTestSession(database,household.id,operator.id,label);const app=buildServer(serverOptions());registerPushRoutes(app,{store:pushStore,publicKey:'fictional-vapid-public-key',authStore:database.auth,rotationSecret,allowedOrigins:[origin],sessionTtlSeconds:7_776_000,rotationWindowSeconds:604_800,rotationOverlapSeconds:300});return{app,household,operator,cookie:session.cookie,csrf:session.csrf};}
 
 test('authenticated device can read only the non-secret VAPID public key',async()=>{const value=await login('push-config'),response=await value.app.inject({method:'GET',url:'/api/v1/push-subscription/config',headers:{cookie:value.cookie,origin}});expect(response.statusCode,response.body).toBe(200);expect(response.json().data).toEqual({publicKey:'fictional-vapid-public-key'});await value.app.close();});
 

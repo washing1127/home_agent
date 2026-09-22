@@ -23,23 +23,24 @@ export interface AppProps {
 const defaultModel: PwaUiModel = { session: { kind: 'invite' }, messages: [], todos: [] };
 const scrollPageToEnd=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>window.scrollTo({top:document.documentElement.scrollHeight,behavior:'auto'})));
 
-function InviteView({ onRedeemInvite }: { readonly onRedeemInvite?: PwaUiActions['onRedeemInvite'] | undefined }) {
-  const [inviteLink, setInviteLink] = useState('');
+function LoginView({ onLogin, error }: { readonly onLogin?: PwaUiActions['onLogin'] | undefined;readonly error?:string|undefined }) {
   return <main className="invite-view">
-    <h1>加入家庭健康助理</h1>
-    <p>请粘贴管理员发给你的邀请链接。</p>
-    <label htmlFor="invite-link">邀请链接</label>
-    <input id="invite-link" value={inviteLink} onChange={(event) => setInviteLink(event.target.value)} />
-    <button type="button" disabled={inviteLink.trim().length === 0} onClick={() => { void onRedeemInvite?.(inviteLink.trim()); }}>开始使用</button>
+    <h1>登录家庭健康助理</h1>
+    <form onSubmit={event=>{event.preventDefault();const data=new FormData(event.currentTarget);void onLogin?.(String(data.get('username')??''),String(data.get('password')??''));}}>
+      <label htmlFor="username">用户名</label><input id="username" name="username" autoComplete="username" required />
+      <label htmlFor="password">密码</label><input id="password" name="password" type="password" autoComplete="current-password" required />
+      <button type="submit">登录</button>
+    </form>
+    {error?<p role="alert">{error}</p>:null}
   </main>;
 }
 
 function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly actions?: PwaUiActions | undefined }) {
   const [showTodos, setShowTodos] = useState(false);
   const [optimisticMessages, setOptimisticMessages] = useState<readonly ChatMessage[]>([]);
-  if (model.session.kind === 'invalid') return <main className="invite-view"><h1>登录已失效</h1><p role="alert">请联系管理员重新邀请。</p></main>;
+  if (model.session.kind === 'invalid') return <LoginView onLogin={actions?.onLogin} error="登录已失效，请重新登录。"/>;
   const member = model.session.kind === 'active' ? model.session : undefined;
-  if (member === undefined) return <InviteView onRedeemInvite={actions?.onRedeemInvite} />;
+  if (member === undefined) return <LoginView onLogin={actions?.onLogin} error={model.actionError}/>;
   const offline = member.connection === 'offline';
   const messages = [...model.messages, ...optimisticMessages];
   const submit = (text: string): boolean => {
@@ -68,6 +69,7 @@ function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly act
         {model.notification?.status === 'enabled' ? <p role="status">通知已开启</p> : null}
         {model.notification?.status === 'denied' ? <p role="status">通知权限已关闭，可在浏览器设置中重新开启</p> : null}
         <button type="button" aria-expanded={showTodos} onClick={() => setShowTodos((value) => !value)}>今日待办，{todoCount} 项</button>
+        <button type="button" onClick={()=>{void actions?.onLogout?.();}}>退出登录</button>
       </div>
     </header>
     {offline ? <p className="offline-notice" role="status">当前离线，消息尚未发送</p> : null}

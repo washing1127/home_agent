@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { createDatabase, newDatabaseId, type Database } from '@home-health/infrastructure';
-import { closeTestDatabase, createFictionalHousehold, createTestDatabase, migrateTestDatabase, resetTestDatabase, type TestDatabaseContext } from '@home-health/test-support';
-import { buildServer, hashInvitationToken } from '../../src';
+import { closeTestDatabase, createFictionalHousehold, createTestSession, createTestDatabase, migrateTestDatabase, resetTestDatabase, type TestDatabaseContext } from '@home-health/test-support';
+import { buildServer } from '../../src';
 
 let context: TestDatabaseContext;
 let database: Database;
@@ -17,22 +17,15 @@ afterAll(async()=>{ await database.close(); await resetTestDatabase(context); aw
 
 async function login(eventWakeups=database.memberEventWakeups,eventStore=database.memberEvents,overrides:Record<string,unknown>={}) {
   const { household, operator } = await createFictionalHousehold(database);
-  const token=`fictional-sse-${newDatabaseId()}`;
-  await database.repositories.invitations.create(household.id,{memberId:operator.id,tokenHash:hashInvitationToken(token),expiresAt:new Date('2099-01-01'),usedAt:null,revokedAt:null,createdByMemberId:operator.id});
+  const session=await createTestSession(database,household.id,operator.id,'SSE设备');
   const app=buildServer({...baseOptions(),eventWakeups,eventStore,...overrides}); await app.listen({host:'127.0.0.1',port:0});
   const address=app.server.address(); if(!address||typeof address==='string')throw new Error('missing address');
   const root=`http://127.0.0.1:${address.port}`;
-  const redeemed=await fetch(`${root}/api/v1/invitations/${token}/redeem`,{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({schemaVersion:1,deviceLabel:'SSE设备'})});
-  const cookie=redeemed.headers.get('set-cookie')!.split(';')[0]!;
-  await redeemed.json();
-  return {app,root,cookie,household,operator};
+  return {app,root,cookie:session.cookie,household,operator};
 }
 
 async function addDevice(fixture:Awaited<ReturnType<typeof login>>,label:string){
-  const token=`fictional-sse-${newDatabaseId()}`;
-  await database.repositories.invitations.create(fixture.household.id,{memberId:fixture.operator.id,tokenHash:hashInvitationToken(token),expiresAt:new Date('2099-01-01'),usedAt:null,revokedAt:null,createdByMemberId:fixture.operator.id});
-  const redeemed=await fetch(`${fixture.root}/api/v1/invitations/${token}/redeem`,{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({schemaVersion:1,deviceLabel:label})});
-  expect(redeemed.status).toBe(200);return redeemed.headers.get('set-cookie')!.split(';')[0]!;
+  return (await createTestSession(database,fixture.household.id,fixture.operator.id,label)).cookie;
 }
 
 async function readUntil(response:Response,match:(text:string)=>boolean,timeout=1500){
