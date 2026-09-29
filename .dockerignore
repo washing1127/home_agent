@@ -19,6 +19,7 @@
 !deploy/
 !deploy/docker/
 !deploy/docker/Dockerfile
+!deploy/docker/entrypoint.sh
 **/node_modules
 **/dist
 **/coverage

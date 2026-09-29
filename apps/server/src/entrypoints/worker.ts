@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { Type } from '@sinclair/typebox';
-import { createDatabase, createPgBossTaskQueue, FakeModelProvider, FakeProgram, LocalObjectStorage, CliAttachmentMediaTools, type Database } from '@home-health/infrastructure';
-import { MaintenancePeriodPayloadSchema, TaskDispatcher, TaskService, createTaskRegistry, AgentRunCoordinator, AttachmentProcessor, ModelTurnEngine, RetrievalService, DefaultRetrievalStrategy, ContextBudgetStrategy, ProviderRegistry, ProviderRouter, type AgentToolRegistry, type ProviderFileInput, type SummaryTaskService, registerAttachmentTaskHandlers, registerSummaryTaskHandlers } from '@home-health/application';
+import { createDatabase, createInitialCloudProviderRegistrations, createPgBossTaskQueue, FakeModelProvider, FakeProgram, LocalObjectStorage, CliAttachmentMediaTools, type Database } from '@home-health/infrastructure';
+import { MaintenancePeriodPayloadSchema, TaskDispatcher, TaskService, createTaskRegistry, AgentRunCoordinator, AttachmentProcessor, ModelTurnEngine, RetrievalService, DefaultRetrievalStrategy, ContextBudgetStrategy, ProviderRegistry, ProviderRouter, RoutedAttachmentContentProviders, RoutedSummaryModel, SummaryApplicationService, type AgentToolRegistry, type ProviderFileInput, type SummaryTaskService, registerAttachmentTaskHandlers, registerSummaryTaskHandlers } from '@home-health/application';
 import { registerAgentRunHandler } from '../modules/agent/agent-run-handler';
 import { publishPendingTasks } from '../modules/maintenance/publish-pending';
 import { reconcileTasks } from '../modules/maintenance/reconcile-tasks';
@@ -10,6 +10,8 @@ import { createOperationalLogger } from '../bootstrap/logging';
 import { operationalMetrics } from '../bootstrap/metrics';
 import { assertWorkerAllowed } from '../bootstrap/isolated-runtime';
 import { loadApplicationConfig, resolveModelInputTokenBudget } from '../bootstrap/config';
+import { FileEnvironmentSecretResolver } from '../bootstrap/secrets';
+import type { ApplicationConfig } from '../../../../config/schema/application.schema';
 const logger=createOperationalLogger({service:'worker',version:process.env.npm_package_version??'0.0.0'});
 
 export async function stopWorkerRuntime(input:{stopConsumers:readonly (()=>Promise<void>)[];shutdown:AbortController;active:ReadonlySet<Promise<unknown>>;stopQueue:()=>Promise<void>;closeDatabase:()=>Promise<void>},activeWaitMs=3_000){
@@ -29,6 +31,23 @@ export async function loadConfiguredWorkerFeatures(env:Readonly<Record<string,st
  const loaded=await importer(specifier) as ProductionProviderModule,result:Pick<WorkerOptions,'tts'>={};
  if(loaded.createTtsSynthesizer){const provider=await loaded.createTtsSynthesizer(database) as Partial<TtsSynthesizer>;if(typeof provider?.synthesize!=='function')throw new Error('Configured provider module returned an incompatible provider');result.tts={provider:provider as TtsSynthesizer};}
  return result;
+}
+
+export async function createProductionWorkerOptions(config:ApplicationConfig,database:Database,paths:{secretsRoot:string;attachmentRoot:string}):Promise<WorkerOptions>{
+ const secretFiles:Record<string,{kind:'file';relativePath:string}>={};
+ for(const instance of config.providers){for(const logicalName of Object.values(instance.secretRefs)){const relativePath=logicalName==='provider.deepseek.api_key'?'deepseek_api_key':logicalName==='provider.siliconflow.api_key'?'siliconflow_api_key':undefined;if(!relativePath)throw new Error(`Unsupported production Provider Secret '${logicalName}'`);secretFiles[logicalName]={kind:'file',relativePath};}}
+ const secrets=new FileEnvironmentSecretResolver({controlledRoot:paths.secretsRoot,sources:secretFiles});
+ const registrations=createInitialCloudProviderRegistrations().filter(item=>item.providerType!=='notification');
+ const registry=await ProviderRegistry.build({registrations,instances:config.providers,routes:config.routes,secrets,snapshotId:'production'});
+ const router=new ProviderRouter({registry,audit:database.providerCallAudit});
+ const ttsRoute=config.routes.text_to_speech,ttsProvider=ttsRoute?registry.get(ttsRoute.preferred)?.provider as Partial<TtsSynthesizer>|undefined:undefined;
+ if(!ttsProvider||typeof ttsProvider.synthesize!=='function')throw new Error('Production text-to-speech Provider is unavailable');
+ return{
+  agent:{createRouter:async()=>router,inputTokenBudget:resolveModelInputTokenBudget(config)},
+  attachment:{createProcessor:()=>new AttachmentProcessor(database.attachmentProcessing,new LocalObjectStorage(paths.attachmentRoot),new CliAttachmentMediaTools(),new RoutedAttachmentContentProviders(router,registry.snapshotId),{purpose:'production-attachment',processorVersion:'1',providerInstance:'routed',serviceVersion:registry.snapshotId,requestSchemaVersion:1,parameters:{}})},
+  summary:{createService:()=>new SummaryApplicationService(database.summaries,new RoutedSummaryModel(router,registry.snapshotId,'production-v1'))},
+  tts:{provider:ttsProvider as TtsSynthesizer},
+ };
 }
 
 export function developmentAgentOptions(): Pick<WorkerOptions,'agent'> {
@@ -85,4 +104,4 @@ export async function startWorker(databaseUrl:string, options: WorkerOptions = {
  operationalMetrics.setWorkerUp(true);logger.info({status:'started'},'event');
  return {agentEnabled:!!options.agent,attachmentEnabled:!!options.attachment,summaryEnabled:!!options.summary,remindersEnabled:false,pushEnabled:false,ttsEnabled:!!options.tts,async stop(){if(stopping)return;stopping=true;clearInterval(fastMaintenance);operationalMetrics.setWorkerUp(false);logger.info({status:'stopped'},'event');await stopWorkerRuntime({stopConsumers:[stopWork,stopTick,...(stopAgent?[stopAgent]:[]),...(stopAttachment?[stopAttachment]:[]),...(stopSummary?[stopSummary]:[]),...(stopMedia?[stopMedia]:[])],shutdown,active,stopQueue:()=>queue.stop(),closeDatabase:()=>database.close()});}};
 }
-if(process.env.NODE_ENV!=='test'){const path=process.env.DATABASE_URL_FILE??'/run/secrets/database_url';void Promise.resolve().then(()=>assertWorkerAllowed(process.env)).then(()=>Promise.all([readFile(path,'utf8'),loadApplicationConfig(process.env.HOME_HEALTH_CONFIG_FILE??'/app/config/application.json')])).then(async ([value,applicationConfig])=>{const databaseUrl=value.trim(),database=createDatabase(databaseUrl);try{const configured=await loadConfiguredWorkerFeatures(process.env,database),options:WorkerOptions=process.env.NODE_ENV==='development'?{...developmentWorkerOptions(process.env.HOME_HEALTH_ATTACHMENT_ROOT),...configured}:configured;if(options.agent)options.agent.inputTokenBudget=resolveModelInputTokenBudget(applicationConfig);return await startWorker(databaseUrl,options,database);}catch(error){await database.close();throw error;}}).then(worker=>{for(const signal of ['SIGINT','SIGTERM'] as const)process.once(signal,()=>void worker.stop());}).catch(()=>{process.exitCode=1;});}
+if(process.env.NODE_ENV!=='test'){const path=process.env.DATABASE_URL_FILE??'/run/secrets/database_url';void Promise.resolve().then(()=>assertWorkerAllowed(process.env)).then(()=>Promise.all([readFile(path,'utf8'),loadApplicationConfig(process.env.HOME_HEALTH_CONFIG_FILE??'/app/config/application.json')])).then(async ([value,applicationConfig])=>{const databaseUrl=value.trim(),database=createDatabase(databaseUrl);try{const configured=await loadConfiguredWorkerFeatures(process.env,database),options:WorkerOptions=process.env.NODE_ENV==='development'?{...developmentWorkerOptions(process.env.HOME_HEALTH_ATTACHMENT_ROOT),...configured}:{...await createProductionWorkerOptions(applicationConfig,database,{secretsRoot:process.env.HOME_HEALTH_SECRETS_ROOT??'/run/secrets',attachmentRoot:process.env.HOME_HEALTH_ATTACHMENT_ROOT??'/app/data/attachments'}),...configured};return await startWorker(databaseUrl,options,database);}catch(error){await database.close();throw error;}}).then(worker=>{for(const signal of ['SIGINT','SIGTERM'] as const)process.once(signal,()=>void worker.stop());}).catch(()=>{process.exitCode=1;});}

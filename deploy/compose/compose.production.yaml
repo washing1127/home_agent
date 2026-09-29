@@ -1,0 +1,8 @@
+services:
+  web:
+    restart: unless-stopped
+    ports: ["127.0.0.1:${HOME_HEALTH_WEB_PORT:-3000}:3000"]
+  worker:
+    restart: unless-stopped
+  postgres:
+    restart: unless-stopped

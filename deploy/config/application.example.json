@@ -1,0 +1,261 @@
+{
+  "schemaVersion": 1,
+  "householdTimezone": "Asia/Shanghai",
+  "databaseUrlSecretRef": "database.connection.url",
+  "agent": {
+    "inputTokenBudget": 256000
+  },
+  "attachments": {
+    "storageRoot": "/app/data/attachments",
+    "maxBytes": 26214400,
+    "uploadRateLimitPerMinute": 30,
+    "messageRateLimitPerMinute": 60,
+    "allowedMediaTypes": [
+      "audio/webm",
+      "audio/mp4",
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+      "application/pdf"
+    ]
+  },
+  "httpAuth": {
+    "allowedOrigins": [
+      "https://health.example.invalid"
+    ],
+    "sessionTtlSeconds": 7776000,
+    "rotationWindowSeconds": 604800,
+    "rotationOverlapSeconds": 300,
+    "lastSeenThrottleSeconds": 300,
+    "previewRateLimitPerMinute": 30,
+    "redeemRateLimitPerMinute": 10,
+    "sseMaxConnectionsPerSession": 2,
+    "sseHeartbeatSeconds": 15,
+    "ssePollSeconds": 2,
+    "sseSessionRevalidateSeconds": 10,
+    "rotationSecretRef": "auth.rotation.secret"
+  },
+  "providers": [
+    {
+      "instanceName": "deepseek-primary",
+      "providerType": "model",
+      "adapterName": "deepseek",
+      "enabled": true,
+      "endpoint": "https://api.deepseek.com",
+      "serviceOrModel": "deepseek-chat",
+      "secretRefs": {
+        "credential": "provider.deepseek.api_key"
+      },
+      "capabilities": {
+        "supportsAbort": true,
+        "supportsProviderIdempotency": false,
+        "supportsResultLookup": false,
+        "reportsUsage": true,
+        "reportsCost": false,
+        "supportsNativeJsonSchema": false,
+        "supportsTextStreaming": false,
+        "supportsImages": false
+      },
+      "limits": {
+        "maxInputTokens": 64000,
+        "maxOutputTokens": 8192
+      }
+    },
+    {
+      "instanceName": "deepseek-vision",
+      "providerType": "vision",
+      "adapterName": "deepseek-vision",
+      "enabled": true,
+      "endpoint": "https://api.deepseek.com",
+      "serviceOrModel": "deepseek-flash",
+      "secretRefs": {
+        "credential": "provider.deepseek.api_key"
+      },
+      "capabilities": {
+        "supportsAbort": true,
+        "supportsProviderIdempotency": false,
+        "supportsResultLookup": false,
+        "reportsUsage": true,
+        "reportsCost": false,
+        "supportsImages": true,
+        "supportsPdf": false
+      },
+      "limits": {
+        "maxRequestBytes": 50331648,
+        "maxImageBytes": 33554432,
+        "maxImagesPerRequest": 1
+      }
+    },
+    {
+      "instanceName": "deepseek-pdf-pages",
+      "providerType": "document",
+      "adapterName": "deepseek-pdf-pages",
+      "enabled": true,
+      "endpoint": "https://api.deepseek.com",
+      "serviceOrModel": "deepseek-flash",
+      "secretRefs": {
+        "credential": "provider.deepseek.api_key"
+      },
+      "capabilities": {
+        "supportsAbort": true,
+        "supportsProviderIdempotency": false,
+        "supportsResultLookup": false,
+        "reportsUsage": true,
+        "reportsCost": false,
+        "supportsTextLocations": true,
+        "supportsStructuredExtraction": false
+      },
+      "limits": {
+        "maxImageBytes": 33554432,
+        "maxPages": 100
+      }
+    },
+    {
+      "instanceName": "siliconflow-asr-primary",
+      "providerType": "speech_to_text",
+      "adapterName": "siliconflow-asr",
+      "enabled": true,
+      "endpoint": "https://api.siliconflow.cn",
+      "serviceOrModel": "XingChenAGI/XingChenASR-V3.2-Ultra",
+      "secretRefs": {
+        "credential": "provider.siliconflow.api_key"
+      },
+      "capabilities": {
+        "supportsAbort": true,
+        "supportsProviderIdempotency": false,
+        "supportsResultLookup": false,
+        "reportsUsage": true,
+        "reportsCost": false,
+        "supportsSegmentTimestamps": false,
+        "supportsSpeakerDiarization": false,
+        "supportsDialectHints": false
+      },
+      "limits": {
+        "maxAudioBytes": 26214400,
+        "maxAudioSeconds": 1800
+      }
+    },
+    {
+      "instanceName": "siliconflow-asr-backup",
+      "providerType": "speech_to_text",
+      "adapterName": "siliconflow-asr",
+      "enabled": true,
+      "endpoint": "https://api.siliconflow.cn",
+      "serviceOrModel": "FunAudioLLM/SenseVoiceSmall",
+      "secretRefs": {
+        "credential": "provider.siliconflow.api_key"
+      },
+      "capabilities": {
+        "supportsAbort": true,
+        "supportsProviderIdempotency": false,
+        "supportsResultLookup": false,
+        "reportsUsage": true,
+        "reportsCost": false,
+        "supportsSegmentTimestamps": false,
+        "supportsSpeakerDiarization": false,
+        "supportsDialectHints": false
+      },
+      "limits": {
+        "maxAudioBytes": 26214400,
+        "maxAudioSeconds": 1800
+      }
+    },
+    {
+      "instanceName": "siliconflow-tts",
+      "providerType": "text_to_speech",
+      "adapterName": "siliconflow-tts",
+      "enabled": true,
+      "endpoint": "https://api.siliconflow.cn",
+      "serviceOrModel": "FunAudioLLM/CosyVoice2-0.5B",
+      "secretRefs": {
+        "credential": "provider.siliconflow.api_key"
+      },
+      "capabilities": {
+        "supportsAbort": true,
+        "supportsProviderIdempotency": false,
+        "supportsResultLookup": false,
+        "reportsUsage": false,
+        "reportsCost": false,
+        "supportsAudioStreaming": false
+      },
+      "limits": {
+        "maxCharacters": 4096,
+        "maxAudioBytes": 16777216
+      }
+    }
+  ],
+  "routes": {
+    "model": {
+      "preferred": "deepseek-primary",
+      "fallbacks": [],
+      "retry": {
+        "maxAttemptsPerProvider": 2,
+        "baseDelayMs": 500,
+        "maxDelayMs": 5000
+      },
+      "circuit": {
+        "failureThreshold": 3,
+        "cooldownMs": 30000,
+        "probeLimit": 1
+      }
+    },
+    "vision": {
+      "preferred": "deepseek-vision",
+      "fallbacks": [],
+      "retry": {
+        "maxAttemptsPerProvider": 2,
+        "baseDelayMs": 500,
+        "maxDelayMs": 5000
+      },
+      "circuit": {
+        "failureThreshold": 3,
+        "cooldownMs": 30000,
+        "probeLimit": 1
+      }
+    },
+    "document": {
+      "preferred": "deepseek-pdf-pages",
+      "fallbacks": [],
+      "retry": {
+        "maxAttemptsPerProvider": 2,
+        "baseDelayMs": 500,
+        "maxDelayMs": 5000
+      },
+      "circuit": {
+        "failureThreshold": 3,
+        "cooldownMs": 30000,
+        "probeLimit": 1
+      }
+    },
+    "speech_to_text": {
+      "preferred": "siliconflow-asr-primary",
+      "fallbacks": [
+        "siliconflow-asr-backup"
+      ],
+      "retry": {
+        "maxAttemptsPerProvider": 2,
+        "baseDelayMs": 500,
+        "maxDelayMs": 5000
+      },
+      "circuit": {
+        "failureThreshold": 3,
+        "cooldownMs": 30000,
+        "probeLimit": 1
+      }
+    },
+    "text_to_speech": {
+      "preferred": "siliconflow-tts",
+      "fallbacks": [],
+      "retry": {
+        "maxAttemptsPerProvider": 2,
+        "baseDelayMs": 500,
+        "maxDelayMs": 5000
+      },
+      "circuit": {
+        "failureThreshold": 3,
+        "cooldownMs": 30000,
+        "probeLimit": 1
+      }
+    }
+  }
+}

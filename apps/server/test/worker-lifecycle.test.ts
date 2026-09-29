@@ -1,5 +1,10 @@
+import {mkdtemp,readFile,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {expect,test,vi} from 'vitest';
-import {developmentWorkerOptions, loadConfiguredWorkerFeatures, stopWorkerRuntime} from '../src/entrypoints/worker';
+import {parseApplicationConfig} from '../src';
+import {buildServer} from '../src';
+import {createProductionWorkerOptions,developmentWorkerOptions, loadConfiguredWorkerFeatures, stopWorkerRuntime} from '../src/entrypoints/worker';
 
 test('worker stop aborts an active handler immediately and remains bounded',async()=>{const shutdown=new AbortController(),stopQueue=vi.fn(async()=>{}),closeDatabase=vi.fn(async()=>{});let aborted=false;const active=new Promise<void>(resolve=>shutdown.signal.addEventListener('abort',()=>{aborted=true;resolve();},{once:true}));const started=Date.now();await stopWorkerRuntime({stopConsumers:[async()=>{await new Promise(resolve=>setTimeout(resolve,10));}],shutdown,active:new Set([active]),stopQueue,closeDatabase},50);expect(aborted).toBe(true);expect(Date.now()-started).toBeLessThan(200);expect(stopQueue).toHaveBeenCalledOnce();expect(closeDatabase).toHaveBeenCalledOnce();});
 
@@ -20,4 +25,27 @@ test('development worker enables fake agent, attachment and playable TTS consume
  const speech=await options.tts!.provider.synthesize({text:'虚构验收回复',voice:'default',format:'audio/mpeg'},{signal:new AbortController().signal,taskRecordId:'fictional-task'});
  expect(speech.mimeType).toBe('audio/wav');
  expect(Buffer.from(speech.audio.subarray(0,4)).toString('ascii')).toBe('RIFF');
+});
+
+test('reviewed production config assembles agent, attachment, summary and TTS consumers from file secrets',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'home-health-production-options-'));
+ await Promise.all([writeFile(join(root,'deepseek_api_key'),'fictional-deepseek-key\n'),writeFile(join(root,'siliconflow_api_key'),'fictional-siliconflow-key\n')]);
+ const config=parseApplicationConfig(await readFile('deploy/config/application.example.json','utf8'));
+ const database={providerCallAudit:{},attachmentProcessing:{},summaries:{}} as never;
+ const options=await createProductionWorkerOptions(config,database,{secretsRoot:root,attachmentRoot:'/tmp/fictional-production-attachments'});
+ expect(options.agent).toBeDefined();
+ expect(options.attachment).toBeDefined();
+ expect(options.summary).toBeDefined();
+ expect(options.tts?.provider).toMatchObject({synthesize:expect.any(Function)});
+ await expect(options.agent!.createRouter(database)).resolves.toBeDefined();
+});
+
+test('reverse proxy headers are trusted only from configured proxy addresses',async()=>{
+ const app=buildServer(undefined,{trustedProxyAddresses:['127.0.0.1']});
+ app.get('/test-ip',request=>({ip:request.ip}));
+ const trusted=await app.inject({method:'GET',url:'/test-ip',remoteAddress:'127.0.0.1',headers:{'x-forwarded-for':'198.51.100.23'}});
+ const untrusted=await app.inject({method:'GET',url:'/test-ip',remoteAddress:'192.0.2.8',headers:{'x-forwarded-for':'198.51.100.23'}});
+ expect(trusted.json()).toEqual({ip:'198.51.100.23'});
+ expect(untrusted.json()).toEqual({ip:'192.0.2.8'});
+ await app.close();
 });

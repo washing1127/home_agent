@@ -1,0 +1,30 @@
+schemaVersion: 1
+householdTimezone: Asia/Shanghai
+databaseUrlSecretRef: database.connection.url
+agent:
+  inputTokenBudget: 256000
+attachments:
+  storageRoot: /app/data/attachments
+  maxBytes: 26214400
+  uploadRateLimitPerMinute: 30
+  messageRateLimitPerMinute: 60
+  allowedMediaTypes: [audio/webm, audio/mp4, image/jpeg, image/png, image/webp, application/pdf]
+httpAuth:
+  allowedOrigins: [https://health.example.invalid]
+  sessionTtlSeconds: 7776000
+  rotationWindowSeconds: 604800
+  rotationOverlapSeconds: 300
+  lastSeenThrottleSeconds: 300
+  previewRateLimitPerMinute: 30
+  redeemRateLimitPerMinute: 10
+  sseMaxConnectionsPerSession: 2
+  sseHeartbeatSeconds: 15
+  ssePollSeconds: 2
+  sseSessionRevalidateSeconds: 10
+  rotationSecretRef: auth.rotation.secret
+
+# This short YAML is a review aid. Copy deploy/config/application.example.json
+# to /etc/home-health-agent/config/application.json for the exact runtime shape,
+# then review its DeepSeek/SiliconFlow instances without adding secret values.
+providers: []
+routes: {}

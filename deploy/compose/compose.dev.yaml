@@ -8,6 +8,8 @@ x-logging: &logging
     max-file: "3"
 x-app: &app
   image: ${HOME_HEALTH_IMAGE:-home-health-agent:dev}
+  environment:
+    NODE_ENV: development
   user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
   read_only: true
   init: true

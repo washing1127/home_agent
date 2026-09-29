@@ -18,7 +18,9 @@ RUN printf '{"type":"module"}\n' > package.json
 RUN printf '#!/bin/sh\nexec node /app/dist/server/admin.js "$@"\n' > /usr/local/bin/home-health-admin && chmod 0755 /usr/local/bin/home-health-admin
 COPY --from=build --chown=node:node /workspace/dist/server ./dist/server
 COPY --from=build --chown=node:node /workspace/apps/pwa/dist ./public
+COPY --chmod=0755 deploy/docker/entrypoint.sh /usr/local/bin/home-health-entrypoint
 USER node
 EXPOSE 3000
 STOPSIGNAL SIGTERM
+ENTRYPOINT ["/usr/local/bin/home-health-entrypoint"]
 CMD ["node", "dist/server/web.js"]

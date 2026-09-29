@@ -1,0 +1,22 @@
+[Unit]
+Description=Home Health encrypted backup
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=home-health-backup
+Group=home-health-backup
+WorkingDirectory=/opt/home-health-agent
+EnvironmentFile=/etc/home-health-agent/backup.env
+Environment=RESTIC_PASSWORD_FILE=/etc/home-health-agent/secrets/restic_password
+ExecStart=/usr/bin/flock --nonblock /run/lock/home-health-backup.lock /opt/home-health-agent/deploy/systemd/home-health-backup.sh
+TimeoutStartSec=6h
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/home-health-agent/backup-staging

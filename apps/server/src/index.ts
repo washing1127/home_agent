@@ -26,9 +26,10 @@ export {
 } from './bootstrap/secrets';
 
 export type ServerAuthOptions={authStore:AuthStore;rotationSecret:string;allowedOrigins:readonly string[];sessionTtlSeconds:number;rotationWindowSeconds:number;rotationOverlapSeconds:number;lastSeenThrottleSeconds?:number;previewRateLimitPerMinute:number;redeemRateLimitPerMinute:number;loginRateLimitPerMinute?:number;environment?:'development'|'test'|'staging'|'production';attachmentStore?:AttachmentStore;objectStorage?:ObjectStorage;messageStore?:ReliableMessageStore;queryStore?:QueryStore;eventStore?:MemberEventStore;eventWakeups?:MemberEventWakeups;reminderStore?:ReminderSchedulingStore;pushStore?:PushDeliveryStore;pushPublicKey?:string;ttsStore?:TtsStore;confirmationStore?:ConfirmationHttpStore;sseHeartbeatMs?:number;ssePollMs?:number;sseSessionRevalidateMs?:number;sseMaxConnectionsPerSession?:number;attachmentMaxBytes?:number;attachmentRateLimitPerMinute?:number;messageRateLimitPerMinute?:number;ttsRateLimitPerMinute?:number};
-export type ServerRuntimeOptions={publicRoot?:string};
+export type ServerRuntimeOptions={publicRoot?:string;trustedProxyAddresses?:readonly string[]};
 export function buildServer(options?: ServerAuthOptions,runtime:ServerRuntimeOptions={}) {
-  const app = Fastify({ logger: false, ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
+  const trustedProxies=new Set(runtime.trustedProxyAddresses??[]);
+  const app = Fastify({ logger: false,trustProxy:(address)=>trustedProxies.has(address), ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
   installHttpSecurity(app);
   if(runtime.publicRoot)void app.register(fastifyStatic,{root:runtime.publicRoot,index:'index.html'});
   app.get('/health', {
