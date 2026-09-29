@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
-import { createDatabase, type Database } from '@home-health/infrastructure';
+import { createDatabase, newDatabaseId, type Database } from '@home-health/infrastructure';
 import { createFictionalHousehold, createTestDatabase, migrateTestDatabase, resetTestDatabase, closeTestDatabase, type TestDatabaseContext } from '@home-health/test-support';
 import { ContextBudgetStrategy, createReliableMessageIngress } from '@home-health/application';
 import { AgentRunCoordinator } from '../../../../packages/application/src/agent/run-coordinator';
@@ -19,6 +19,26 @@ async function setup() {
   return { householdId: household.id, operatorMemberId: operator.id, sessionId: session.id };
 }
 const response = { protocol: MODEL_TURN_PROTOCOL, kind: 'final_response' as const, schemaVersion: 1 as const, message: { text: '虚构测试回复', evidenceRefs: [], receiptRefs: [] } };
+function trusted(run: Awaited<ReturnType<Database['agentRuns']['load']>>): TrustedRunContext {
+  return { ...run, signal: new AbortController().signal, deadlineAt: new Date('2099-01-01'), memberRefs: new Map(), evidenceRefs: new Map(), targetRefs: new Map(), confirmationRefs: new Map(), confirmationActionTypes: new Map(), receipts: run.progress.receipts, allowedTools: new Set(), allowedActions: new Set(), assertCurrent: async () => database.agentRuns.assertCurrent(run) };
+}
+test('历史提醒数据保留但 ContextAssembler 不读取或暴露', async () => {
+  const identity = await setup(), submitted = await createReliableMessageIngress(database.messageStore).submit(identity, { schemaVersion: 1, clientMessageKey: 'daily-reminders', text: '虚构问候' });
+  const reminderId = newDatabaseId(), versionId = newDatabaseId(), instanceId = newDatabaseId(), now = new Date();
+  await context.transaction(async tx => {
+    await tx.query(`INSERT INTO reminders(id,household_id,created_by_member_id,recipient_member_id,content,timezone,scheduled_at,status,current_version_id) VALUES($1,$2,$3,$3,'虚构今日提醒','Asia/Shanghai',$4,'active',$5)`, [reminderId, identity.householdId, identity.operatorMemberId, now, versionId]);
+    await tx.query(`INSERT INTO reminder_versions(id,household_id,reminder_id,version_no,schema_version,content,timezone,scheduled_at,recorded_by_member_id) VALUES($1,$2,$3,1,1,'虚构今日提醒','Asia/Shanghai',$4,$5)`, [versionId, identity.householdId, reminderId, now, identity.operatorMemberId]);
+    await tx.query(`INSERT INTO reminder_instances(id,household_id,reminder_id,reminder_version,scheduled_at,status,trigger_key,triggered_at,delivery_mode) VALUES($1,$2,$3,1,$4,'triggered',$5,$4,'silent')`, [instanceId, identity.householdId, reminderId, now, `daily:${instanceId}`]);
+  });
+  const snapshot = await database.agentRuns.load(identity.householdId, submitted.run.id), run = trusted(snapshot);
+  expect((await context.query<{ count: string }>(`SELECT count(*) FROM reminder_instances WHERE id=$1`, [instanceId])).rows[0]?.count).toBe('1');
+  const assembler = new ContextAssembler(database.agentRuns, new AgentToolRegistry()), request = await assembler.assemble(run);
+  expect('reminders' in request).toBe(false);
+  expect('reminders' in await assembler.assemble(run)).toBe(false);
+  expect('dailyReminders' in (await database.agentRuns.load(identity.householdId, run.runId)).progress).toBe(false);
+  expect((await context.query<{ count: string }>(`SELECT count(*) FROM task_records WHERE task_type LIKE 'notification.%'`)).rows[0]?.count).toBe('0');
+  expect((await context.query<{ count: string }>(`SELECT count(*) FROM push_attempts`)).rows[0]?.count).toBe('0');
+});
 test('PostgreSQL 首次保存并恢复检索上下文时保持临时引用和覆盖统计稳定', async () => {
   const identity = await setup(), ingress = createReliableMessageIngress(database.messageStore);
   const submitted = await ingress.submit(identity, { schemaVersion: 1, clientMessageKey: 'retrieval-resume', text: '查询虚构健康记录' });
@@ -43,19 +63,41 @@ test('PostgreSQL 首次保存并恢复检索上下文时保持临时引用和覆
   expect(run.evidenceRefs.get('retrieval-evidence-1')).toBe(sourceId);
 });
 test('预算接受的递归有界详情可由真实ProgressSchema保存',async()=>{const identity=await setup(),ingress=createReliableMessageIngress(database.messageStore),submitted=await ingress.submit(identity,{schemaVersion:1,clientMessageKey:'bounded-progress',text:'虚构查询'}),run=await database.agentRuns.load(identity.householdId,submitted.run.id),targetId='20000000-0000-7000-8000-000000000101',sourceId='20000000-0000-7000-8000-000000000201';const budget=new ContextBudgetStrategy({maxCandidates:1,maxDetails:1,maxBytes:1_000_000,maxTokens:1_000_000}).allocate([{candidate:{id:targetId,householdId:identity.householdId,kind:'health_event',memberIds:[identity.operatorMemberId],recordedByMemberId:identity.operatorMemberId,confirmationStatus:'effective',householdEvent:false,normalizedText:'虚构',priority:1,currentVersion:1},text:'虚构',evidenceSourceIds:[sourceId],structuredData:{text:'x'.repeat(4001),values:Array.from({length:65},(_,index)=>index)},memberDetails:[{text:'x'.repeat(4001),values:Array.from({length:65},(_,index)=>index)}],sourceEvidence:[{sourceId,location:{text:'x'.repeat(4001),values:Array.from({length:65},(_,index)=>index)}}]}]);const item=budget.items[0]!;await database.agentRuns.saveProgress(run,{receipts:[],retrievalContext:[{kind:'health_event',status:'effective',text:item.text,memberRefs:['member-1'],recordedByMemberRef:'member-1',householdEvent:false,currentVersion:1,details:item.structuredData!,memberDetails:item.memberDetails!,sourceEvidence:item.sourceEvidence!.map(value=>{const record={...(value as Record<string,unknown>)};delete record.sourceId;return{...record,evidenceRef:'retrieval-evidence-1'};}),evidenceRefs:['retrieval-evidence-1'],targetRef:'retrieval-object-1'}],retrievalTargetBindings:{'retrieval-object-1':targetId},retrievalEvidenceBindings:{'retrieval-evidence-1':sourceId},retrievalCoverage:{truncated:budget.truncated,truncationReasons:[...budget.truncationReasons],...budget.coverage}});expect((await database.agentRuns.load(identity.householdId,submitted.run.id)).progress.retrievalCoverage?.truncationReasons).toContain('content_limit');});
-test('PostgreSQL新消息持久推进版本，正在模型调用的旧运行取消且不能保存迟到回复', async () => {
+test('场景30：纠正主体的新消息停止旧回复且新Run实际完成', async () => {
   const identity = await setup(), ingress = createReliableMessageIngress(database.messageStore);
-  const first = await ingress.submit(identity, { schemaVersion: 1, clientMessageKey: 'first', text: '第一条虚构消息' });
+  const first = await ingress.submit(identity, { schemaVersion: 1, clientMessageKey: 'first', text: '记录给虚构成员甲' });
   expect(database.agentRuns, 'Durable Agent Run store must exist').toBeDefined();
-  let aborted = false;
-  const model: ModelEngine = { async invoke(run) { await ingress.submit(identity, { schemaVersion: 1, clientMessageKey: 'second', text: '第二条虚构消息' }); await new Promise(resolve => setTimeout(resolve, 30)); aborted = run.signal.aborted; return response; } };
+  let aborted = false, secondRunId = '', secondMessageId = '';
+  const model: ModelEngine = { async invoke(run) { const second = await ingress.submit(identity, { schemaVersion: 1, clientMessageKey: 'second', text: '纠正：主体是虚构成员乙' }); secondRunId = second.run.id; secondMessageId = second.message.id; await new Promise(resolve => setTimeout(resolve, 30)); aborted = run.signal.aborted; return response; } };
   const coordinator = new AgentRunCoordinator({ store: database.agentRuns, model, pollIntervalMs: 5 });
   expect(await coordinator.execute(identity.householdId, first.run.id)).toEqual({ status: 'superseded' });
   await new Promise(resolve => setTimeout(resolve, 40)); expect(aborted).toBe(true);
-  const messages = (await database.repositories.messages.listIncludingHistory(identity.householdId)).items;
-  expect(messages).toHaveLength(2); expect(messages.every(message => message.role === 'user')).toBe(true);
   const transitions = (await database.repositories.agentRunTransitions.listIncludingHistory(identity.householdId)).items.filter(row => row.runId === first.run.id && row.toStatus === 'superseded');
   expect(transitions).toHaveLength(1);
+  const correctedResponse = { ...response, message: { ...response.message, text: '已按纠正后的虚构成员乙重新处理。' } };
+  const corrected = new AgentRunCoordinator({ store: database.agentRuns, model: { async invoke() { return correctedResponse; } } });
+  expect(await corrected.execute(identity.householdId, secondRunId)).toEqual({ status: 'completed' });
+  const messages = (await database.repositories.messages.listIncludingHistory(identity.householdId)).items;
+  expect(messages.filter(message => message.role === 'user').map(message => message.originalText)).toEqual(['记录给虚构成员甲', '纠正：主体是虚构成员乙']);
+  expect(messages.filter(message => message.role === 'assistant')).toEqual([expect.objectContaining({ replyToMessageId: secondMessageId, originalText: expect.stringContaining('已按纠正后的虚构成员乙重新处理。'), assistantStatus: 'complete' })]);
+});
+test('场景31：连续补充产生新Run并重新综合此前消息', async () => {
+  const identity = await setup(), ingress = createReliableMessageIngress(database.messageStore), captured: string[][] = [];
+  const model: ModelEngine = { async invoke(_run, request) {
+    captured.push(request.messages.map(message => message.text));
+    const text = captured.length === 1 ? '首次综合：虚构早餐。' : '重新综合：虚构早餐，加上刚补充的虚构午餐。';
+    return { ...response, message: { ...response.message, text } };
+  } };
+  const first = await ingress.submit(identity, { schemaVersion: 1, clientMessageKey: 'supplement-first', text: '今天吃了虚构早餐' });
+  expect(await new AgentRunCoordinator({ store: database.agentRuns, model }).execute(identity.householdId, first.run.id)).toEqual({ status: 'completed' });
+  const second = await ingress.submit(identity, { schemaVersion: 1, clientMessageKey: 'supplement-second', text: '补充：中午还吃了虚构午餐' });
+  expect(await new AgentRunCoordinator({ store: database.agentRuns, model }).execute(identity.householdId, second.run.id)).toEqual({ status: 'completed' });
+  expect(captured[0]).toEqual(['今天吃了虚构早餐']);
+  expect(captured[1]).toEqual(expect.arrayContaining(['今天吃了虚构早餐', '补充：中午还吃了虚构午餐']));
+  const assistants = (await database.repositories.messages.listIncludingHistory(identity.householdId)).items.filter(message => message.role === 'assistant');
+  expect(assistants).toHaveLength(2);
+  expect(assistants.at(-1)?.originalText).toContain('重新综合：虚构早餐，加上刚补充的虚构午餐。');
+  expect(assistants.at(-1)?.replyToMessageId).toBe(second.message.id);
 });
 test('最终回复与处理版本在同一数据库事务校验，过期结果不能生效', async () => {
   const identity = await setup(), ingress = createReliableMessageIngress(database.messageStore);

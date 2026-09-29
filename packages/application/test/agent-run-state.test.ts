@@ -1,4 +1,10 @@
 import { expect, test } from 'vitest';
+import { mentionsOperationStatus } from '../src/agent/reply-renderer';
+
+test('查询建议中的已有记录与建议保留不被误判为刚执行的写操作',()=>{
+  expect(mentionsOperationStatus('清单包含血脂检查；结合已有的血脂偏高记录，建议保留该项。')).toBe(false);
+  expect(mentionsOperationStatus('综合今天已确认的记录：睡眠 6 小时、体重 62 公斤、早餐为虚构粥。')).toBe(false);
+});
 
 // A missing implementation is reported as an assertion failure, not an import error.
 test('阶段8提供执行状态机并拒绝终止状态重新进入模型调用', async () => {
@@ -34,6 +40,7 @@ test('动作产生真实回执后独立调用最终回复，重复任务不重�
   await agent.execute(IDS.household, IDS.run);
   expect(purposes).toHaveLength(2); expect(store.responses).toHaveLength(1);
 }, 15_000);
+test('v1 不读取或暴露历史提醒上下文',async()=>{const {ContextAssembler}=await import('../src/agent/context-assembler');const {AgentToolRegistry}=await import('../src/tools/registry');const {runContext}=await import('./support/agent');const store=new FakeAgentStore();let calls=0;(store as FakeAgentStore&{dailyReminders:()=>Promise<unknown[]>}).dailyReminders=async()=>{calls++;return[{instanceId:'reminder-instance-1'}];};const run=runContext();(run.progress as typeof run.progress&{dailyReminders:unknown[]}).dailyReminders=[{instanceId:'legacy'}];const request=await new ContextAssembler(store,new AgentToolRegistry()).assemble(run);expect('reminders' in request).toBe(false);expect(request.availableActions.some(action=>action.name.startsWith('reminder.'))).toBe(false);expect(calls).toBe(0);});
 test.each(['throw', 'missing_receipt', 'false_success'] as const)('最终回复失败 %s 时按真实回执回退且不重执行已提交动作', async failure => {
   const store = new FakeAgentStore(); let decisions = 0;
   const model: ModelEngine = { async invoke(_run, request) {

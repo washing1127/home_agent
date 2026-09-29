@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@home-health/contracts": "workspace:*",
+    "@sinclair/typebox": "^0.34.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-router-dom": "^7.9.0"

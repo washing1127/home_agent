@@ -7,6 +7,21 @@ const ResultSchema = StrictObject({ value: Type.String() });
 const success = (data: unknown) => ({ ok: true, data, requestId: 'request-1', serverTime: '2026-09-20T00:00:00Z' });
 
 describe('ApiClient', () => {
+  test('bounds connectivity probes so a stalled network is reported unreachable', async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn<FetchLike>((_input, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
+    }));
+    const client = new ApiClient({ fetch });
+    try {
+      const reachable = client.isReachable(undefined, 100);
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(reachable).resolves.toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('uses network-only same-origin requests for API reads', async () => {
     const fetch = vi.fn<FetchLike>(async () => new Response(JSON.stringify(success({ value: 'fresh' })), { status: 200, headers: { 'content-type': 'application/json' } }));
     const client = new ApiClient({ fetch });
@@ -43,5 +58,19 @@ describe('ApiClient', () => {
     const client = new ApiClient({ fetch });
 
     await expect(client.get('/api/v1/example', ResultSchema)).rejects.toMatchObject({ code: 'INVALID_API_RESPONSE', category: 'protocol' } satisfies Partial<SafeError>);
+  });
+
+  test('validates API responses when CSP blocks dynamic JavaScript compilation', async () => {
+    const OriginalFunction = globalThis.Function;
+    vi.stubGlobal('Function', function blockedDynamicCompilation() {
+      throw new EvalError('unsafe-eval blocked by CSP');
+    });
+    const fetch = vi.fn<FetchLike>(async () => new Response(JSON.stringify(success({ value: 'safe' })), { status: 200, headers: { 'content-type': 'application/json' } }));
+    const client = new ApiClient({ fetch });
+    try {
+      await expect(client.get('/api/v1/csp-safe', StrictObject({ value: Type.Literal('safe') }))).resolves.toEqual({ value: 'safe' });
+    } finally {
+      vi.stubGlobal('Function', OriginalFunction);
+    }
   });
 });

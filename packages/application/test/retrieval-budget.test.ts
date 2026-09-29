@@ -8,7 +8,7 @@ import { IDS } from './support/fake-unit-of-work';
 
 const candidate = (overrides: Partial<RetrievalCandidate> = {}): RetrievalCandidate => ({
   id: '10000000-0000-7000-8000-000000000010', householdId: IDS.household, kind: 'health_event', memberIds: [IDS.child], recordedByMemberId: IDS.actor,
-  occurredAt: '2026-09-17T08:00:00.000Z', category: 'measurement', confirmationStatus: 'effective',
+  occurredAt: '2026-09-17T08:00:00.000Z', category: 'measurement', eventState: 'occurred', confirmationStatus: 'effective',
   householdEvent: false, normalizedText: '体温 38.5 度', priority: 80, ...overrides,
   currentVersion: 1,
 });
@@ -18,8 +18,9 @@ test('中文当前问题规划可信目标成员、时间、类别和主题词�
   expect(plan.targetMemberIds).toEqual([IDS.child]); expect(plan.categories).toEqual(['measurement']); expect(plan.queryText).toBe('体温'); expect(plan.from).toBeDefined(); expect(plan.to).toBeDefined();
 });
 test.each([['血压','血压'],['体重','体重'],['腹泻','腹泻']])('规划器保留实际指标/症状 %s',(_label,term)=>{const plan=new RetrievalPlanner().plan({householdId:IDS.household,actorMemberId:IDS.actor,queryText:`我最近${term}怎么样`,members:[{id:IDS.actor,label:'自己'}],now:new Date('2026-09-18T12:00:00+08:00')});expect(plan.queryText).toBe(term);});
-test('症状关联问题同时检索近期症状、睡眠、饮食和日常健康，但不表述为因果',()=>{const plan=new RetrievalPlanner().plan({householdId:IDS.household,actorMemberId:IDS.actor,queryText:'我最近头疼，和睡眠有关系吗？',members:[{id:IDS.actor,label:'自己'}],now:new Date('2026-09-18T12:00:00+08:00')});expect(plan.categories).toEqual(['symptom','sleep','diet','daily_health']);expect(plan.from).toBeDefined();expect(plan.to).toBeDefined();});
-test('体检建议同时检索医疗、测量和症状历史',()=>{const plan=new RetrievalPlanner().plan({householdId:IDS.household,actorMemberId:IDS.actor,queryText:'根据历史推荐这次体检项目',members:[{id:IDS.actor,label:'自己'}],now:new Date('2026-09-18T12:00:00+08:00')});expect(plan.categories).toEqual(['medical','measurement','symptom']);});
+test('症状关联问题同时检索近期症状、睡眠、饮食和日常健康，但只对症状类别强制关键词',()=>{const plan=new RetrievalPlanner().plan({householdId:IDS.household,actorMemberId:IDS.actor,queryText:'我最近头疼，和睡眠有关系吗？',members:[{id:IDS.actor,label:'自己'}],now:new Date('2026-09-18T12:00:00+08:00')});expect(plan.categories).toEqual(['symptom','sleep','diet','daily_health']);expect(plan.keywordCategories).toEqual(['symptom']);expect(plan.from).toBeDefined();expect(plan.to).toBeDefined();});
+test('体检建议同时检索医疗、测量、症状和结构化体检指标历史',()=>{const plan=new RetrievalPlanner().plan({householdId:IDS.household,actorMemberId:IDS.actor,queryText:'根据历史推荐这次体检项目',members:[{id:IDS.actor,label:'自己'}],now:new Date('2026-09-18T12:00:00+08:00')});expect(plan.categories).toEqual(['medical','measurement','symptom','examination']);});
+test('一句多类别综合问题同时规划睡眠、测量和饮食且不以单个主题词排除其他类别',()=>{const plan=new RetrievalPlanner().plan({householdId:IDS.household,actorMemberId:IDS.actor,queryText:'请结合今天的睡眠、体重和早餐给综合建议',members:[{id:IDS.actor,label:'自己'}],now:new Date('2026-09-18T12:00:00+08:00')});expect(plan.categories).toEqual(['measurement','sleep','diet']);expect(plan.queryText).toBe('');});
 
 describe('RetrievalStrategy', () => {
   test('成员、时间、类别、共同事件和正式/待确认分区由元数据先过滤，记录者不等于主体', () => {
@@ -107,7 +108,7 @@ test('两级检索先取有界候选再展开详情，并只把来源明确的�
   const store = new FakeAgentStore();const baseInputs=store.inputs.bind(store);store.inputs=async()=>({...await baseInputs(),messages:[{id:IDS.message,sourceId:IDS.source,text:'孩子体温',role:'user' as const}]}); const run = runContext();
   const request = await new ContextAssembler(store, new AgentToolRegistry(), retrieval).assemble(run);
   expect(calls).toEqual(['search:3', `expand:${IDS.household}:1:2`]);
-  expect(request.retrievedContext).toEqual([expect.objectContaining({ kind: 'health_event', status: 'effective', text: '孩子的虚构体温记录', memberRefs:['child'],currentVersion:1,evidenceRefs: ['retrieval-evidence-1'], targetRef: 'retrieval-object-1' })]);
+  expect(request.retrievedContext).toEqual([expect.objectContaining({ kind: 'health_event', status: 'effective', text: '孩子的虚构体温记录', memberRefs:['child'],eventState:'occurred',currentVersion:1,evidenceRefs: ['retrieval-evidence-1'], targetRef: 'retrieval-object-1' })]);
   expect(run.evidenceRefs.get('retrieval-evidence-1')).toBe('10000000-0000-7000-8000-000000000099');
   expect(run.targetRefs.get('retrieval-object-1')).toBe(candidate().id);
 });

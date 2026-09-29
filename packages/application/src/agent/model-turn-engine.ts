@@ -6,7 +6,7 @@ import { ProviderRouter } from '../providers/router';
 import type { ModelProvider, ModelRequest, ModelResponse } from '../providers/types';
 import { references, type ModelEngine, type ModelTurnRequest, type ReplyStream, type TrustedRunContext } from './types';
 import { protocolError } from './references';
-const RequestSchema = StrictObject({ input: Type.String({ maxLength: 262_144 }), operation: Type.Union([Type.Literal('decide_next_step'), Type.Literal('compose_final_response')]) });
+const RequestSchema = StrictObject({ input: Type.String({ maxLength: 4_000_000 }), operation: Type.Union([Type.Literal('decide_next_step'), Type.Literal('compose_final_response')]) });
 const ResponseSchema = StrictObject({ output: Type.String({ maxLength: 262_144 }), structured: Type.Optional(JsonValueRef) });
 /** Complete buffering is the safe fallback for the existing non-streaming Provider contract. */
 export interface ModelCallAudit { begin(run: TrustedRunContext, providerCallId: string, turn: number): Promise<string>; finish(run: TrustedRunContext, id: string, outputType: string, reason: string): Promise<void> }

@@ -37,4 +37,11 @@ describe('PWA state', () => {
     expect(result).toEqual({ applied: true, resyncRequired: true });
     expect(state.view()).toMatchObject({ resyncRequired: true, conversation: { id: ids.conversation }, activeRuns: [expect.objectContaining({ id: ids.run })] });
   });
+
+  test('ignores legacy reminder events in the v1 client runtime', () => {
+    const state = createPwaState();
+    state.applySnapshot(snapshot);
+    const event = { schemaVersion: 1, eventId: '8', eventType: 'reminder_changed', occurredAt: '2026-09-20T00:00:00Z', conversationId: ids.conversation, entityVersion: '1', payload: { reminderId: 'legacy', status: 'triggered' } } as unknown as SseEnvelope;
+    expect(state.applyEvent(event)).toEqual({ applied: false, resyncRequired: false });
+  });
 });

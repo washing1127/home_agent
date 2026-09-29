@@ -41,6 +41,9 @@ export const ApplicationConfigSchema = StrictObject({
   databaseUrlSecretRef: SecretNameSchema,
   providers: Type.Array(ProviderInstanceConfigSchema, { maxItems: 64 }),
   routes: ProviderRoutesSchema,
+  agent: Type.Optional(StrictObject({
+    inputTokenBudget: Type.Integer({ minimum: 1_024, maximum: 1_000_000 }),
+  })),
   httpAuth: StrictObject({
     allowedOrigins: Type.Array(Type.String({ format: 'https-url', maxLength: 2048 }), { minItems: 1, maxItems: 8, uniqueItems: true }),
     sessionTtlSeconds: Type.Integer({ minimum: 3600, maximum: 31_536_000 }),

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from 'vitest';
-import { messageModel, messageModels, startReconnectPolling } from './AppRuntime';
+import { connectionAfterNetworkChange, messageModel, messageModels, reconcileAttachments, startConnectivityPolling, startReconnectPolling, startTtsAudio } from './AppRuntime';
 
 afterEach(()=>vi.useRealTimers());
 
@@ -23,6 +23,24 @@ test('renders newest-first API pages in chronological chat order', () => {
   expect(messages.map(message => message.text)).toEqual(['提问', '回复']);
 });
 
+test('maps completed audio transcription into the attachment message text', () => {
+  const mapped=messageModel({
+    id:'018f47bb-3c22-7c21-8f34-1234567890ab',sequenceNo:'1',role:'user',createdAt:'2026-09-20T10:00:00.000Z',
+    content:{kind:'attachments_only'},deliveryState:'saved',attachments:[{id:'018f47bb-3c22-7c21-8f34-1234567890ac',entityVersion:'2',fileName:'录音.webm',mediaType:'audio/webm',sizeBytes:1024,uploadState:'stored',processingState:'completed',extractedText:'虚构转写：早餐八点吃了一碗粥。'}],
+  } as never);
+  expect(mapped.text).toBe('语音转写：虚构转写：早餐八点吃了一碗粥。');
+});
+
+test('removes a failed local attachment once message history proves the same server attachment was committed', () => {
+  const file=new File(['synthetic'],'synthetic.jpg',{type:'image/jpeg'});
+  const reconciled=reconcileAttachments(
+    [{id:'local-1',serverId:'018f47bb-3c22-7c21-8f34-1234567890ac',file,fileName:file.name,state:'failed',error:'上传失败'}],
+    [],
+    new Set(['018f47bb-3c22-7c21-8f34-1234567890ac']),
+  );
+  expect(reconciled).toEqual([]);
+});
+
 test('polls while SSE is reconnecting and stops cleanly after recovery', async () => {
   vi.useFakeTimers();
   const refresh=vi.fn(async()=>undefined),stop=startReconnectPolling(refresh,3_000);
@@ -31,6 +49,27 @@ test('polls while SSE is reconnecting and stops cleanly after recovery', async (
   stop();
   await vi.advanceTimersByTimeAsync(3_000);
   expect(refresh).toHaveBeenCalledTimes(3);
+});
+
+test('network restoration remains reconnecting until SSE or refresh confirms recovery', () => {
+  expect(connectionAfterNetworkChange(false)).toBe('offline');
+  expect(connectionAfterNetworkChange(true)).toBe('reconnecting');
+});
+
+test('detects loss and restoration when the browser omits offline and online events', async () => {
+  vi.useFakeTimers();
+  const reachable = vi.fn<() => Promise<boolean>>()
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(true);
+  const changed = vi.fn();
+  const stop = startConnectivityPolling(reachable, changed, 3_000);
+
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(changed).toHaveBeenLastCalledWith(false);
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(changed).toHaveBeenLastCalledWith(true);
+
+  stop();
 });
 
 test('does not start overlapping fallback refreshes during repeated SSE failures', async () => {
@@ -43,4 +82,16 @@ test('does not start overlapping fallback refreshes during repeated SSE failures
   await vi.advanceTimersByTimeAsync(3_000);
   expect(refresh).toHaveBeenCalledTimes(2);
   stop();
+});
+
+test('starts newly generated TTS immediately and restores ready state after every replay', async () => {
+  const audio=new EventTarget() as EventTarget&{play:ReturnType<typeof vi.fn>};
+  audio.play=vi.fn(async()=>undefined);
+  const statuses:string[]=[];
+  await startTtsAudio(audio as unknown as HTMLAudioElement,status=>statuses.push(status));
+  expect(audio.play).toHaveBeenCalledOnce();
+  expect(statuses).toEqual(['playing']);
+  audio.dispatchEvent(new Event('ended'));
+  audio.dispatchEvent(new Event('ended'));
+  expect(statuses).toEqual(['playing','ready','ready']);
 });

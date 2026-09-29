@@ -38,12 +38,12 @@ export function expandReminderOccurrences(reminder: ReminderScheduleRecord, from
   return result;
 }
 
-export function createReminderScheduler(store: ReminderSchedulerStore, options: { windowDays?: number; silentAfterMs?: number } = {}) {
-  const windowDays = options.windowDays ?? 30, silentAfterMs = options.silentAfterMs ?? 2 * 60 * 60 * 1000;
+export function createReminderScheduler(store: ReminderSchedulerStore, options: { windowDays?: number; silentAfterMs?: number;notificationsEnabled?:boolean } = {}) {
+  const windowDays = options.windowDays ?? 30, silentAfterMs = options.silentAfterMs ?? 2 * 60 * 60 * 1000,notificationsEnabled=options.notificationsEnabled??false;
   return {
     async materialize(input: { now: Date; householdId?: string }) { const reminders = await store.listActive(input.householdId); const until = new Date(input.now.getTime() + windowDays * 86_400_000); let inserted = 0; for (const reminder of reminders) inserted += await store.insertInstances(expandReminderOccurrences(reminder, input.now, until)); return { considered: reminders.length, inserted }; },
     async replaceFuture(householdId: string, reminderId: string, currentVersion: number, now: Date) { const reminder = (await store.listActive(householdId)).find(row => row.reminderId === reminderId && row.version === currentVersion); const cancelled = await store.cancelPending(householdId, reminderId, reminder ? currentVersion : undefined); const inserted = reminder ? await store.insertInstances(expandReminderOccurrences(reminder, now, new Date(now.getTime() + windowDays * 86_400_000))) : 0; return { cancelled, inserted }; },
-    async fire(householdId: string, instanceId: string, now: Date) { const row = await store.lockDue(householdId, instanceId, now); if (!row) return { status: 'ignored' as const }; const delivery = now.getTime() - row.scheduledAt.getTime() > silentAfterMs ? 'silent' as const : 'notify' as const; if (await store.markTriggered(row, { triggeredAt: now, delivery }) === false) return { status: 'ignored' as const }; return { status: 'triggered' as const, delivery }; },
+    async fire(householdId: string, instanceId: string, now: Date) { const row = await store.lockDue(householdId, instanceId, now); if (!row) return { status: 'ignored' as const }; const delivery = notificationsEnabled&&now.getTime() - row.scheduledAt.getTime() <= silentAfterMs ? 'notify' as const : 'silent' as const; if (await store.markTriggered(row, { triggeredAt: now, delivery }) === false) return { status: 'ignored' as const }; return { status: 'triggered' as const, delivery }; },
   };
 }
 export type ReminderScheduler = ReturnType<typeof createReminderScheduler>;

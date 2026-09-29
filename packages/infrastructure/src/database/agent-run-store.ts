@@ -21,13 +21,14 @@ const DetailsSchema=boundedContextJsonSchema('RunProgressDetails');
 const MemberDetailSchema=boundedContextJsonSchema('RunProgressMemberDetail');
 const SourceEvidenceSchema=boundedContextJsonSchema('RunProgressSourceEvidence');
 const RetrievedContextItemSchema = StrictObject({
-  kind: Type.Union([Type.Literal('health_event'), Type.Literal('memory'), Type.Literal('family_knowledge'), Type.Literal('summary')]),
+  kind: Type.Union([Type.Literal('health_event'), Type.Literal('memory'), Type.Literal('family_knowledge'), Type.Literal('summary'), Type.Literal('examination_item')]),
   status: Type.Union([Type.Literal('effective'), Type.Literal('pending_confirmation')]),
   text: Type.String({ maxLength: 32_000 }),
   memberRefs: Type.Array(SafeIdentifierSchema, { maxItems: 64 }),
   recordedByMemberRef: Type.Optional(SafeIdentifierSchema),
   occurredAt: Type.Optional(Type.String({ maxLength: 64 })),
   category: Type.Optional(Type.String({ maxLength: 128 })),
+  eventState: Type.Optional(Type.Union([Type.Literal('planned'), Type.Literal('ongoing'), Type.Literal('occurred'), Type.Literal('cancelled')])),
   householdEvent: Type.Boolean(),
   currentVersion: Type.Integer({ minimum: 1 }),
   details: Type.Optional(DetailsSchema),
@@ -43,7 +44,8 @@ const RetrievalCoverageSchema = StrictObject({
   expandedCount: Type.Integer({ minimum: 0 }),
   includedCount: Type.Integer({ minimum: 0 }),
 });
-const ProgressSchema = StrictObject({ modelCallId: Type.Optional(UUIDSchema), toolAttempts: Type.Optional(Type.Integer({ minimum: 0 })), inputSnapshot: Type.Optional(JsonValueRef), objectBindings: Type.Optional(BindingsSchema), confirmationBindings: Type.Optional(BindingsSchema),toolEvidenceBindings:Type.Optional(BindingsSchema), retrievalContext: Type.Optional(Type.Array(RetrievedContextItemSchema, { maxItems: 128 })), retrievalTargetBindings: Type.Optional(BindingsSchema), retrievalEvidenceBindings: Type.Optional(BindingsSchema), retrievalCoverage: Type.Optional(RetrievalCoverageSchema), finalResponse: Type.Optional(JsonValueRef), attemptErrors: Type.Optional(Type.Array(StrictObject({ code: Type.String(), at: Type.String() }), { maxItems: 32 })), receipts: Type.Array(ExecutionReceiptSchema, { maxItems: 128 }), proposals: Type.Optional(Type.Array(ActionProposalSchema, { maxItems: 128 })), fallback_template_used: Type.Optional(Type.Boolean()), fallback_template_version: Type.Optional(Type.Integer()), final_model_error: Type.Optional(Type.String({ maxLength: 128 })) });
+const DailyReminderSchema = StrictObject({ instanceId: UUIDSchema, reminderId: UUIDSchema, content: Type.String({ minLength: 1, maxLength: 2_000 }), scheduledAt: Type.String({ maxLength: 64 }), status: Type.Union([Type.Literal('due'), Type.Literal('overdue'), Type.Literal('upcoming')]) });
+const ProgressSchema = StrictObject({ modelCallId: Type.Optional(UUIDSchema), toolAttempts: Type.Optional(Type.Integer({ minimum: 0 })), inputSnapshot: Type.Optional(JsonValueRef), dailyReminders: Type.Optional(Type.Array(DailyReminderSchema, { maxItems: 32 })), objectBindings: Type.Optional(BindingsSchema), confirmationBindings: Type.Optional(BindingsSchema),toolEvidenceBindings:Type.Optional(BindingsSchema), retrievalContext: Type.Optional(Type.Array(RetrievedContextItemSchema, { maxItems: 128 })), retrievalTargetBindings: Type.Optional(BindingsSchema), retrievalEvidenceBindings: Type.Optional(BindingsSchema), retrievalCoverage: Type.Optional(RetrievalCoverageSchema), finalResponse: Type.Optional(JsonValueRef), attemptErrors: Type.Optional(Type.Array(StrictObject({ code: Type.String(), at: Type.String() }), { maxItems: 32 })), receipts: Type.Array(ExecutionReceiptSchema, { maxItems: 128 }), proposals: Type.Optional(Type.Array(ActionProposalSchema, { maxItems: 128 })), fallback_template_used: Type.Optional(Type.Boolean()), fallback_template_version: Type.Optional(Type.Integer()), final_model_error: Type.Optional(Type.String({ maxLength: 128 })) });
 const progressOf = (value: unknown): RunProgress => value === null ? { receipts: [] } : parseOrThrow(ProgressSchema, value) as unknown as RunProgress;
 const taskCancelled = () => new SafeError({ code: 'TASK_CANCELLED', category: 'cancelled', retryable: false, userMessage: '后台任务已取消。' });
 const stale = () => new SafeError({ code: 'RUN_SUPERSEDED', category: 'cancelled', retryable: false, userMessage: '已由新消息取代。' });

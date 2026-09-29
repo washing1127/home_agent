@@ -35,4 +35,11 @@ describe('reminder occurrence expansion', () => {
     expect(await createReminderScheduler(store).fire('h', 'i', new Date('2026-01-01T10:00:01Z'))).toEqual({ status: 'triggered', delivery: 'silent' });
     expect(result).toMatchObject({ delivery: 'silent' });
   });
+
+  it('marks an on-time reminder silent when v1 notifications are disabled', async () => {
+    let result: unknown;
+    const store: ReminderSchedulerStore = { listActive: async () => [], insertInstances: async () => 0, cancelPending: async () => 0, lockDue: async () => ({ householdId: 'h', instanceId: 'i', reminderId: 'r', reminderVersion: 1, recipientMemberId: 'm', scheduledAt: new Date('2026-01-01T10:00Z'), status: 'pending' }), markTriggered: async (_row, value) => { result = value; } };
+    expect(await createReminderScheduler(store).fire('h','i',new Date('2026-01-01T10:00:01Z'))).toEqual({status:'triggered',delivery:'silent'});
+    expect(result).toMatchObject({delivery:'silent'});
+  });
 });

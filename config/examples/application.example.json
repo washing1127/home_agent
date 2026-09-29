@@ -2,6 +2,9 @@
   "schemaVersion": 1,
   "householdTimezone": "Asia/Shanghai",
   "databaseUrlSecretRef": "database.connection.url",
+  "agent": {
+    "inputTokenBudget": 256000
+  },
   "attachments": {
     "storageRoot": "/data/attachments",
     "maxBytes": 26214400,

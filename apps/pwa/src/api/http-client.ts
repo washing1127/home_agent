@@ -7,21 +7,14 @@ import {
   SafeError,
   SessionViewSchema,
   SubmitMessageRequestSchema,
-  TodayTodosSchema,
-  parseOrThrow,
 } from '@home-health/contracts';
 import {
-  CancelReminderResultSchema,
-  ClientActionRequestSchema,
-  CompleteReminderResultSchema,
   ResolveConfirmationResultSchema,
-  SnoozeReminderResultSchema,
   SubmitMessageResultSchema,
   TtsRequestResultSchema,
   UploadAttachmentResultSchema,
-  PushConfigSchema,
-  PushSubscriptionResultSchema,
 } from './schemas';
+import { parseClientValue } from './client-validation';
 
 export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 export type ApiClientOptions = Readonly<{ fetch?: FetchLike; csrfToken?: string }>;
@@ -56,6 +49,25 @@ export class ApiClient {
 
   setCsrfToken(token: string | undefined): void { this.#csrfToken = token; }
 
+  async isReachable(signal?: AbortSignal, timeoutMs = 2_000): Promise<boolean> {
+    const timeoutController = new AbortController();
+    const timeout = globalThis.setTimeout(() => timeoutController.abort(), timeoutMs);
+    const combinedSignal = signal === undefined
+      ? timeoutController.signal
+      : AbortSignal.any([signal, timeoutController.signal]);
+    try {
+      const response = await this.#fetch('/health', {
+        method: 'GET', credentials: 'same-origin', cache: 'no-store',
+        signal: combinedSignal,
+      });
+      return response.ok;
+    } catch {
+      return false;
+    } finally {
+      globalThis.clearTimeout(timeout);
+    }
+  }
+
   async get<T extends TSchema>(path: string, schema: T, signal?: AbortSignal): Promise<Static<T>> {
     return this.request(path, schema, { method: 'GET', ...(signal === undefined ? {} : { signal }) });
   }
@@ -75,15 +87,9 @@ export class ApiClient {
     if (query.cursor !== undefined) params.set('cursor', query.cursor);
     return this.get(`/api/v1/conversations/current/messages${params.size ? `?${params.toString()}` : ''}`, MessagePageSchema, signal);
   }
-  getTodayTodos(signal?: AbortSignal) { return this.get('/api/v1/todos/today', TodayTodosSchema, signal); }
-  submitMessage(body: Static<typeof SubmitMessageRequestSchema>, signal?: AbortSignal) { return this.post('/api/v1/conversations/current/messages', parseOrThrow(SubmitMessageRequestSchema, body), SubmitMessageResultSchema, signal); }
-  completeReminder(instanceId: string, actionKey: string, signal?: AbortSignal) { return this.post(`/api/v1/reminder-instances/${encodeURIComponent(instanceId)}/complete`, parseOrThrow(ClientActionRequestSchema, { schemaVersion: 1, actionKey }), CompleteReminderResultSchema, signal); }
-  snoozeReminder(instanceId: string, actionKey: string, scheduledAt: string, signal?: AbortSignal) { return this.post(`/api/v1/reminder-instances/${encodeURIComponent(instanceId)}/snooze`, { schemaVersion: 1, actionKey, scheduledAt }, SnoozeReminderResultSchema, signal); }
-  cancelReminder(reminderId: string, actionKey: string, signal?: AbortSignal) { return this.post(`/api/v1/reminders/${encodeURIComponent(reminderId)}/cancel`, parseOrThrow(ClientActionRequestSchema, { schemaVersion: 1, actionKey }), CancelReminderResultSchema, signal); }
+  submitMessage(body: Static<typeof SubmitMessageRequestSchema>, signal?: AbortSignal) { return this.post('/api/v1/conversations/current/messages', parseClientValue(SubmitMessageRequestSchema, body), SubmitMessageResultSchema, signal); }
   requestTts(messageId: string, clientActionKey: string, signal?: AbortSignal) { return this.post(`/api/v1/messages/${encodeURIComponent(messageId)}/tts`, { clientActionKey }, TtsRequestResultSchema, signal); }
   resolveConfirmation(confirmationId: string, clientActionKey: string, decision: 'approve' | 'reject', signal?: AbortSignal) { return this.post(`/api/v1/confirmations/${encodeURIComponent(confirmationId)}/resolve`, { schemaVersion: 1, clientActionKey, decision }, ResolveConfirmationResultSchema, signal); }
-  getPushConfig(signal?:AbortSignal){return this.get('/api/v1/push-subscription/config',PushConfigSchema,signal);}
-  savePushSubscription(body:{endpoint:string;keys:{p256dh:string;auth:string}},signal?:AbortSignal){return this.request('/api/v1/push-subscription',PushSubscriptionResultSchema,{method:'PUT',body:{schemaVersion:1,...body},...(signal?{signal}:{})});}
   async uploadAttachment(file: File, clientAttachmentKey: string, signal?: AbortSignal) {
     const form = new FormData();
     form.append('clientAttachmentKey', clientAttachmentKey);
@@ -96,7 +102,7 @@ export class ApiClient {
     catch (cause) { throw new SafeError({ code: 'TEMPORARILY_UNAVAILABLE', category: 'provider', retryable: true, userMessage: '网络暂时不可用，请稍后重试。', cause }); }
     const responseSchema = ApiResponseSchema(UploadAttachmentResultSchema);
     let envelope: Static<typeof responseSchema>;
-    try { envelope = parseOrThrow(responseSchema, await response.json()) as typeof envelope; } catch (cause) { throw invalidResponse(cause); }
+    try { envelope = parseClientValue(responseSchema, await response.json()) as typeof envelope; } catch (cause) { throw invalidResponse(cause); }
     if (!envelope.ok) throw apiFailure(envelope.error);
     if (!response.ok) throw invalidResponse();
     return envelope.data;
@@ -117,7 +123,7 @@ export class ApiClient {
     let raw: unknown;
     try { raw = await response.json(); } catch (cause) { throw invalidResponse(cause); }
     let envelope: ApiEnvelope<T>;
-    try { envelope = parseOrThrow(ApiResponseSchema(schema), raw) as ApiEnvelope<T>; } catch (cause) { throw invalidResponse(cause); }
+    try { envelope = parseClientValue(ApiResponseSchema(schema), raw) as ApiEnvelope<T>; } catch (cause) { throw invalidResponse(cause); }
     if (!envelope.ok) throw apiFailure(envelope.error);
     if (!response.ok) throw invalidResponse();
     return envelope.data as Static<T>;

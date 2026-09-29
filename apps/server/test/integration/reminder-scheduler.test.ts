@@ -15,14 +15,17 @@ async function reminder(input:{recipient?:string;start?:string;version?:number;s
 
 test('提醒 materialize/fire 处理器按固定名称注册到 reminder 队列',()=>{const registry=createTaskRegistry();registerReminderTaskHandlers(registry,createReminderScheduler(database.reminderScheduling));expect(registry.entries().map(value=>[value.taskName,value.queueName])).toEqual([['reminder.materialize/v1','reminder'],['reminder.fire/v1','reminder']]);});
 
-test('并发滚动生成依赖数据库唯一约束，触发只成功一次且迟到两小时静默',async()=>{
+test('并发滚动生成只触发一次且默认静默进入今日待办而不创建 Push 任务',async()=>{
  await identity();const rule=await reminder();const scheduler=createReminderScheduler(database.reminderScheduling);
  const now=new Date('2026-09-20T00:00:00.000Z');const [a,b]=await Promise.all([scheduler.materialize({householdId:ids.household,now}),scheduler.materialize({householdId:ids.household,now})]);
  expect(a.inserted+b.inserted).toBe(30);
  const rows=await context.query<{id:string;scheduled_at:Date}>(`SELECT id,scheduled_at FROM reminder_instances WHERE reminder_id=$1 ORDER BY scheduled_at`,[rule.id]);expect(rows.rows).toHaveLength(30);
- const first=rows.rows[0]!;const fired=await Promise.all([scheduler.fire(ids.household,first.id,new Date(first.scheduled_at.getTime()+2*60*60*1000+1)),scheduler.fire(ids.household,first.id,new Date(first.scheduled_at.getTime()+2*60*60*1000+1))]);
+ const first=rows.rows[0]!;const fired=await Promise.all([scheduler.fire(ids.household,first.id,new Date(first.scheduled_at.getTime()+1_000)),scheduler.fire(ids.household,first.id,new Date(first.scheduled_at.getTime()+1_000))]);
  expect(fired.map(value=>value.status).sort()).toEqual(['ignored','triggered']);expect(fired.find(value=>value.status==='triggered')).toMatchObject({delivery:'silent'});
  expect((await context.query<{status:string;delivery_mode:string}>(`SELECT status,delivery_mode FROM reminder_instances WHERE id=$1`,[first.id])).rows[0]).toEqual({status:'triggered',delivery_mode:'silent'});
+ expect((await database.reminderScheduling.today({householdId:ids.household,memberId:ids.member},new Date(first.scheduled_at.getTime()+1_000))).map(item=>item.id)).toContain(first.id);
+ expect((await context.query<{count:string}>(`SELECT count(*) FROM task_records WHERE task_type IN ('notification.push','notification.reconcile_unknown')`)).rows[0]?.count).toBe('0');
+ expect((await context.query<{count:string}>(`SELECT count(*) FROM push_attempts`)).rows[0]?.count).toBe('0');
 });
 
 test('今日待办仅返回可信收件人，完成和延后按动作键幂等',async()=>{

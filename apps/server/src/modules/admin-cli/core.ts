@@ -36,10 +36,11 @@ function fingerprint(command: string, flags: Record<string, string>): string {
 function failure(exitCode: CliResult['exitCode'], errorCode: string): CliResult { return { exitCode, errorCode }; }
 function renderPreview(preview: ChangePreview, reason: string): string { return [`Target: ${preview.targetId}`, `Change: ${preview.current} -> ${preview.next}`, `Reversible: ${preview.reversible ? 'yes' : 'no'}`, `Reason: ${reason}`].join('\n'); }
 const sensitiveOutputKey = /(?:invitation|invite|cookie|api.?key|secret|token|credential|attachment.?path|file.?path|health|body|content|text)/i;
+const safeUsageCounterKey = /^(?:inputTokens|outputTokens|cachedInputTokens)$/;
 export function safeAdminOutput(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(safeAdminOutput);
   if (!value || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, sensitiveOutputKey.test(key) ? '[REDACTED]' : safeAdminOutput(item)]));
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, sensitiveOutputKey.test(key)&&!safeUsageCounterKey.test(key) ? '[REDACTED]' : safeAdminOutput(item)]));
 }
 function oneTimeInvitationOutput(value: AdminResult): AdminResult {
   const safe = safeAdminOutput(value) as AdminResult;

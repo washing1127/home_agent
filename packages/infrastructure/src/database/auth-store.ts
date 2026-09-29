@@ -38,6 +38,7 @@ export function createAuthStore(db: Kysely<DatabaseSchema>) {
         if(Number(updated.numUpdatedRows)!==1)return undefined;
         const member=await trx.selectFrom('members').innerJoin('households','households.id','members.household_id').select(['members.household_id as householdId','members.role','members.preferred_name as memberName','members.status as memberStatus','households.status as householdStatus','households.default_timezone as timezone']).where('members.id','=',input.memberId).executeTakeFirst();
         if(!member||member.memberStatus!=='active'||member.householdStatus!=='active')return undefined;
+        await trx.insertInto('conversations').values({id:v7(),household_id:member.householdId,owner_member_id:input.memberId}).onConflict(conflict=>conflict.column('owner_member_id').doNothing()).execute();
         const device=await insert(trx,'devices',member.householdId,{memberId:input.memberId,displayName:input.deviceLabel,status:'active',revokedAt:null,revokedByMemberId:null},input.deviceId);
         const session=await insert(trx,'device_sessions',member.householdId,{deviceId:device.id,memberId:input.memberId,credentialHash:input.credentialHash,expiresAt:input.expiresAt,revokedAt:null,revokedByMemberId:null,clientVersion:null,securityMetadataJson:{}},input.sessionId);
         return {device,session,householdId:member.householdId,memberId:input.memberId,role:member.role,memberName:member.memberName,timezone:member.timezone};

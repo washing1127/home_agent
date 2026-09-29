@@ -266,12 +266,15 @@ test('attachment and confirmation HTTP views advance independent versions throug
   try {
     const first = await database.queries.messages({ householdId: f.household.id, memberId: f.operator.id }, { limit: 10 });
     expect(first.items[0]!.attachments[0]).toMatchObject({ entityVersion: '1', processingState: 'not_requested' });
-    const derivative = await r.attachmentDerivatives.create(f.household.id, { attachmentId: attachment.id, derivativeType: 'document', schemaVersion: 1, status: 'running' });
+    const derivative = await r.attachmentDerivatives.create(f.household.id, { attachmentId: attachment.id, derivativeType: 'document', schemaVersion: 1, status: 'running', textContent: '虚构转写：早餐八点吃了一碗粥。' });
     const second = await database.queries.messages({ householdId: f.household.id, memberId: f.operator.id }, { limit: 10 });
     expect(second.items[0]!.attachments[0]).toMatchObject({ entityVersion: '2', processingState: 'processing' });
     await r.attachmentDerivatives.update(f.household.id, derivative.id, { status: 'failed' });
     const third = await database.queries.messages({ householdId: f.household.id, memberId: f.operator.id }, { limit: 10 });
     expect(third.items[0]!.attachments[0]).toMatchObject({ entityVersion: '3', processingState: 'failed' });
+    await r.attachmentDerivatives.update(f.household.id, derivative.id, { status: 'completed' });
+    const completed = await database.queries.messages({ householdId: f.household.id, memberId: f.operator.id }, { limit: 10 });
+    expect(completed.items[0]!.attachments[0]).toMatchObject({ processingState: 'completed', extractedText: '虚构转写：早餐八点吃了一碗粥。' });
     const state = await database.queries.state({ householdId: f.household.id, memberId: f.operator.id });
     expect(state.confirmations).toEqual([expect.objectContaining({ id: confirmation.id, entityVersion: '1' })]);
     await r.confirmationRequests.update(f.household.id, confirmation.id, { status: 'confirmed' });

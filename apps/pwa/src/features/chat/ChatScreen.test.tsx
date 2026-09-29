@@ -43,3 +43,13 @@ test('scrolls to the newest message after the user sends', () => {
   rerender(<ChatScreen messages={[{id:'new-user-message',role:'user',text:'刚发送的内容',delivery:'transient'}]}/>);
   expect(scrollIntoView).toHaveBeenCalledWith({block:'end',behavior:'auto'});
 });
+
+test('scrolls to the newest assistant reply even when the user previously scrolled up', () => {
+  const scrollIntoView=vi.fn();
+  Element.prototype.scrollIntoView=scrollIntoView;
+  Object.defineProperty(window,'scrollY',{value:0,configurable:true});
+  const {rerender}=render(<ChatScreen messages={[{id:'user-message',role:'user',text:'问题',delivery:'saved'}]}/>);
+  scrollIntoView.mockClear();
+  rerender(<ChatScreen messages={[{id:'user-message',role:'user',text:'问题',delivery:'saved'},{id:'assistant-message',role:'assistant',text:'回复',delivery:'saved',assistantState:'complete'}]}/>);
+  expect(scrollIntoView).toHaveBeenCalledWith({block:'end',behavior:'smooth'});
+});

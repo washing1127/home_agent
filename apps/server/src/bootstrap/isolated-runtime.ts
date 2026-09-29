@@ -12,8 +12,8 @@ export function isolatedRuntimePolicy(env: Readonly<Record<string, string | unde
     isolated,
     providersEnabled: !isolated,
     workerEnabled: !isolated,
-    remindersEnabled: !isolated,
-    webPushEnabled: !isolated,
+    remindersEnabled: false,
+    webPushEnabled: false,
   };
 }
 

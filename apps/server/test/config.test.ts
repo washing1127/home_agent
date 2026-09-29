@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { describe, expect, test } from 'vitest';
 
 import { APPLICATION_CONFIG_SCHEMA_VERSION } from '@home-health/contracts';
-import { parseApplicationConfig } from '../src/bootstrap/config';
+import { parseApplicationConfig, resolveModelInputTokenBudget } from '../src/bootstrap/config';
+import { workerContextBudgetLimits } from '../src/entrypoints/worker';
 
 function providerRouteConfig(fallbacks: string[]) {
   return {
@@ -45,6 +46,23 @@ function providerRouteConfig(fallbacks: string[]) {
 }
 
 describe('application configuration', () => {
+  test('defaults the model input budget to 256k and caps it to every routed model capability', () => {
+    const raw = providerRouteConfig([]);
+    raw.providers[0]!.limits = { maxInputTokens: 128_000 };
+    expect(resolveModelInputTokenBudget(parseApplicationConfig(JSON.stringify(raw)))).toBe(128_000);
+
+    const configured = { ...raw, agent: { inputTokenBudget: 96_000 } };
+    expect(resolveModelInputTokenBudget(parseApplicationConfig(JSON.stringify(configured)))).toBe(96_000);
+    expect(workerContextBudgetLimits(96_000)).toEqual({ maxCandidates: 50, maxDetails: 20, maxBytes: 384_000, maxTokens: 96_000 });
+  });
+
+  test('uses the smallest routed model limit so fallback never receives an oversized context', () => {
+    const raw = providerRouteConfig(['backup-model']);
+    raw.providers.push({ ...raw.providers[0]!, instanceName: 'backup-model', limits: { maxInputTokens: 64_000 } });
+    const configured = { ...raw, agent: { inputTokenBudget: 256_000 } };
+    expect(resolveModelInputTokenBudget(parseApplicationConfig(JSON.stringify(configured)))).toBe(64_000);
+  });
+
   test('loads the checked-in non-secret example with ordered provider fallbacks', async () => {
     const raw = await readFile(new URL('../../../config/examples/application.example.json', import.meta.url), 'utf8');
     const config = parseApplicationConfig(raw);

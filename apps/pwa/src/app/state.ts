@@ -48,6 +48,7 @@ export function createPwaState() {
     applyEvent(event: SseEnvelope): { applied: boolean; resyncRequired: boolean } {
       if (seen.has(event.eventId)) return { applied: false, resyncRequired };
       acceptCursor(event.eventId);
+      if (event.eventType === 'reminder_changed') return { applied: false, resyncRequired };
       if (event.eventType === 'resync_required') { resyncRequired = true; return { applied: true, resyncRequired }; }
       if (event.eventType === 'agent_run_progress') {
         const existing = activeRuns.get(event.payload.runId);

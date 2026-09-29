@@ -51,4 +51,64 @@ describe('SSE client', () => {
     expect(onTransportError).toHaveBeenCalledTimes(1);
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
+
+  test('actively recreates a stream that stays failed instead of requiring a page refresh', async () => {
+    vi.useFakeTimers();
+    try {
+      const sources: FakeEventSource[] = [];
+      const client = createSseClient({
+        createEventSource: () => { const source = new FakeEventSource(); sources.push(source); return source; },
+        onEvent: vi.fn(),
+      });
+
+      client.start();
+      sources[0]!.emit('error', {});
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      expect(sources[0]!.close).toHaveBeenCalledTimes(1);
+      expect(sources).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('explicitly replaces a stale stream when network connectivity returns', () => {
+    const sources: FakeEventSource[] = [];
+    const client = createSseClient({
+      createEventSource: () => { const source = new FakeEventSource(); sources.push(source); return source; },
+      onEvent: vi.fn(),
+    });
+
+    client.start();
+    client.reconnect();
+
+    expect(sources[0]!.close).toHaveBeenCalledOnce();
+    expect(sources).toHaveLength(2);
+  });
+
+  test('reports recovery when a valid event proves the stream is live after a transport error', () => {
+    const source = new FakeEventSource();
+    const onTransportError = vi.fn(), onOpen = vi.fn();
+    const client = createSseClient({ createEventSource: () => source, onEvent: vi.fn(), onTransportError, onOpen });
+    client.start();
+
+    source.emit('error', {});
+    source.emit('reply_started', event());
+
+    expect(onTransportError).toHaveBeenCalledTimes(1);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  test('reopens the stream from the replacement watermark after resync', async () => {
+    const sources: FakeEventSource[] = [], urls: string[] = [];
+    const client = createSseClient({
+      createEventSource: url => { urls.push(url); const source = new FakeEventSource(); sources.push(source); return source; },
+      onEvent: vi.fn(),
+      lastEventId: '999',
+    });
+    client.start();
+    sources[0]!.emit('resync_required', { schemaVersion: 1, eventId: '1000', eventType: 'resync_required', occurredAt: '2026-09-20T00:00:00Z', payload: { reason: 'cursor_expired', watermark: '12' } });
+    await Promise.resolve();
+    expect(urls).toEqual(['/api/v1/events?lastEventId=999', '/api/v1/events?lastEventId=12']);
+  });
 });

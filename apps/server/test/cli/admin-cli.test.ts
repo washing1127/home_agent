@@ -56,6 +56,13 @@ describe('admin CLI safety boundary', () => {
     expect(api.execute).not.toHaveBeenCalled();
   });
 
+  test('exposes a read-only audit listing without requiring a mutation reason', async () => {
+    const api=services(),cli=createAdminCli({actor:{memberId:target,householdId:target,role:'admin',osAccount:'operator'},services:api,ledger:new InMemoryOperationLedger()});
+    expect((await cli.run(['audit:list','--limit','25'])).exitCode).toBe(0);
+    expect(api.read).toHaveBeenCalledWith('audit:list',{limit:'25'});
+    expect(api.execute).not.toHaveBeenCalled();
+  });
+
   test('registers backup reads and requires exact confirmation for isolated restore plans', async () => {
     const api = services();
     vi.mocked(api.read).mockResolvedValue({ schemaVersion: 1, snapshots: [{ id: 'snapshot-1', status: 'verified' }] });
@@ -99,5 +106,9 @@ describe('admin CLI safety boundary', () => {
     expect(isolatedRuntimePolicy({ HOME_HEALTH_ISOLATED_RESTORE: '1', HOME_HEALTH_PROVIDER_MODULE: 'unsafe-provider' })).toEqual({ isolated: true, providersEnabled: false, workerEnabled: false, remindersEnabled: false, webPushEnabled: false });
     expect(() => assertWorkerAllowed({ HOME_HEALTH_ISOLATED_RESTORE: '1' })).toThrow('ISOLATED_RESTORE_WORKER_DISABLED');
     expect(() => assertWorkerAllowed({})).not.toThrow();
+  });
+
+  test('keeps reminder and web push runtimes disabled in normal v1 operation', () => {
+    expect(isolatedRuntimePolicy({})).toEqual({ isolated: false, providersEnabled: true, workerEnabled: true, remindersEnabled: false, webPushEnabled: false });
   });
 });

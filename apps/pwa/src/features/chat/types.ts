@@ -54,7 +54,7 @@ export interface TodoModel {
 }
 
 export interface PwaUiActions {
-  readonly onSend?: (text: string) => boolean | void | Promise<boolean | void>;
+  readonly onSend?: (text: string, clientMessageKey?: string) => boolean | void | Promise<boolean | void>;
   readonly onLogin?: (username: string, password: string) => void | Promise<void>;
   readonly onLogout?: () => void | Promise<void>;
   readonly onAddAttachment?: (file?: File) => void;
@@ -63,5 +63,4 @@ export interface PwaUiActions {
   readonly onConfirm?: (confirmationId: string, decision: 'approve' | 'reject') => void;
   readonly onTodoAction?: (todoId: string, action: 'complete' | 'snooze') => void;
   readonly onTtsAction?: (messageId: string, action: 'request' | 'pause' | 'resume' | 'stop') => void;
-  readonly onEnableNotifications?: () => void | Promise<void>;
 }

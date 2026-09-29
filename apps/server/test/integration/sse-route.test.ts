@@ -43,6 +43,7 @@ test('SSE rejects invalid handshake and replays only after an explicit cursor',a
   expect((await fetch(`${f.root}/api/v1/events?lastEventId=1&lastEventId=1`,{headers:{origin,accept:'text/event-stream',cookie:f.cookie}})).status).toBe(400);
   expect((await fetch(`${f.root}/api/v1/events`,{headers:{origin,accept:'text/event-stream',cookie:f.cookie,'last-event-id':'1'.repeat(100)}})).status).toBe(400);
   const refused=await fetch(`${f.root}/api/v1/events`,{headers:{origin,accept:'text/event-stream;q=0',cookie:f.cookie}});const refusedStatus=refused.status;await refused.body?.cancel();expect(refusedStatus).toBe(400);
+  const sameOriginBrowser=await fetch(`${f.root}/api/v1/events`,{headers:{accept:'text/event-stream',cookie:f.cookie}});expect(sameOriginBrowser.status).toBe(200);await sameOriginBrowser.body?.cancel();
   const old=await database.memberEvents.append({householdId:f.household.id,memberId:f.operator.id},{eventType:'message_saved',entityVersion:'1',payload:{messageId:newDatabaseId()}});
   const fresh=await fetch(`${f.root}/api/v1/events`,{headers:{origin,accept:'text/event-stream',cookie:f.cookie}});
   expect(fresh.headers.get('x-content-type-options')).toBe('nosniff');expect(fresh.headers.get('x-frame-options')).toBe('DENY');expect(fresh.headers.get('x-accel-buffering')).toBe('no');expect(fresh.headers.get('cache-control')).toContain('no-transform');
@@ -99,7 +100,8 @@ test('connection cap and periodic authentication close revoked sessions safely',
   const prior=await database.memberEvents.append({householdId:f.household.id,memberId:f.operator.id},{eventType:'message_saved',entityVersion:'1',payload:{messageId:newDatabaseId()}});
   const first=await fetch(`${f.root}/api/v1/events`,{headers:{origin,accept:'text/event-stream',cookie:f.cookie}});
   expect((await fetch(`${f.root}/api/v1/events`,{headers:{origin,accept:'text/event-stream',cookie:f.cookie}})).status).toBe(429);
-  await context.query("UPDATE devices SET status='revoked',revoked_at=now() WHERE household_id=$1 AND member_id=$2",[f.household.id,f.operator.id]);
+  await context.query("UPDATE members SET role='admin' WHERE id=$1",[f.operator.id]);
+  await database.adminOperations.execute(f.household.id,f.operator.id,'members:deactivate',{member:f.operator.id,reason:'场景37停用'},'scenario-37-sse','场景37停用');
   const body=await readUntil(first,text=>text.includes('event: session_revoked'));
   expect(body).toContain('session_revoked');expect(body).toContain(`id: ${BigInt(prior.eventId)+1n}\n`); expect(body).not.toContain('虚构测试家庭');
   await f.app.close();

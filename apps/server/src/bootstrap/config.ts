@@ -97,3 +97,15 @@ export async function loadApplicationConfig(filePath: string): Promise<Applicati
     throw configError('Application configuration could not be read.', error);
   }
 }
+
+export function resolveModelInputTokenBudget(config: ApplicationConfig): number {
+  const configured = config.agent?.inputTokenBudget ?? 256_000;
+  const route = config.routes.model;
+  if (!route) return configured;
+  const names = new Set([route.preferred, ...route.fallbacks]);
+  const limits = config.providers
+    .filter(provider => names.has(provider.instanceName))
+    .map(provider => (provider.limits as { maxInputTokens?: unknown }).maxInputTokens)
+    .filter((value): value is number => Number.isSafeInteger(value) && (value as number) > 0);
+  return Math.min(configured, ...limits);
+}

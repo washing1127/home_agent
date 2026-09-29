@@ -5,7 +5,7 @@ const literals = <Values extends readonly string[]>(values: Values) => Type.Unio
 export const EventIdSchema = Type.String({ pattern: '^[1-9][0-9]{0,18}$', maxLength: 19 });
 export const EventCursorSchema = Type.String({ pattern: '^(0|[1-9][0-9]{0,18})$', maxLength: 19 });
 export const SseQuerySchema = StrictObject({ lastEventId: Type.Optional(EventCursorSchema) });
-export const SseCursorHeadersSchema = Type.Object({ 'last-event-id': Type.Optional(EventCursorSchema), accept: Type.String({ minLength: 1, maxLength: 512 }), origin: Type.String({ minLength: 1, maxLength: 2048 }) }, { additionalProperties: true });
+export const SseCursorHeadersSchema = Type.Object({ 'last-event-id': Type.Optional(EventCursorSchema), accept: Type.String({ minLength: 1, maxLength: 512 }), origin: Type.Optional(Type.String({ minLength: 1, maxLength: 2048 })) }, { additionalProperties: true });
 export const EntityVersionSchema = Type.String({ pattern: '^(0|[1-9][0-9]{0,18})$', maxLength: 19 });
 const TextSchema = Type.String({ minLength: 1, maxLength: 16_000 });
 const FileNameSchema = Type.String({ minLength: 1, maxLength: 512 });
@@ -63,6 +63,7 @@ export type SseEnvelope = SseEventInput & { schemaVersion: 1; eventId: string; o
 export const AttachmentViewSchema = StrictObject({
   id: UUIDSchema, entityVersion: EntityVersionSchema, fileName: FileNameSchema, mediaType: MediaTypeSchema,
   sizeBytes: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }), uploadState: Type.Literal('stored'), processingState: AttachmentProcessingStatusSchema,
+  extractedText: Type.Optional(Type.String({ minLength: 1, maxLength: 16000 })), extractionTruncated: Type.Optional(Type.Boolean()),
 });
 export const MessageContentViewSchema = Type.Union([
   StrictObject({ kind: Type.Literal('text'), text: TextSchema }), StrictObject({ kind: Type.Literal('attachments_only') }),
