@@ -23,12 +23,14 @@ const scrollPageToEnd=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>wi
 
 function LoginView({ onLogin, error }: { readonly onLogin?: PwaUiActions['onLogin'] | undefined;readonly error?:string|undefined }) {
   return <main className="invite-view">
-    <h1>登录家庭健康助理</h1>
+    <img className="brand-mark" src="/icons/app-icon.svg" alt="" width="88" height="88" />
+    <div className="login-intro"><h1>登录家庭助手</h1><p>陪家人记录、整理和查找重要信息。</p></div>
     <form onSubmit={event=>{event.preventDefault();const data=new FormData(event.currentTarget);void onLogin?.(String(data.get('username')??''),String(data.get('password')??''));}}>
       <label htmlFor="username">用户名</label><input id="username" name="username" autoComplete="username" required />
       <label htmlFor="password">密码</label><input id="password" name="password" type="password" autoComplete="current-password" required />
       <button type="submit">登录</button>
     </form>
+    <p className="login-help">账号由家庭管理员创建。</p>
     {error?<p role="alert">{error}</p>:null}
   </main>;
 }

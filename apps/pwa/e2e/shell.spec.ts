@@ -3,7 +3,7 @@ test('unauthenticated shell renders the password login without browser errors', 
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: '登录家庭健康助理' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '登录家庭助手' })).toBeVisible();
   await expect(page.getByLabel('用户名')).toHaveAttribute('autocomplete','username');
   await expect(page.getByLabel('密码')).toHaveAttribute('autocomplete','current-password');
   await page.goto('/missing');

@@ -1,16 +1,22 @@
 {
-  "name": "家庭健康助理",
-  "short_name": "健康助理",
+  "name": "家庭助手",
+  "short_name": "家庭助手",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f8fafc",
-  "theme_color": "#0f766e",
+  "background_color": "#fff8f2",
+  "theme_color": "#d45634",
   "icons": [
     {
       "src": "/icons/app-icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any"
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/app-icon-monochrome.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "monochrome"
     }
   ]
 }
