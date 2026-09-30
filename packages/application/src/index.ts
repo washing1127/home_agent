@@ -1,4 +1,5 @@
 export * from './members/service';
+export * from './ui-preferences/service';
 export * from './messages/ingress';
 export * from './health-events/service';
 export * from './memories/service';

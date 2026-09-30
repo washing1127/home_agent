@@ -10,3 +10,4 @@ export * from './providers';
 export * from './reminders';
 export * from './task';
 export * from './tools';
+export * from './ui-preferences';

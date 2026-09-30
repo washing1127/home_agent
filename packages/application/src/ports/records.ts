@@ -16,6 +16,13 @@ export interface MembersRecord {
 
 export type NewMembers = Omit<MembersRecord, 'id' | 'householdId' | 'createdAt' | 'updatedAt'> ;
 
+export interface AvatarAssetsRecord { id:string; householdId:string; uploadedByMemberId:string; purpose:'member'|'assistant'; contentHash:string; storageKey:string; mediaType:'image/webp'; byteSize:string; width:number; height:number; version:number; status:'active'|'superseded'; createdAt:Date }
+export type NewAvatarAssets = Omit<AvatarAssetsRecord,'id'|'householdId'|'createdAt'>;
+export interface MemberAvatarSettingsRecord { id:string; householdId:string; memberId:string; avatarAssetId:string|null; version:number; updatedByMemberId:string; createdAt:Date; updatedAt:Date }
+export type NewMemberAvatarSettings = Omit<MemberAvatarSettingsRecord,'id'|'householdId'|'createdAt'|'updatedAt'>;
+export interface MemberUiPreferencesRecord { id:string; householdId:string; memberId:string; assistantAvatarAssetId:string|null; fontScale:'system'|'standard'|'large'|'extra_large'; version:number; createdAt:Date; updatedAt:Date }
+export type NewMemberUiPreferences = Omit<MemberUiPreferencesRecord,'id'|'householdId'|'createdAt'|'updatedAt'>;
+
 export interface ConversationsRecord {
   id: string;
   householdId: string;

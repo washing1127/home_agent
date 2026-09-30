@@ -23,6 +23,15 @@ export const tableMetadata = {
     "updated_at": {"type": "timestamptz", "nullable": false, "default": true},
     "created_at": {"type": "timestamptz", "nullable": false, "default": true},
   },
+  "avatar_assets": {
+    "id":{"type":"uuid","nullable":false,"default":false},"household_id":{"type":"uuid","nullable":false,"default":false},"uploaded_by_member_id":{"type":"uuid","nullable":false,"default":false},"purpose":{"type":"text","nullable":false,"default":false,"values":["member","assistant"]},"content_hash":{"type":"text","nullable":false,"default":false},"storage_key":{"type":"text","nullable":false,"default":false},"media_type":{"type":"text","nullable":false,"default":false,"values":["image/webp"]},"byte_size":{"type":"bigint","nullable":false,"default":false},"width":{"type":"integer","nullable":false,"default":false},"height":{"type":"integer","nullable":false,"default":false},"version":{"type":"integer","nullable":false,"default":false},"status":{"type":"text","nullable":false,"default":false,"values":["active","superseded"]},"created_at":{"type":"timestamptz","nullable":false,"default":true}
+  },
+  "member_avatar_settings": {
+    "id":{"type":"uuid","nullable":false,"default":false},"household_id":{"type":"uuid","nullable":false,"default":false},"member_id":{"type":"uuid","nullable":false,"default":false},"avatar_asset_id":{"type":"uuid","nullable":true,"default":false},"version":{"type":"integer","nullable":false,"default":false},"updated_by_member_id":{"type":"uuid","nullable":false,"default":false},"created_at":{"type":"timestamptz","nullable":false,"default":true},"updated_at":{"type":"timestamptz","nullable":false,"default":true}
+  },
+  "member_ui_preferences": {
+    "id":{"type":"uuid","nullable":false,"default":false},"household_id":{"type":"uuid","nullable":false,"default":false},"member_id":{"type":"uuid","nullable":false,"default":false},"assistant_avatar_asset_id":{"type":"uuid","nullable":true,"default":false},"font_scale":{"type":"text","nullable":false,"default":true,"values":["system","standard","large","extra_large"]},"version":{"type":"integer","nullable":false,"default":false},"created_at":{"type":"timestamptz","nullable":false,"default":true},"updated_at":{"type":"timestamptz","nullable":false,"default":true}
+  },
   "member_profile_records": {
     "id": {"type": "uuid", "nullable": false, "default": false},
     "household_id": {"type": "uuid", "nullable": false, "default": false},

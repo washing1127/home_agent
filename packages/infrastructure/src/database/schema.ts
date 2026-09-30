@@ -26,6 +26,23 @@ export interface MembersTable {
   created_at: Generated<Date>;
 }
 
+export interface AvatarAssetsTable {
+  id: string; household_id: string; uploaded_by_member_id: string; purpose: 'member' | 'assistant';
+  content_hash: string; storage_key: string; media_type: 'image/webp'; byte_size: Int64;
+  width: number; height: number; version: number; status: 'active' | 'superseded'; created_at: Generated<Date>;
+}
+
+export interface MemberAvatarSettingsTable {
+  id: string; household_id: string; member_id: string; avatar_asset_id: string | null;
+  version: number; updated_by_member_id: string; created_at: Generated<Date>; updated_at: Generated<Date>;
+}
+
+export interface MemberUiPreferencesTable {
+  id: string; household_id: string; member_id: string; assistant_avatar_asset_id: string | null;
+  font_scale: 'system' | 'standard' | 'large' | 'extra_large'; version: number;
+  created_at: Generated<Date>; updated_at: Generated<Date>;
+}
+
 export interface MemberProfileRecordsTable {
   id: string;
   household_id: string;
@@ -963,6 +980,9 @@ export interface SummarySourcesTable {
 export interface DatabaseSchema {
   households: HouseholdsTable;
   members: MembersTable;
+  avatar_assets: AvatarAssetsTable;
+  member_avatar_settings: MemberAvatarSettingsTable;
+  member_ui_preferences: MemberUiPreferencesTable;
   member_profile_records: MemberProfileRecordsTable;
   member_profile_versions: MemberProfileVersionsTable;
   invitations: InvitationsTable;

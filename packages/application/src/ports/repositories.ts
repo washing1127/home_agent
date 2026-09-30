@@ -13,6 +13,9 @@ export interface MutableRepository<Row, Input> extends AppendRepository<Row, Inp
 }
 export interface Repositories {
   members: MutableRepository<Records.MembersRecord, Records.NewMembers>;
+  avatarAssets: MutableRepository<Records.AvatarAssetsRecord, Records.NewAvatarAssets>;
+  memberAvatarSettings: MutableRepository<Records.MemberAvatarSettingsRecord, Records.NewMemberAvatarSettings>;
+  memberUiPreferences: MutableRepository<Records.MemberUiPreferencesRecord, Records.NewMemberUiPreferences>;
   conversations: ReadRepository<Records.ConversationsRecord>;
   messages: ReadRepository<Records.MessagesRecord>;
   sourceItems: ReadRepository<Records.SourceItemsRecord>;
