@@ -53,7 +53,7 @@ test('retrying an offline draft reuses its failed bubble instead of rendering a 
 test('signed-out people can submit password-manager populated native fields', () => {
   const onLogin=vi.fn();
   render(<MemoryRouter><App model={{ session: { kind: 'invite' }, messages: [], todos: [] }} actions={{onLogin}} /></MemoryRouter>);
-  expect(screen.getByRole('heading', { name: '登录家庭健康助理' })).toBeDefined();
+  expect(screen.getByRole('heading', { name: '登录家庭助手' })).toBeDefined();
   const username=screen.getByLabelText('用户名'),password=screen.getByLabelText('密码');
   fireEvent.input(username,{target:{value:'alice'}});fireEvent.input(password,{target:{value:'fictional-password'}});
   fireEvent.submit(screen.getByRole('button',{name:'登录'}).closest('form')!);
