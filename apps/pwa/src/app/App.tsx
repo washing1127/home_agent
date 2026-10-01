@@ -77,7 +77,7 @@ function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly act
     </header>
     {offline ? <p className="offline-notice" role="status">当前离线，消息尚未发送</p> : null}
     {model.actionError ? <p className="offline-notice" role="alert">{model.actionError}</p> : null}
-    <ChatScreen messages={messages} attachments={model.attachments} actions={actions} />
+    <ChatScreen messages={messages} attachments={model.attachments} actions={actions} memberName={member.memberName} memberAvatarUrl={model.uiPreferences?.memberAvatar?.contentUrl} assistantAvatarUrl={model.uiPreferences?.assistantAvatar?.contentUrl} />
     <ChatComposer disabled={member.connection === 'session_invalid'} hasReadyAttachment={model.attachments?.some(item => item.state === 'stored')} onSend={submit} onAddAttachment={actions?.onAddAttachment} />
   </main>;
 }

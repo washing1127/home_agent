@@ -8,6 +8,7 @@ async function mockSignedInChat(page: Page) {
   await page.route('**/api/v1/conversations/current', route => route.fulfill({ json: api({ id: '018f0f65-5c14-7d0e-8000-000000000001', latestSequenceNo: '0', processingVersion: '1', eventWatermark: '0' }) }));
   await page.route('**/api/v1/conversations/current/messages*', route => route.fulfill({ json: api({ items: [], hasMore: false }) }));
   await page.route('**/api/v1/conversations/current/state', route => route.fulfill({ json: api({ conversation: { id: '018f0f65-5c14-7d0e-8000-000000000001', latestSequenceNo: '0', processingVersion: '1', eventWatermark: '0' }, activeRuns: [], attachments: [], confirmations: [] }) }));
+  await page.route('**/api/v1/ui-preferences', route => route.fulfill({ json: api({ memberAvatar: null, assistantAvatar: null, fontScale: 'system', version: 1 }) }));
   await page.route('**/api/v1/events*', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
 }
 
@@ -21,7 +22,7 @@ test('member can log in with password and send a text message', async ({ page })
   await page.getByLabel('用户名').fill('alice');
   await page.getByLabel('密码').fill('fictional-password');
   await page.getByRole('button', { name: '登录' }).click();
-  await expect(page.getByRole('heading', { name: '家庭健康助理' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '家庭助手' })).toBeVisible();
 
   await page.route('**/api/v1/conversations/current/messages', route => route.fulfill({ status: 202, json: api({ message: { id: '018f0f65-5c14-7d0e-8000-000000000002', originalText: '今天感觉不错', attachmentIds: [] }, run: { id: '018f0f65-5c14-7d0e-8000-000000000003', status: 'queued', processingVersion: '1' }, supersededRunIds: [] }) }));
   await page.getByLabel('消息').fill('今天感觉不错');
@@ -29,6 +30,21 @@ test('member can log in with password and send a text message', async ({ page })
 
   await expect(page.getByText('今天感觉不错')).toBeVisible();
   await expect(page.getByText('已保存')).toBeVisible();
+});
+
+test('320px extra-large chat never lets bubbles cross avatar columns or create horizontal overflow', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await mockSignedInChat(page);
+  await page.route('**/api/v1/ui-preferences', route => route.fulfill({ json: api({ memberAvatar: null, assistantAvatar: null, fontScale: 'extra_large', version: 1 }) }));
+  await page.route('**/api/v1/conversations/current/messages*', route => route.fulfill({ json: api({ items: [
+    { id: '018f0f65-5c14-7d0e-8000-000000000031', sequenceNo: '2', role: 'user', createdAt: '2026-09-20T00:00:01.000Z', content: { kind: 'text', text: '用户超长内容'.repeat(20) }, attachments: [], deliveryState: 'saved' },
+    { id: '018f0f65-5c14-7d0e-8000-000000000030', sequenceNo: '1', role: 'assistant', createdAt: '2026-09-20T00:00:00.000Z', content: { kind: 'text', text: '助手超长内容'.repeat(20) }, attachments: [], deliveryState: 'saved', assistantState: 'complete', cards: [] },
+  ], hasMore: false }) }));
+  await page.goto('/');
+  await expect(page.locator('.message-row')).toHaveCount(2);
+  const layout = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, rows: [...document.querySelectorAll('.message-row')].map(row => { const avatar=row.querySelector('.avatar')!.getBoundingClientRect(), bubble=row.querySelector('.message')!.getBoundingClientRect(), own=row.classList.contains('message-row--own'); return own ? bubble.right <= avatar.left : bubble.left >= avatar.right; }) }));
+  expect(layout.overflow).toBe(0);
+  expect(layout.rows).toEqual([true, true]);
 });
 
 test('a failed attachment upload stays visible with a retryable error', async ({ page }) => {

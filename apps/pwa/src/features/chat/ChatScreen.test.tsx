@@ -5,6 +5,19 @@ import { ChatScreen } from './ChatScreen';
 
 afterEach(cleanup);
 
+test('uses fixed left and right avatar columns while retaining sender names and image fallback text', () => {
+  render(<ChatScreen messages={[{ id: 'assistant', role: 'assistant', text: '你好', delivery: 'saved', assistantState: 'complete' }, { id: 'self', role: 'user', text: '收到', delivery: 'saved' }]} memberName="王阿姨" memberAvatarUrl="/broken-member.webp" assistantAvatarUrl="/broken-assistant.webp" />);
+  const assistant = screen.getByTestId('message-row-assistant'), self = screen.getByTestId('message-row-self');
+  expect(assistant.getAttribute('data-avatar-column')).toBe('left');
+  expect(self.getAttribute('data-avatar-column')).toBe('right');
+  expect(screen.getByText('家庭助手')).toBeDefined();
+  expect(screen.queryByText('王阿姨')).toBeNull();
+  fireEvent.error(screen.getByAltText('家庭助手头像'));
+  fireEvent.error(screen.getByAltText('王阿姨头像'));
+  expect(screen.getByText('家')).toBeDefined();
+  expect(screen.getByText('王')).toBeDefined();
+});
+
 test('superseded reply remains available in a collapsed, inert bubble', () => {
   render(<ChatScreen messages={[{ id: 'old-reply', role: 'assistant', text: '这是已显示的一段旧回复。', assistantState: 'superseded', delivery: 'saved', tts: { status: 'ready' }, confirmation: { id: 'confirmation-1', summary: '记录血压 140/90', about: '王阿姨', status: 'pending' } }]} />);
   expect(screen.getByText('已停止，正在根据你的新消息重新处理')).toBeDefined();

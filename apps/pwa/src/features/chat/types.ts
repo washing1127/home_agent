@@ -36,6 +36,14 @@ export interface ChatMessage {
   readonly tts?: TtsModel;
 }
 
+export interface SenderView {
+  readonly id: string;
+  readonly displayName: string;
+  readonly avatarUrl?: string | undefined;
+  readonly fallbackText: string;
+  readonly kind: 'member' | 'assistant' | 'system';
+}
+
 export interface AttachmentModel {
   readonly id: string;
   readonly serverId?: string;
