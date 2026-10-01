@@ -65,6 +65,11 @@ export const ApplicationConfigSchema = StrictObject({
     messageRateLimitPerMinute: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000 })),
     allowedMediaTypes: Type.Array(Type.Union([Type.Literal('audio/webm'), Type.Literal('audio/mp4'), Type.Literal('image/jpeg'), Type.Literal('image/png'), Type.Literal('image/webp'), Type.Literal('application/pdf')]), { minItems: 1, uniqueItems: true }),
   })),
+  avatars: Type.Optional(StrictObject({
+    storageRoot: Type.String({ minLength: 1, maxLength: 1024 }),
+    maxBytes: Type.Integer({ minimum: 1, maximum: 10485760 }),
+    uploadRateLimitPerMinute: Type.Integer({ minimum: 1, maximum: 1000 }),
+  })),
 });
 
 export type ApplicationConfig = Static<typeof ApplicationConfigSchema>;

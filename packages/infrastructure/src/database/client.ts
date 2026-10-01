@@ -1,5 +1,6 @@
 import { Kysely, PostgresDialect } from 'kysely';
 import { randomBytes } from 'node:crypto';
+import { v7 } from 'uuid';
 import pg from 'pg';
 import type { DatabaseSchema } from './schema';
 import { createRepositories } from './repositories';
@@ -23,6 +24,8 @@ import { createReminderSchedulingStore } from './reminder-scheduling-store';
 import { createPushDeliveryStore } from './push-delivery-store';
 import { createConfirmationHttpStore } from './confirmation-http-store';
 import { createAdminOperationsStore } from './admin-operations-store';
+import { createUiPreferencesHttpStore } from './ui-preferences-store';
+import { createUiPreferencesService } from '@home-health/application';
 
 /** Internal connection factory. Never handed to application code or Agent Core. */
 export function createKysely(connectionString: string): Kysely<DatabaseSchema> {
@@ -34,10 +37,13 @@ export function createDatabase(connectionString: string, options: { queryCursorS
   const db = createKysely(connectionString);
   const memberEventWakeups=createMemberEventWakeups(connectionString);
   const pushDelivery=createPushDeliveryStore(connectionString);
+  const repositories=createRepositories(db),unitOfWork=createUnitOfWork(db);
   return {
     households: { create: (input: Parameters<typeof insert<'households'>>[3]) => insert(db, 'households', null, input) },
-    repositories: createRepositories(db),
-    unitOfWork: createUnitOfWork(db),
+    repositories,
+    unitOfWork,
+    uiPreferences: createUiPreferencesService({unitOfWork,newId:v7,now:()=>new Date()}),
+    uiPreferencesHttp: createUiPreferencesHttpStore(db),
     auth: createAuthStore(db),
     attachmentStore: createAttachmentStore(db),
     messageStore: createReliableMessageStore(db),

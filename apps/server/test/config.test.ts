@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { describe, expect, test } from 'vitest';
 
 import { APPLICATION_CONFIG_SCHEMA_VERSION } from '@home-health/contracts';
-import { parseApplicationConfig, resolveModelInputTokenBudget } from '../src/bootstrap/config';
+import { parseApplicationConfig, resolveAvatarConfig, resolveModelInputTokenBudget } from '../src/bootstrap/config';
 import { workerContextBudgetLimits } from '../src/entrypoints/worker';
 
 function providerRouteConfig(fallbacks: string[]) {
@@ -46,6 +46,14 @@ function providerRouteConfig(fallbacks: string[]) {
 }
 
 describe('application configuration', () => {
+  test('derives private avatar defaults from attachment storage and validates explicit overrides', () => {
+    const attachments = { storageRoot: '/srv/private/attachments', maxBytes: 1024, allowedMediaTypes: ['image/png'] };
+    const raw = { ...providerRouteConfig([]), attachments };
+    expect(resolveAvatarConfig(parseApplicationConfig(JSON.stringify(raw)))).toEqual({ storageRoot: '/srv/private/attachments/avatars', maxBytes: 5 * 1024 * 1024, uploadRateLimitPerMinute: 10 });
+    const configured = { ...raw, avatars: { storageRoot: '/srv/private/avatars', maxBytes: 2048, uploadRateLimitPerMinute: 7 } };
+    expect(resolveAvatarConfig(parseApplicationConfig(JSON.stringify(configured)))).toEqual({ storageRoot: '/srv/private/avatars', maxBytes: 2048, uploadRateLimitPerMinute: 7 });
+    expect(() => parseApplicationConfig(JSON.stringify({ ...configured, avatars: { ...configured.avatars, storageRoot: 'relative/avatars' } }))).toThrowError(expect.objectContaining({ code: 'CONFIG_INVALID' }));
+  });
   test('defaults the model input budget to 256k and caps it to every routed model capability', () => {
     const raw = providerRouteConfig([]);
     raw.providers[0]!.limits = { maxInputTokens: 128_000 };

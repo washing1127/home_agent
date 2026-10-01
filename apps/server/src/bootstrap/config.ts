@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import {
   SafeError,
@@ -66,6 +67,7 @@ function validateHttpAuth(config: ApplicationConfig): void {
 
 function validateAttachments(config: ApplicationConfig): void {
   if (config.attachments && !config.attachments.storageRoot.startsWith('/')) throw configError('The attachment storage root must be an absolute path.');
+  if (config.avatars && !config.avatars.storageRoot.startsWith('/')) throw configError('The avatar storage root must be an absolute path.');
 }
 
 export function parseApplicationConfig(raw: string): ApplicationConfig {
@@ -108,4 +110,12 @@ export function resolveModelInputTokenBudget(config: ApplicationConfig): number 
     .map(provider => (provider.limits as { maxInputTokens?: unknown }).maxInputTokens)
     .filter((value): value is number => Number.isSafeInteger(value) && (value as number) > 0);
   return Math.min(configured, ...limits);
+}
+
+export function resolveAvatarConfig(config: ApplicationConfig) {
+  return {
+    storageRoot: config.avatars?.storageRoot ?? join(config.attachments?.storageRoot ?? '/data/attachments', 'avatars'),
+    maxBytes: config.avatars?.maxBytes ?? 5 * 1024 * 1024,
+    uploadRateLimitPerMinute: config.avatars?.uploadRateLimitPerMinute ?? 10,
+  };
 }
