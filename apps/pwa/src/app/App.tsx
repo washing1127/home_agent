@@ -1,5 +1,5 @@
 import { Route, Routes } from 'react-router-dom';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { UiPreferencesView } from '@home-health/contracts';
 import { ChatComposer } from '../features/chat/ChatComposer';
 import { ChatScreen } from '../features/chat/ChatScreen';
@@ -46,6 +46,12 @@ function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly act
   const [optimisticMessages, setOptimisticMessages] = useState<readonly ChatMessage[]>([]);
   const [requestedDraft,setRequestedDraft]=useState<string>();
   const retryDraft=useRef<{id:string;text:string;clientMessageKey:string}|undefined>(undefined);
+  const fontScale=model.uiPreferences?.fontScale??'system';
+  useEffect(()=>{
+    const root=document.documentElement,previous=root.dataset.fontScale;
+    root.dataset.fontScale=fontScale;
+    return()=>{if(previous===undefined)delete root.dataset.fontScale;else root.dataset.fontScale=previous;};
+  },[fontScale]);
   if (model.session.kind === 'invalid') return <LoginView onLogin={actions?.onLogin} error="登录已失效，请重新登录。"/>;
   const member = model.session.kind === 'active' ? model.session : undefined;
   if (member === undefined) return <LoginView onLogin={actions?.onLogin} error={model.actionError}/>;
@@ -72,7 +78,6 @@ function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly act
     });
   };
   const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const fontScale=model.uiPreferences?.fontScale??'system';
   const statusLabel=offline?'离线':member.connection==='reconnecting'?'正在重连':member.connection==='session_invalid'?'登录已失效':'在线';
   return <main className="pwa-shell" data-reduced-motion={reducedMotion ? 'true' : 'false'} data-font-scale={fontScale}>
     <header className="app-header">

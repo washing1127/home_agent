@@ -45,7 +45,9 @@ test('320px extra-large chat never lets bubbles cross avatar columns or create h
   const layout = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, rows: [...document.querySelectorAll('.message-row')].map(row => { const avatar=row.querySelector('.avatar')!.getBoundingClientRect(), bubble=row.querySelector('.message')!.getBoundingClientRect(), own=row.classList.contains('message-row--own'); return own ? bubble.right <= avatar.left : bubble.left >= avatar.right; }) }));
   expect(layout.overflow).toBe(0);
   expect(layout.rows).toEqual([true, true]);
-  expect((await page.getByRole('textbox',{name:'消息'}).boundingBox())?.width).toBeGreaterThanOrEqual(72);
+  const textbox=page.getByRole('textbox',{name:'消息'});
+  expect((await textbox.boundingBox())?.width).toBeGreaterThanOrEqual(72);
+  expect(await textbox.evaluate(element=>element.scrollHeight<=element.clientHeight)).toBe(true);
 });
 
 test('a failed attachment upload stays visible with a retryable error', async ({ page }) => {

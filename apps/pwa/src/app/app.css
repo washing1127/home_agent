@@ -67,4 +67,13 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .invite-view form { display: grid; gap: 0.5rem; padding: 1rem; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-soft); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } }
-@media (max-width: 480px) { .todo-item { align-items: stretch; flex-direction: column; } .app-header { gap: 0.4rem; } .header-actions { gap: 0.3rem; } }
+@media (max-width: 480px) {
+  .todo-item { align-items: stretch; flex-direction: column; }
+  .app-header { gap: 0.4rem; }
+  .header-actions { gap: 0.3rem; }
+  .pwa-shell[data-font-scale="extra_large"] .composer-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pwa-shell[data-font-scale="extra_large"] [data-composer-control="text"] { grid-column: 1 / -1; grid-row: 1; }
+  .pwa-shell[data-font-scale="extra_large"] [data-composer-control="attachment"] { grid-column: 1; grid-row: 2; }
+  .pwa-shell[data-font-scale="extra_large"] [data-composer-control="record"] { grid-column: 2; grid-row: 2; }
+  .pwa-shell[data-font-scale="extra_large"] [data-composer-control="send"] { grid-column: 3; grid-row: 2; }
+}
