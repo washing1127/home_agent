@@ -5,6 +5,14 @@ import { ChatComposer } from './ChatComposer';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+test('orders plus, text input, recording and send while attachment cancellation preserves the draft', () => {
+  render(<ChatComposer />);
+  const controls=[screen.getByRole('button',{name:'添加附件'}),screen.getByRole('textbox',{name:'消息'}),screen.getByRole('button',{name:'开始录音'}),screen.getByRole('button',{name:'发送'})];
+  expect(controls.map(control=>control.getAttribute('data-composer-control'))).toEqual(['attachment','text','record','send']);
+  fireEvent.change(controls[1]!,{target:{value:'保留这段草稿'}});fireEvent.click(controls[0]!);fireEvent.click(screen.getByRole('button',{name:'取消'}));
+  expect((screen.getByRole('textbox',{name:'消息'}) as HTMLTextAreaElement).value).toBe('保留这段草稿');
+});
+
 test('records microphone audio as an attachment and always releases the track', async () => {
   const stopTrack = vi.fn();
   const onAddAttachment = vi.fn();
@@ -24,8 +32,8 @@ test('records microphone audio as an attachment and always releases the track', 
 
   render(<ChatComposer onAddAttachment={onAddAttachment} />);
   fireEvent.click(screen.getByRole('button', { name: '开始录音' }));
-  await screen.findByRole('button', { name: '停止录音' });
-  fireEvent.click(screen.getByRole('button', { name: '停止录音' }));
+  await screen.findByRole('button', { name: '完成录音' });
+  fireEvent.click(screen.getByRole('button', { name: '完成录音' }));
 
   await waitFor(() => expect(onAddAttachment).toHaveBeenCalledOnce());
   expect(onAddAttachment.mock.calls[0]?.[0]).toMatchObject({ name: expect.stringMatching(/^录音-.*\.webm$/), type: 'audio/webm' });

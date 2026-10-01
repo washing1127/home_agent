@@ -50,7 +50,13 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .todo-item p { margin: 0; }
 .chat-composer { position: sticky; bottom: 0; display: grid; gap: 0.5rem; padding: 0.75rem 0 max(0.75rem, var(--safe-area-bottom)); background: var(--color-canvas); }
 .chat-composer textarea, .invite-view input { width: 100%; min-height: 44px; padding: 0.65rem; border: 1px solid #718078; border-radius: 10px; background: #fff; }
-.composer-actions { justify-content: space-between; }
+.composer-actions { display: grid; grid-template-columns: var(--touch-target) minmax(0, 1fr) auto auto; align-items: end; justify-content: stretch; }
+.composer-actions textarea { min-width: 0; resize: none; }
+.attachment-sheet { position: fixed; inset: auto 0 0; z-index: 40; width: min(100%, 720px); margin: auto; padding: 1rem max(1rem, var(--safe-area-right)) max(1rem, var(--safe-area-bottom)); border: 1px solid var(--color-border); border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: var(--color-surface); box-shadow: 0 -8px 28px #16251d26; }
+.attachment-sheet-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; margin: 0.8rem 0; }
+.attachment-sheet-options button { width: 100%; }
+.voice-recorder { padding: 0.75rem; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); }
+.voice-recorder [role="timer"] { margin: 0 0 0.5rem; font-variant-numeric: tabular-nums; font-weight: 700; }
 .attachment-button { position: relative; display: inline-flex; align-items: center; }
 .attachment-button input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .offline-notice { padding: 0.6rem; border-radius: 8px; background: #fff0d5; color: #6b4500; }
