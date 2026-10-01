@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen,waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, test, vi } from 'vitest';
 import { App, type PwaUiModel } from './App';
@@ -53,7 +53,7 @@ test('sending adds a clearly transient message before the server has saved it', 
   fireEvent.click(screen.getByRole('button', { name: '发送' }));
   expect(onSend).toHaveBeenCalledWith('晚饭后吃药',expect.any(String));
   expect(screen.getByText('正在发送')).toBeDefined();
-  expect(screen.getByText('晚饭后吃药')).toBeDefined();
+  expect(screen.getByText('晚饭后吃药',{selector:'article > p:first-child'})).toBeDefined();
   expect(scrollTo).toHaveBeenCalledWith({top:document.documentElement.scrollHeight,behavior:'auto'});
 });
 
@@ -72,6 +72,8 @@ test('retrying an offline draft reuses its failed bubble instead of rendering a 
   expect(screen.getAllByText('虚构弱网消息',{selector:'article > p:first-child'})).toHaveLength(1);
   expect(screen.getByText('正在发送')).toBeDefined();
 });
+
+test('restores the draft when an apparently online send fails',async()=>{const onSend=vi.fn(async()=>{throw new Error('network lost');});render(<MemoryRouter><App model={chatModel} actions={{onSend}}/></MemoryRouter>);const input=screen.getByRole('textbox',{name:'消息'});fireEvent.change(input,{target:{value:'弱网草稿'}});fireEvent.click(screen.getByRole('button',{name:'发送'}));await waitFor(()=>expect((input as HTMLTextAreaElement).value).toBe('弱网草稿'));expect(screen.getByText('未发送')).toBeDefined();});
 
 test('signed-out people can submit password-manager populated native fields', () => {
   const onLogin=vi.fn();

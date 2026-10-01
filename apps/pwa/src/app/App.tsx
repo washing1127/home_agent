@@ -51,7 +51,7 @@ function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly act
   if (member === undefined) return <LoginView onLogin={actions?.onLogin} error={model.actionError}/>;
   const offline = member.connection === 'offline';
   const messages = [...model.messages, ...optimisticMessages];
-  const submit = (text: string): boolean => {
+  const submit = (text: string): boolean | void | Promise<boolean | void> => {
     const delivery = offline ? 'send_failed' : 'transient';
     const retry=retryDraft.current?.text===text?retryDraft.current:undefined;
     const id = retry?.id??`local-${crypto.randomUUID()}`,clientMessageKey=retry?.clientMessageKey??crypto.randomUUID();
@@ -60,15 +60,16 @@ function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly act
       : [...current, { id, role: 'user', text, delivery }]);
     scrollPageToEnd();
     if (offline) {retryDraft.current={id,text,clientMessageKey};return false;}
-    Promise.resolve(actions?.onSend?.(text,clientMessageKey)).then((saved) => {
+    return Promise.resolve(actions?.onSend?.(text,clientMessageKey)).then((saved) => {
       if (saved === false) return;
       if(retryDraft.current?.id===id)retryDraft.current=undefined;
       setOptimisticMessages((current) => current.filter((message) => message.id !== id));
+      return saved;
     }).catch(() => {
       retryDraft.current={id,text,clientMessageKey};
       setOptimisticMessages((current) => current.map((message) => message.id === id ? { ...message, delivery: 'send_failed' } : message));
+      throw new Error('message send failed');
     });
-    return true;
   };
   const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const fontScale=model.uiPreferences?.fontScale??'system';

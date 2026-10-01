@@ -45,6 +45,7 @@ test('320px extra-large chat never lets bubbles cross avatar columns or create h
   const layout = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, rows: [...document.querySelectorAll('.message-row')].map(row => { const avatar=row.querySelector('.avatar')!.getBoundingClientRect(), bubble=row.querySelector('.message')!.getBoundingClientRect(), own=row.classList.contains('message-row--own'); return own ? bubble.right <= avatar.left : bubble.left >= avatar.right; }) }));
   expect(layout.overflow).toBe(0);
   expect(layout.rows).toEqual([true, true]);
+  expect((await page.getByRole('textbox',{name:'消息'}).boundingBox())?.width).toBeGreaterThanOrEqual(72);
 });
 
 test('a failed attachment upload stays visible with a retryable error', async ({ page }) => {
@@ -53,7 +54,8 @@ test('a failed attachment upload stays visible with a retryable error', async ({
   await page.route('**/api/v1/attachments', route => { attempts += 1; return route.fulfill({ status: 413, json: { ok: false, error: { code: 'ATTACHMENT_TOO_LARGE', message: '文件太大', retryable: false }, requestId: 'request-1', serverTime: '2026-09-20T00:00:00.000Z' } }); });
   await page.goto('/');
 
-  await page.getByLabel('添加附件').setInputFiles({ name: 'fictional-report.pdf', mimeType: 'application/pdf', buffer: Buffer.from('fictional') });
+  await page.getByRole('button',{name:'添加附件'}).click();
+  await page.getByRole('dialog',{name:'添加附件'}).locator('input[accept="application/pdf"]').setInputFiles({ name: 'fictional-report.pdf', mimeType: 'application/pdf', buffer: Buffer.from('fictional') });
   await expect(page.getByText('fictional-report.pdf', { exact: true })).toBeVisible();
   await expect(page.getByText('上传失败')).toBeVisible();
   await expect(page.getByRole('button', { name: '重试fictional-report.pdf' })).toBeVisible();
@@ -71,7 +73,8 @@ test('uploaded attachment id is included when the message is submitted', async (
     await route.fulfill({ status: 202, json: api({ message: { id: '018f0f65-5c14-7d0e-8000-000000000011', originalText: null, attachmentIds: [attachmentId] }, run: { id: '018f0f65-5c14-7d0e-8000-000000000012', status: 'queued', processingVersion: '2' }, supersededRunIds: [] }) });
   });
   await page.goto('/');
-  await page.getByLabel('添加附件').setInputFiles({ name: 'fictional-report.pdf', mimeType: 'application/pdf', buffer: Buffer.from('fictional') });
+  await page.getByRole('button',{name:'添加附件'}).click();
+  await page.getByRole('dialog',{name:'添加附件'}).locator('input[accept="application/pdf"]').setInputFiles({ name: 'fictional-report.pdf', mimeType: 'application/pdf', buffer: Buffer.from('fictional') });
   await expect(page.getByText('已准备好')).toBeVisible();
   await page.getByRole('button', { name: '发送' }).click();
   await expect.poll(() => submitted).toMatchObject({ attachmentIds: [attachmentId] });
@@ -86,4 +89,26 @@ test('pending confirmation can be approved through the server route', async ({ p
   await page.goto('/');
   await page.getByRole('button',{name:'确认记录'}).click();
   await expect.poll(()=>resolved).toBe(true);
+});
+
+test('menu restores focus, broken avatars fall back, and attachment and microphone failures stay operable',async({page,context})=>{
+  await mockSignedInChat(page);
+  await page.route('**/api/v1/ui-preferences',route=>route.fulfill({json:api({memberAvatar:{id:'018f0f65-5c14-7d0e-8000-000000000040',purpose:'member',contentUrl:'/broken-avatar.webp?v=1',version:1},assistantAvatar:null,fontScale:'system',version:1})}));
+  await page.route('**/api/v1/conversations/current/messages*',route=>route.fulfill({json:api({items:[{id:'018f0f65-5c14-7d0e-8000-000000000041',sequenceNo:'1',role:'user',createdAt:'2026-09-20T00:00:00.000Z',content:{kind:'text',text:'头像回退测试'},attachments:[],deliveryState:'saved'}],hasMore:false})}));
+  await context.grantPermissions([]);
+  await page.goto('/');
+  const menu=page.getByRole('button',{name:'打开菜单'});await menu.click();await expect(page.getByRole('dialog',{name:'家庭助手菜单'})).toBeVisible();await page.keyboard.press('Escape');await expect(menu).toBeFocused();
+  await expect(page.locator('.avatar span')).toHaveText('小');
+  await page.getByRole('button',{name:'添加附件'}).click();await expect(page.getByRole('dialog',{name:'添加附件'})).toBeVisible();for(const label of ['拍照','从相册选择','选择 PDF','选择音频'])await expect(page.getByRole('button',{name:label})).toBeVisible();await page.getByRole('button',{name:'取消'}).click();
+  await page.getByRole('button',{name:'开始录音'}).click();await expect(page.getByRole('alert')).toContainText(/麦克风|录音/);
+});
+
+test('completed replies expose tts and memory editing without enabling controls on streaming replies',async({page})=>{
+  await mockSignedInChat(page);const memoryId='018f0f65-5c14-7d0e-8000-000000000050';
+  await page.route('**/api/v1/conversations/current/messages*',route=>route.fulfill({json:api({items:[
+    {id:'018f0f65-5c14-7d0e-8000-000000000052',sequenceNo:'2',role:'assistant',createdAt:'2026-09-20T00:00:01.000Z',content:{kind:'text',text:'仍在整理'},attachments:[],deliveryState:'saved',assistantState:'streaming',cards:[]},
+    {id:'018f0f65-5c14-7d0e-8000-000000000051',sequenceNo:'1',role:'assistant',createdAt:'2026-09-20T00:00:00.000Z',content:{kind:'text',text:'完整回复'},attachments:[],deliveryState:'saved',assistantState:'complete',cards:[{kind:'memory',memory:{id:memoryId,entityVersion:'1',status:'active',summary:'体重 70 kg',about:'小安'}}]},
+  ],hasMore:false})}));
+  await page.route(`**/api/v1/memories/${memoryId}`,route=>route.fulfill({json:api({id:memoryId,status:'active',version:1,summary:'体重 70 kg',editMode:'fields',fields:[{key:'value',label:'数值',kind:'number',value:'70'},{key:'unit',label:'单位',kind:'unit',value:'kg'}]})}));
+  await page.goto('/');await expect(page.getByRole('button',{name:'播放回复'})).toHaveCount(1);await page.getByRole('button',{name:'修改记忆'}).click();await expect(page.getByRole('dialog',{name:'修改记忆'})).toBeVisible();await expect(page.getByLabel('数值')).toHaveValue('70');
 });

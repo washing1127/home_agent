@@ -13,4 +13,7 @@ test('chat controls remain usable with reduced motion and touch targets', async 
   expect(box?.height).toBeGreaterThanOrEqual(44);
   await expect(page.getByRole('status', { name: '' }).filter({ hasText: /连接|离线|登录已失效/ })).toBeVisible();
   await expect(send).toHaveCSS('animation-duration', '1e-05s');
+  const bottomPadding=await page.locator('.chat-composer').evaluate(element=>Number.parseFloat(getComputedStyle(element).paddingBottom));expect(bottomPadding).toBeGreaterThanOrEqual(12);
+  const controls=page.locator('.composer-actions button');
+  for(let index=0;index<await controls.count();index++){const target=await controls.nth(index).boundingBox();expect(target?.width).toBeGreaterThanOrEqual(44);expect(target?.height).toBeGreaterThanOrEqual(44);}
 });

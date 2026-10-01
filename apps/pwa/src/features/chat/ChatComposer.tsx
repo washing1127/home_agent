@@ -4,7 +4,7 @@ import { VoiceRecorder } from '../audio/VoiceRecorder';
 
 export interface ChatComposerProps {
   readonly disabled?: boolean | undefined;
-  readonly onSend?: ((text: string) => boolean | void) | undefined;
+  readonly onSend?: ((text: string) => boolean | void | Promise<boolean | void>) | undefined;
   readonly onAddAttachment?: ((file?: File) => void) | undefined;
   readonly hasReadyAttachment?: boolean | undefined;
   readonly requestedDraft?: string | undefined;
@@ -17,7 +17,9 @@ export function ChatComposer({ disabled = false, onSend, onAddAttachment, hasRea
   const submit = () => {
     const trimmed = text.trim();
     if ((trimmed.length === 0 && !hasReadyAttachment) || disabled) return;
-    if (onSend?.(trimmed) !== false) setText('');
+    const result=onSend?.(trimmed);
+    if(result&&typeof result==='object'){void result.then(saved=>{if(saved!==false)setText(current=>current===text?'':current);}).catch(()=>undefined);return;}
+    if (result !== false) setText('');
   };
 
   return <form className="chat-composer" onSubmit={(event) => { event.preventDefault(); submit(); }}>
@@ -25,7 +27,7 @@ export function ChatComposer({ disabled = false, onSend, onAddAttachment, hasRea
     <div className="composer-actions">
       <button type="button" data-composer-control="attachment" aria-label="添加附件" disabled={disabled} onClick={()=>setSheetOpen(true)}>＋</button>
       <textarea data-composer-control="text" id="message-input" aria-label="消息" value={text} disabled={disabled} onChange={(event) => setText(event.target.value)} placeholder="输入想说的话" rows={1} />
-      <button type="button" data-composer-control="record" disabled={disabled} aria-pressed={recording} onClick={()=>setRecording(true)}>开始录音</button>
+      <button type="button" data-composer-control="record" aria-label="开始录音" disabled={disabled} aria-pressed={recording} onClick={()=>setRecording(true)}>录音</button>
       <button type="submit" data-composer-control="send" disabled={disabled || (text.trim().length === 0 && !hasReadyAttachment)}>发送</button>
     </div>
     <AttachmentSheet open={sheetOpen} onClose={()=>setSheetOpen(false)} onSelect={file=>onAddAttachment?.(file)}/>
