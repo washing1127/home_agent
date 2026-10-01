@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Static } from '@sinclair/typebox';
-import { MessageViewSchema, type SessionView, type UiPreferencesView } from '@home-health/contracts';
+import { MessageViewSchema, SafeError, type SessionView, type UiPreferencesView } from '@home-health/contracts';
 import { ApiClient } from '../api/http-client';
 import { createSseClient } from '../api/sse-client';
 import type { AttachmentModel, ChatMessage, ConnectionState } from '../features/chat/types';
 import { App, type PwaUiModel } from './App';
 import { createPwaState } from './state';
 import { cropAvatarImageBlob } from '../features/settings/AvatarEditor';
+import type { MemoryView } from '../api/schemas';
 
 export async function commitAvatarUpload(previous: UiPreferencesView, upload: Promise<UiPreferencesView>): Promise<UiPreferencesView> {
   try { return await upload; } catch { return previous; }
 }
+
+export async function commitMemoryUpdate(update:Promise<MemoryView>,refresh:()=>Promise<MemoryView>):Promise<{view:MemoryView;conflicted:boolean}>{try{return{view:await update,conflicted:false};}catch(error){if(error instanceof SafeError&&error.code==='STATE_CONFLICT')return{view:await refresh(),conflicted:true};throw error;}}
 
 const confirmationStatus = (status: string): NonNullable<ChatMessage['confirmation']>['status'] => {
   if (status === 'confirmed' || status === 'modified') return 'approved';
@@ -21,6 +24,7 @@ const confirmationStatus = (status: string): NonNullable<ChatMessage['confirmati
 export const messageModel = (message: Static<typeof MessageViewSchema>): ChatMessage => {
  const role: ChatMessage['role'] = message.role === 'system_event' ? 'system' : message.role as 'user' | 'assistant';
  const confirmation = message.cards?.find(card => card.kind === 'confirmation');
+ const memory=message.cards?.find(card=>card.kind==='memory');
  const extracted=message.attachments.find(attachment=>attachment.extractedText);
  const attachmentText=extracted?.extractedText
    ? `${extracted.mediaType.startsWith('audio/')?'语音转写':extracted.mediaType==='application/pdf'?'文档提取':'图片识别'}：${extracted.extractedText}${extracted.extractionTruncated?'（内容过长，已截断）':''}`
@@ -33,6 +37,7 @@ export const messageModel = (message: Static<typeof MessageViewSchema>): ChatMes
   ...(message.assistantState ? { assistantState: message.assistantState as NonNullable<ChatMessage['assistantState']> } : {}),
   ...(message.role === 'assistant' && message.assistantState === 'complete' ? { tts: { status: 'ready' as const } } : {}),
   ...(confirmation?.kind === 'confirmation' ? { confirmation: { id: confirmation.confirmation.id, summary: confirmation.confirmation.prompt, about: '当前对话', status: confirmationStatus(confirmation.confirmation.status) } } : {}),
+  ...(memory?.kind==='memory'?{memory:{id:memory.memory.id,summary:memory.memory.summary,about:memory.memory.about,status:memory.memory.status==='withdrawn'?'retracted' as const:'active' as const}}:{}),
  });
 };
 
@@ -89,6 +94,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   const [sessionInvalid, setSessionInvalid] = useState(false);
   const [actionError, setActionError] = useState<string>();
   const [uiPreferences, setUiPreferences] = useState<UiPreferencesView>({ memberAvatar: null, assistantAvatar: null, fontScale: 'system', version: 1 });
+  const [memoryEditor,setMemoryEditor]=useState<MemoryView>();
   const [sseGeneration, setSseGeneration] = useState(0);
   const pwaState = useRef(createPwaState());
   const reachable = useRef(navigator.onLine);
@@ -154,7 +160,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
     return startReconnectPolling(()=>load(session),10_000);
   },[load,session]);
 
-  const model: PwaUiModel = useMemo(() => ({ session: session ? { kind: 'active', memberName: session.memberName, connection } : sessionInvalid ? { kind: 'invalid' } : { kind: 'invite' }, messages, attachments, todos: [], uiPreferences, ...(actionError ? { actionError } : {}) }), [actionError, attachments, connection, messages, session, sessionInvalid, uiPreferences]);
+  const model: PwaUiModel = useMemo(() => ({ session: session ? { kind: 'active', memberName: session.memberName, connection } : sessionInvalid ? { kind: 'invalid' } : { kind: 'invite' }, messages, attachments, todos: [], uiPreferences, ...(memoryEditor?{memoryEditor}:{}), ...(actionError ? { actionError } : {}) }), [actionError, attachments, connection, memoryEditor, messages, session, sessionInvalid, uiPreferences]);
   return <App model={model} actions={{
     onLogin: async (username,password) => {setActionError(undefined);try{const active=await runtimeClient.login(username,password);runtimeClient.setCsrfToken(active.csrfToken);setSessionInvalid(false);setSession(active);await load(active);}catch{setActionError('用户名或密码错误。');}},
     onLogout:async()=>{await runtimeClient.logout().catch(()=>undefined);loadGeneration.current+=1;localStorage.removeItem('home-health:last-event-id');pwaState.current=createPwaState();setSession(undefined);setSessionInvalid(false);setMessages([]);setAttachments([]);setActionError(undefined);},
@@ -182,6 +188,10 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
     onFontScaleChange: value => { setActionError(undefined); void runtimeClient.updateUiPreferences({ schemaVersion: 1, fontScale: value, expectedVersion: uiPreferences.version }).then(setUiPreferences).catch(() => setActionError('字体大小未能保存，请重试。')); },
     onAvatarChange: (target,file) => { setActionError(undefined); void cropAvatarImageBlob(file).then(blob => commitAvatarUpload(uiPreferences, runtimeClient.uploadAvatar(target, blob, uiPreferences.version))).then(setUiPreferences).catch(() => setActionError('头像上传失败，已保留原头像。')); },
     onConfirm: (id, decision) => { setActionError(undefined); void runtimeClient.resolveConfirmation(id, crypto.randomUUID(), decision).then(() => session && load(session)).catch(() => setActionError('确认操作未完成，请重试。')); },
+    onEditMemory:id=>{setActionError(undefined);void runtimeClient.getMemory(id).then(setMemoryEditor).catch(()=>setActionError('记忆暂时无法打开，请重试。'));},
+    onCloseMemoryEditor:()=>setMemoryEditor(undefined),
+    onSaveMemory:input=>{setActionError(undefined);void commitMemoryUpdate(runtimeClient.updateMemory(input.memoryId,{schemaVersion:1,expectedVersion:input.expectedVersion,fields:input.fields,reason:input.reason,clientActionKey:crypto.randomUUID()}),()=>runtimeClient.getMemory(input.memoryId)).then(result=>{setMemoryEditor(result.view);if(result.conflicted)setActionError('这条记忆已经变化，已刷新为最新版本，请重新确认。');else{setMemoryEditor(undefined);if(session)void load(session);}}).catch(()=>setActionError('记忆修改未能保存，请重试。'));},
+    onRetractMemory:id=>{setActionError(undefined);void runtimeClient.getMemory(id).then(view=>runtimeClient.retractMemory(id,{schemaVersion:1,expectedVersion:view.version,reason:'用户从记忆卡片撤回',clientActionKey:crypto.randomUUID()})).then(()=>{setMemoryEditor(undefined);if(session)return load(session);}).catch(()=>setActionError('记忆撤回未完成，请重试。'));},
     onTtsAction: (messageId, action) => {
       if (action === 'request') {
         const existingAudio = audioByMessage.current.get(messageId);

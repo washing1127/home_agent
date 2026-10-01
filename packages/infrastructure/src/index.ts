@@ -16,6 +16,8 @@ export { createProviderCallAuditStore } from './database/provider-call-audit-sto
 export { createAdminOperationsStore } from './database/admin-operations-store';
 export { createUiPreferencesHttpStore } from './database/ui-preferences-store';
 export type { UiPreferencesHttpStore, UiPreferencesHttpIdentity } from './database/ui-preferences-store';
+export { createMemoryHttpStore } from './database/memory-http-store';
+export type { MemoryHttpStore, MemoryHttpIdentity } from './database/memory-http-store';
 export { createRetrievalRepository } from './database/retrieval-repository';
 export { migrateDatabaseUrl } from './database/migration-entrypoint';
 export * from './providers/fake/index';

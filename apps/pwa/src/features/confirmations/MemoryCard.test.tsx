@@ -1,0 +1,25 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
+import { ConfirmationCard } from './ConfirmationCard';
+import { MemoryCard } from './MemoryCard';
+import { MemoryEditor } from './MemoryEditor';
+
+afterEach(cleanup);
+
+test('confirmation clearly names its subject and says the content is not effective yet',()=>{
+ render(<ConfirmationCard confirmation={{id:'c1',summary:'记录青霉素过敏',about:'王阿姨',status:'pending'}} onConfirm={vi.fn()}/>);
+ expect(screen.getByText('请确认，尚未生效')).toBeDefined();expect(screen.getByText('关于：王阿姨')).toBeDefined();
+});
+
+test('active memory exposes correction and retraction while withdrawn memory is inert',()=>{
+ const onEdit=vi.fn(),onRetract=vi.fn();const view=render(<MemoryCard memory={{id:'m1',summary:'喜欢清淡饮食',about:'王阿姨',status:'active'}} onEdit={onEdit} onRetract={onRetract}/>);
+ fireEvent.click(screen.getByRole('button',{name:'修改记忆'}));fireEvent.click(screen.getByRole('button',{name:'撤回记忆'}));expect(onEdit).toHaveBeenCalledWith('m1');expect(onRetract).toHaveBeenCalledWith('m1');
+ view.rerender(<MemoryCard memory={{id:'m1',summary:'喜欢清淡饮食',about:'王阿姨',status:'retracted'}} onEdit={onEdit} onRetract={onRetract}/>);expect(screen.queryByRole('button')).toBeNull();
+});
+
+test('field editor renders only server-declared safe fields and conversation mode creates a draft',()=>{
+ const onSave=vi.fn(),onConversation=vi.fn();const {rerender}=render(<MemoryEditor memoryId="m1" version={2} editMode="fields" fields={[{key:'value',label:'数值',kind:'number',value:'70'},{key:'unit',label:'单位',kind:'unit',value:'kg'}]} onSave={onSave} onConversation={onConversation}/>);
+ expect(screen.getByLabelText('数值')).toBeDefined();expect(screen.getByLabelText('单位')).toBeDefined();expect(screen.queryByLabelText('任意 JSON')).toBeNull();
+ rerender(<MemoryEditor memoryId="m1" version={2} editMode="conversation" summary="复杂记忆" fields={[]} onSave={onSave} onConversation={onConversation}/>);fireEvent.click(screen.getByRole('button',{name:'在对话中修改'}));expect(onConversation).toHaveBeenCalledWith('我想修改这条记忆：复杂记忆');
+});

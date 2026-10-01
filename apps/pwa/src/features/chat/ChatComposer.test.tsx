@@ -13,6 +13,13 @@ test('orders plus, text input, recording and send while attachment cancellation 
   expect((screen.getByRole('textbox',{name:'消息'}) as HTMLTextAreaElement).value).toBe('保留这段草稿');
 });
 
+test('accepts a requested draft without sending it automatically', () => {
+  const onSend = vi.fn();
+  render(<ChatComposer requestedDraft="我想修改这条记忆：复杂记忆" onSend={onSend} />);
+  expect((screen.getByRole('textbox', { name: '消息' }) as HTMLTextAreaElement).value).toBe('我想修改这条记忆：复杂记忆');
+  expect(onSend).not.toHaveBeenCalled();
+});
+
 test('records microphone audio as an attachment and always releases the track', async () => {
   const stopTrack = vi.fn();
   const onAddAttachment = vi.fn();

@@ -22,6 +22,7 @@ export const SseEventTypeSchema = literals(['message_saved', 'agent_run_progress
 export const ConfirmationViewSchema = StrictObject({ id: UUIDSchema, entityVersion: EntityVersionSchema, status: ConfirmationPublicStatusSchema, prompt: Type.String({ minLength: 1, maxLength: 2_000 }) });
 export const InteractionCardSchema = Type.Union([
   StrictObject({ kind: Type.Literal('confirmation'), confirmation: ConfirmationViewSchema }),
+  StrictObject({ kind: Type.Literal('memory'), memory: StrictObject({ id: UUIDSchema, entityVersion: EntityVersionSchema, status: MemoryPublicStatusSchema, summary: Type.String({ minLength: 1, maxLength: 2_000 }), about: Type.String({ minLength: 1, maxLength: 200 }) }) }),
   StrictObject({ kind: Type.Literal('status'), messageKey: literals(['processing', 'waiting_confirmation', 'failed'] as const) }),
 ]);
 

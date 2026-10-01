@@ -61,6 +61,20 @@ describe('ApiClient', () => {
     expect(new Headers(init?.headers).get('x-csrf-token')).toBe('csrf-token');
   });
 
+  test('loads, corrects and retracts a memory through the versioned API', async () => {
+    const memory = { id: '20000000-0000-7000-8000-000000000301', status: 'active', version: 2, summary: '体重 71 kg', editMode: 'fields', fields: [{ key: 'value', label: '数值', kind: 'number', value: '71' }] };
+    const fetch = vi.fn<FetchLike>(async () => new Response(JSON.stringify(success(memory)), { status: 200, headers: { 'content-type': 'application/json' } }));
+    const client = new ApiClient({ fetch, csrfToken: 'csrf-token' });
+    await expect(client.getMemory(memory.id)).resolves.toEqual(memory);
+    await expect(client.updateMemory(memory.id, { schemaVersion: 1, expectedVersion: 2, fields: { value: '72' }, reason: '更正', clientActionKey: 'memory-correct-1' })).resolves.toEqual(memory);
+    await expect(client.retractMemory(memory.id, { schemaVersion: 1, expectedVersion: 2, reason: '撤回', clientActionKey: 'memory-retract-1' })).resolves.toEqual(memory);
+    expect(fetch.mock.calls.map(([path, init]) => [path, init?.method])).toEqual([
+      [`/api/v1/memories/${memory.id}`, 'GET'],
+      [`/api/v1/memories/${memory.id}`, 'PATCH'],
+      [`/api/v1/memories/${memory.id}/retract`, 'POST'],
+    ]);
+  });
+
   test('maps a validated safe API failure without exposing response internals', async () => {
     const fetch = vi.fn<FetchLike>(async () => new Response(JSON.stringify({ ok: false, error: { code: 'RATE_LIMITED', message: '请稍后再试。', retryable: true, retryAfterSeconds: 12 }, requestId: 'request-2', serverTime: '2026-09-20T00:00:00Z' }), { status: 429, headers: { 'content-type': 'application/json' } }));
     const client = new ApiClient({ fetch });

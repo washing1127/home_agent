@@ -23,6 +23,27 @@ test('chat is the mobile-first home screen with compact assistant title and adja
   expect(screen.getByRole('textbox', { name: '消息' })).toBeDefined();
 });
 
+test('memory management starts as an editable chat draft instead of writing data immediately', () => {
+  const onSend=vi.fn();
+  render(<MemoryRouter><App model={chatModel} actions={{onSend}} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button',{name:'打开菜单'}));
+  fireEvent.click(screen.getByRole('button',{name:'记忆管理'}));
+  expect((screen.getByRole('textbox',{name:'消息'}) as HTMLTextAreaElement).value).toBe('请帮我查看和管理我的记忆');
+  expect(onSend).not.toHaveBeenCalled();
+});
+
+test('memory cards open controlled editing and complex memories return to the composer', () => {
+  const onEditMemory=vi.fn(),onRetractMemory=vi.fn();
+  const withMemory={...chatModel,messages:[{id:'assistant-memory',role:'assistant' as const,text:'我记住了',delivery:'saved' as const,assistantState:'complete' as const,memory:{id:'20000000-0000-7000-8000-000000000301',summary:'复杂记忆',about:'王阿姨',status:'active' as const}}],memoryEditor:{id:'20000000-0000-7000-8000-000000000301',status:'active' as const,version:2,summary:'复杂记忆',editMode:'conversation' as const,fields:[]}};
+  render(<MemoryRouter><App model={withMemory} actions={{onEditMemory,onRetractMemory}} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button',{name:'修改记忆'}));
+  expect(onEditMemory).toHaveBeenCalledWith('20000000-0000-7000-8000-000000000301');
+  fireEvent.click(screen.getByRole('button',{name:'撤回记忆'}));
+  expect(onRetractMemory).toHaveBeenCalledWith('20000000-0000-7000-8000-000000000301');
+  fireEvent.click(screen.getByRole('button',{name:'在对话中修改'}));
+  expect((screen.getByRole('textbox',{name:'消息'}) as HTMLTextAreaElement).value).toBe('我想修改这条记忆：复杂记忆');
+});
+
 test('sending adds a clearly transient message before the server has saved it', () => {
   const onSend = vi.fn(),scrollTo=vi.fn();
   vi.stubGlobal('requestAnimationFrame',(callback:FrameRequestCallback)=>{callback(0);return 1;});

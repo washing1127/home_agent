@@ -25,6 +25,7 @@ import { createPushDeliveryStore } from './push-delivery-store';
 import { createConfirmationHttpStore } from './confirmation-http-store';
 import { createAdminOperationsStore } from './admin-operations-store';
 import { createUiPreferencesHttpStore } from './ui-preferences-store';
+import { createMemoryHttpStore } from './memory-http-store';
 import { createUiPreferencesService } from '@home-health/application';
 
 /** Internal connection factory. Never handed to application code or Agent Core. */
@@ -44,6 +45,7 @@ export function createDatabase(connectionString: string, options: { queryCursorS
     unitOfWork,
     uiPreferences: createUiPreferencesService({unitOfWork,newId:v7,now:()=>new Date()}),
     uiPreferencesHttp: createUiPreferencesHttpStore(db),
+    memoryHttp: createMemoryHttpStore(db),
     auth: createAuthStore(db),
     attachmentStore: createAttachmentStore(db),
     messageStore: createReliableMessageStore(db),

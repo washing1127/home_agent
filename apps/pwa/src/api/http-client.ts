@@ -15,6 +15,7 @@ import {
   SubmitMessageResultSchema,
   TtsRequestResultSchema,
   UploadAttachmentResultSchema,
+  MemoryViewSchema,
 } from './schemas';
 import { parseClientValue } from './client-validation';
 
@@ -96,6 +97,9 @@ export class ApiClient {
   submitMessage(body: Static<typeof SubmitMessageRequestSchema>, signal?: AbortSignal) { return this.post('/api/v1/conversations/current/messages', parseClientValue(SubmitMessageRequestSchema, body), SubmitMessageResultSchema, signal); }
   requestTts(messageId: string, clientActionKey: string, signal?: AbortSignal) { return this.post(`/api/v1/messages/${encodeURIComponent(messageId)}/tts`, { clientActionKey }, TtsRequestResultSchema, signal); }
   resolveConfirmation(confirmationId: string, clientActionKey: string, decision: 'approve' | 'reject', signal?: AbortSignal) { return this.post(`/api/v1/confirmations/${encodeURIComponent(confirmationId)}/resolve`, { schemaVersion: 1, clientActionKey, decision }, ResolveConfirmationResultSchema, signal); }
+  getMemory(memoryId:string,signal?:AbortSignal){return this.get(`/api/v1/memories/${encodeURIComponent(memoryId)}`,MemoryViewSchema,signal);}
+  updateMemory(memoryId:string,input:{schemaVersion:1;expectedVersion:number;fields:Record<string,string>;reason:string;clientActionKey:string},signal?:AbortSignal){return this.patch(`/api/v1/memories/${encodeURIComponent(memoryId)}`,input,MemoryViewSchema,signal);}
+  retractMemory(memoryId:string,input:{schemaVersion:1;expectedVersion:number;reason:string;clientActionKey:string},signal?:AbortSignal){return this.post(`/api/v1/memories/${encodeURIComponent(memoryId)}/retract`,input,MemoryViewSchema,signal);}
   getUiPreferences(signal?: AbortSignal) { return this.get('/api/v1/ui-preferences', UiPreferencesViewSchema, signal); }
   updateUiPreferences(input: Static<typeof UpdateUiPreferencesRequestSchema>, signal?: AbortSignal) { return this.put('/api/v1/ui-preferences', parseClientValue(UpdateUiPreferencesRequestSchema, input), UiPreferencesViewSchema, signal); }
   async uploadAvatar(target: 'self' | 'assistant', blob: Blob, expectedVersion: number, signal?: AbortSignal) {
@@ -128,7 +132,9 @@ export class ApiClient {
     return envelope.data;
   }
 
-  private async request<T extends TSchema>(path: string, schema: T, options: Readonly<{ method: 'GET' | 'POST' | 'PUT'; body?: unknown; signal?: AbortSignal }>): Promise<Static<T>> {
+  async patch<T extends TSchema>(path:string,body:unknown,schema:T,signal?:AbortSignal):Promise<Static<T>>{return this.request(path,schema,{method:'PATCH',body,...(signal===undefined?{}:{signal})});}
+
+  private async request<T extends TSchema>(path: string, schema: T, options: Readonly<{ method: 'GET' | 'POST' | 'PUT' | 'PATCH'; body?: unknown; signal?: AbortSignal }>): Promise<Static<T>> {
     const headers = new Headers({ accept: 'application/json' });
     if (options.method !== 'GET') {
       headers.set('content-type', 'application/json');

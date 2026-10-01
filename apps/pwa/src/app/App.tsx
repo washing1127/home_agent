@@ -6,6 +6,8 @@ import { ChatScreen } from '../features/chat/ChatScreen';
 import type { AttachmentModel, ChatMessage, ConnectionState, PwaUiActions, TodoModel } from '../features/chat/types';
 import './app.css';
 import { AppMenu } from '../features/settings/AppMenu';
+import { MemoryEditor } from '../features/confirmations/MemoryEditor';
+import type { MemoryView } from '../api/schemas';
 
 export interface PwaUiModel {
   readonly session: { readonly kind: 'active'; readonly memberName: string; readonly connection: ConnectionState } | { readonly kind: 'invite' } | { readonly kind: 'invalid' };
@@ -14,6 +16,7 @@ export interface PwaUiModel {
   readonly todos: readonly TodoModel[];
   readonly uiPreferences?: UiPreferencesView;
   readonly actionError?: string;
+  readonly memoryEditor?: MemoryView;
 }
 
 export interface AppProps {
@@ -40,6 +43,7 @@ function LoginView({ onLogin, error }: { readonly onLogin?: PwaUiActions['onLogi
 
 function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly actions?: PwaUiActions | undefined }) {
   const [optimisticMessages, setOptimisticMessages] = useState<readonly ChatMessage[]>([]);
+  const [requestedDraft,setRequestedDraft]=useState<string>();
   const retryDraft=useRef<{id:string;text:string;clientMessageKey:string}|undefined>(undefined);
   if (model.session.kind === 'invalid') return <LoginView onLogin={actions?.onLogin} error="登录已失效，请重新登录。"/>;
   const member = model.session.kind === 'active' ? model.session : undefined;
@@ -72,13 +76,14 @@ function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly act
     <header className="app-header">
       <div className="header-title"><div><h1>家庭助手</h1><span className={`connection-dot connection-dot--${member.connection}`} role="status" aria-label={statusLabel} /></div><p>{member.memberName}</p></div>
       <div className="header-actions">
-        <AppMenu fontScale={fontScale} onFontScaleChange={value=>actions?.onFontScaleChange?.(value)} onAvatarChange={(target,file)=>actions?.onAvatarChange?.(target,file)} onLogout={()=>{void actions?.onLogout?.();}} />
+        <AppMenu fontScale={fontScale} onFontScaleChange={value=>actions?.onFontScaleChange?.(value)} onAvatarChange={(target,file)=>actions?.onAvatarChange?.(target,file)} onMemoryManage={()=>setRequestedDraft('请帮我查看和管理我的记忆')} onLogout={()=>{void actions?.onLogout?.();}} />
       </div>
     </header>
     {offline ? <p className="offline-notice" role="status">当前离线，消息尚未发送</p> : null}
     {model.actionError ? <p className="offline-notice" role="alert">{model.actionError}</p> : null}
     <ChatScreen messages={messages} attachments={model.attachments} actions={actions} memberName={member.memberName} memberAvatarUrl={model.uiPreferences?.memberAvatar?.contentUrl} assistantAvatarUrl={model.uiPreferences?.assistantAvatar?.contentUrl} />
-    <ChatComposer disabled={member.connection === 'session_invalid'} hasReadyAttachment={model.attachments?.some(item => item.state === 'stored')} onSend={submit} onAddAttachment={actions?.onAddAttachment} />
+    {model.memoryEditor?<dialog open aria-label="修改记忆"><div className="menu-heading"><strong>修改记忆</strong><button type="button" className="icon-button" aria-label="关闭记忆编辑" onClick={actions?.onCloseMemoryEditor}>×</button></div><MemoryEditor memoryId={model.memoryEditor.id} version={model.memoryEditor.version} editMode={model.memoryEditor.editMode} summary={model.memoryEditor.summary} fields={model.memoryEditor.fields} onSave={input=>actions?.onSaveMemory?.(input)} onConversation={draft=>{setRequestedDraft(draft);actions?.onCloseMemoryEditor?.();}}/></dialog>:null}
+    <ChatComposer disabled={member.connection === 'session_invalid'} requestedDraft={requestedDraft} hasReadyAttachment={model.attachments?.some(item => item.state === 'stored')} onSend={submit} onAddAttachment={actions?.onAddAttachment} />
   </main>;
 }
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AttachmentSheet } from '../attachments/AttachmentSheet';
 import { VoiceRecorder } from '../audio/VoiceRecorder';
 
@@ -7,11 +7,13 @@ export interface ChatComposerProps {
   readonly onSend?: ((text: string) => boolean | void) | undefined;
   readonly onAddAttachment?: ((file?: File) => void) | undefined;
   readonly hasReadyAttachment?: boolean | undefined;
+  readonly requestedDraft?: string | undefined;
 }
 
-export function ChatComposer({ disabled = false, onSend, onAddAttachment, hasReadyAttachment = false }: ChatComposerProps) {
+export function ChatComposer({ disabled = false, onSend, onAddAttachment, hasReadyAttachment = false, requestedDraft }: ChatComposerProps) {
   const [text, setText] = useState('');
   const [sheetOpen,setSheetOpen]=useState(false),[recording,setRecording]=useState(false),[recordingMessage,setRecordingMessage]=useState<string>();
+  useEffect(()=>{if(requestedDraft!==undefined)setText(requestedDraft);},[requestedDraft]);
   const submit = () => {
     const trimmed = text.trim();
     if ((trimmed.length === 0 && !hasReadyAttachment) || disabled) return;

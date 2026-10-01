@@ -73,4 +73,8 @@ export interface PwaUiActions {
   readonly onTtsAction?: (messageId: string, action: 'request' | 'pause' | 'resume' | 'stop') => void;
   readonly onFontScaleChange?: (value: 'system' | 'standard' | 'large' | 'extra_large') => void;
   readonly onAvatarChange?: (target: 'self' | 'assistant', file: File) => void;
+  readonly onEditMemory?: (memoryId: string) => void;
+  readonly onRetractMemory?: (memoryId: string) => void;
+  readonly onSaveMemory?: (input:{memoryId:string;expectedVersion:number;fields:Record<string,string>;reason:string})=>void;
+  readonly onCloseMemoryEditor?:()=>void;
 }
