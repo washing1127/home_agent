@@ -3,7 +3,7 @@ export type ConnectionState = 'online' | 'reconnecting' | 'offline' | 'session_i
 export type MessageDelivery = 'transient' | 'saved' | 'send_failed';
 export type AssistantState = 'streaming' | 'complete' | 'superseded' | 'failed';
 export type ConfirmationStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'superseded';
-export type TtsStatus = 'ready' | 'generating' | 'playing' | 'paused' | 'failed';
+export type TtsStatus = 'preparing' | 'ready' | 'playing' | 'paused' | 'failed';
 export type AttachmentState = 'uploading' | 'stored' | 'failed';
 export type TodoState = 'due' | 'overdue' | 'upcoming' | 'completed' | 'snoozed' | 'cancelled';
 

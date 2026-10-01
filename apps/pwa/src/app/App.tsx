@@ -8,6 +8,7 @@ import './app.css';
 import { AppMenu } from '../features/settings/AppMenu';
 import { MemoryEditor } from '../features/confirmations/MemoryEditor';
 import type { MemoryView } from '../api/schemas';
+import {PrimaryStatus} from '../features/status/PrimaryStatus';
 
 export interface PwaUiModel {
   readonly session: { readonly kind: 'active'; readonly memberName: string; readonly connection: ConnectionState } | { readonly kind: 'invite' } | { readonly kind: 'invalid' };
@@ -79,8 +80,7 @@ function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly act
         <AppMenu fontScale={fontScale} onFontScaleChange={value=>actions?.onFontScaleChange?.(value)} onAvatarChange={(target,file)=>actions?.onAvatarChange?.(target,file)} onMemoryManage={()=>setRequestedDraft('请帮我查看和管理我的记忆')} onLogout={()=>{void actions?.onLogout?.();}} />
       </div>
     </header>
-    {offline ? <p className="offline-notice" role="status">当前离线，消息尚未发送</p> : null}
-    {model.actionError ? <p className="offline-notice" role="alert">{model.actionError}</p> : null}
+    <PrimaryStatus input={{connection:member.connection,hasUnsentMessage:messages.some(message=>message.delivery==='send_failed'),hasSavedAgentFailure:messages.some(message=>message.delivery==='saved'&&message.assistantState==='failed'),hasSavedAttachmentFailure:Boolean(model.attachments?.some(item=>item.state==='failed'&&item.serverId)),hasUnsavedAttachmentFailure:Boolean(model.attachments?.some(item=>item.state==='failed'&&!item.serverId)),...(model.actionError?{actionError:model.actionError}:{})}}/>
     <ChatScreen messages={messages} attachments={model.attachments} actions={actions} memberName={member.memberName} memberAvatarUrl={model.uiPreferences?.memberAvatar?.contentUrl} assistantAvatarUrl={model.uiPreferences?.assistantAvatar?.contentUrl} />
     {model.memoryEditor?<dialog open aria-label="修改记忆"><div className="menu-heading"><strong>修改记忆</strong><button type="button" className="icon-button" aria-label="关闭记忆编辑" onClick={actions?.onCloseMemoryEditor}>×</button></div><MemoryEditor memoryId={model.memoryEditor.id} version={model.memoryEditor.version} editMode={model.memoryEditor.editMode} summary={model.memoryEditor.summary} fields={model.memoryEditor.fields} onSave={input=>actions?.onSaveMemory?.(input)} onConversation={draft=>{setRequestedDraft(draft);actions?.onCloseMemoryEditor?.();}}/></dialog>:null}
     <ChatComposer disabled={member.connection === 'session_invalid'} requestedDraft={requestedDraft} hasReadyAttachment={model.attachments?.some(item => item.state === 'stored')} onSend={submit} onAddAttachment={actions?.onAddAttachment} />

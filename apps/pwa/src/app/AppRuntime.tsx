@@ -198,7 +198,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
         if (existingAudio) { void existingAudio.play().then(() => setTts(messageId, 'playing')).catch(() => setTts(messageId, 'failed')); return; }
         const key = ttsKeys.current.get(messageId) ?? crypto.randomUUID();
         ttsKeys.current.set(messageId, key);
-        setTts(messageId, 'generating');
+        setTts(messageId, 'preparing');
         const poll = async (remaining = 30): Promise<void> => {
           try {
             const result = await runtimeClient.requestTts(messageId, key);
