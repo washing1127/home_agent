@@ -46,6 +46,21 @@ describe('ApiClient', () => {
     expect(new Headers(request?.headers).get('x-csrf-token')).toBe('csrf-token');
   });
 
+  test('strictly parses UI preferences and uploads avatar bytes with CSRF and expected version', async () => {
+    const preference = { memberAvatar: null, assistantAvatar: null, fontScale: 'system', version: 1 };
+    const fetch = vi.fn<FetchLike>(async () => new Response(JSON.stringify(success(preference)), { status: 200, headers: { 'content-type': 'application/json' } }));
+    const client = new ApiClient({ fetch, csrfToken: 'csrf-token' });
+    await expect(client.getUiPreferences()).resolves.toEqual(preference);
+    const blob = new Blob(['fictional'], { type: 'image/png' });
+    await expect(client.uploadAvatar('assistant', blob, 1)).resolves.toEqual(preference);
+    const [path, init] = fetch.mock.calls[1]!;
+    expect(path).toBe('/api/v1/avatars/assistant');
+    expect(init?.body).toBe(blob);
+    expect(new Headers(init?.headers).get('content-type')).toBe('image/png');
+    expect(new Headers(init?.headers).get('x-avatar-expected-version')).toBe('1');
+    expect(new Headers(init?.headers).get('x-csrf-token')).toBe('csrf-token');
+  });
+
   test('maps a validated safe API failure without exposing response internals', async () => {
     const fetch = vi.fn<FetchLike>(async () => new Response(JSON.stringify({ ok: false, error: { code: 'RATE_LIMITED', message: '请稍后再试。', retryable: true, retryAfterSeconds: 12 }, requestId: 'request-2', serverTime: '2026-09-20T00:00:00Z' }), { status: 429, headers: { 'content-type': 'application/json' } }));
     const client = new ApiClient({ fetch });

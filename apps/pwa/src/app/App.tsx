@@ -1,15 +1,18 @@
 import { Route, Routes } from 'react-router-dom';
 import { useRef, useState } from 'react';
+import type { UiPreferencesView } from '@home-health/contracts';
 import { ChatComposer } from '../features/chat/ChatComposer';
 import { ChatScreen } from '../features/chat/ChatScreen';
 import type { AttachmentModel, ChatMessage, ConnectionState, PwaUiActions, TodoModel } from '../features/chat/types';
 import './app.css';
+import { AppMenu } from '../features/settings/AppMenu';
 
 export interface PwaUiModel {
   readonly session: { readonly kind: 'active'; readonly memberName: string; readonly connection: ConnectionState } | { readonly kind: 'invite' } | { readonly kind: 'invalid' };
   readonly messages: readonly ChatMessage[];
   readonly attachments?: readonly AttachmentModel[] | undefined;
   readonly todos: readonly TodoModel[];
+  readonly uiPreferences?: UiPreferencesView;
   readonly actionError?: string;
 }
 
@@ -63,11 +66,13 @@ function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly act
     return true;
   };
   const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  return <main className="pwa-shell" data-reduced-motion={reducedMotion ? 'true' : 'false'}>
+  const fontScale=model.uiPreferences?.fontScale??'system';
+  const statusLabel=offline?'离线':member.connection==='reconnecting'?'正在重连':member.connection==='session_invalid'?'登录已失效':'在线';
+  return <main className="pwa-shell" data-reduced-motion={reducedMotion ? 'true' : 'false'} data-font-scale={fontScale}>
     <header className="app-header">
-      <div><h1>家庭健康助理</h1><p>{member.memberName}</p><p role="status" aria-live="polite">{offline ? '当前离线，消息尚未发送' : member.connection === 'reconnecting' ? '正在重新连接' : member.connection === 'session_invalid' ? '登录已失效，请联系管理员重新邀请' : '连接正常'}</p></div>
+      <div className="header-title"><div><h1>家庭助手</h1><span className={`connection-dot connection-dot--${member.connection}`} role="status" aria-label={statusLabel} /></div><p>{member.memberName}</p></div>
       <div className="header-actions">
-        <button type="button" onClick={()=>{void actions?.onLogout?.();}}>退出登录</button>
+        <AppMenu fontScale={fontScale} onFontScaleChange={value=>actions?.onFontScaleChange?.(value)} onAvatarChange={(target,file)=>actions?.onAvatarChange?.(target,file)} onLogout={()=>{void actions?.onLogout?.();}} />
       </div>
     </header>
     {offline ? <p className="offline-notice" role="status">当前离线，消息尚未发送</p> : null}

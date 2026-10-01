@@ -1,5 +1,8 @@
 @import "../styles/tokens.css";
 :root { color: var(--color-text); background: var(--color-canvas); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Noto Sans SC", sans-serif; font-size: calc(18px * var(--font-scale)); line-height: 1.55; }
+[data-font-scale="standard"] { --font-scale: 1; }
+[data-font-scale="large"] { --font-scale: 1.12; }
+[data-font-scale="extra_large"] { --font-scale: 1.25; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--color-canvas); }
 button, input, textarea { font: inherit; }
@@ -8,6 +11,19 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .pwa-shell, .invite-view { width: min(100%, 720px); min-height: 100dvh; margin: 0 auto; padding: 1rem; }
 .app-header { position: sticky; top: 0; z-index: 20; display: flex; align-items: start; justify-content: space-between; gap: 0.75rem; padding: max(0.5rem, var(--safe-area-top)) 0 0.5rem; border-bottom: 1px solid var(--color-border); background: var(--color-canvas); }
 .header-actions { display: grid; justify-items: end; gap: 0.4rem; }
+.header-title > div { display: flex; align-items: center; gap: 0.45rem; }
+.connection-dot { width: 0.58rem; height: 0.58rem; border-radius: 50%; background: #2f9e67; }
+.connection-dot--offline, .connection-dot--session_invalid { background: #d54b4b; }
+.connection-dot--reconnecting { background: #d79520; }
+.icon-button { min-width: var(--touch-target); padding: 0.25rem; color: var(--color-text); background: transparent; font-size: 1.6rem; }
+.app-menu { position: relative; }
+.app-menu dialog { position: absolute; inset: 0 0 auto auto; width: min(19rem, calc(100vw - 2rem)); margin: 0; padding: 0.8rem; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-soft); }
+.app-menu nav, .settings-picker { display: grid; gap: 0.5rem; }
+.app-menu nav button { width: 100%; text-align: left; color: var(--color-text); background: transparent; }
+.menu-heading { display: flex; align-items: center; justify-content: space-between; }
+.settings-picker { border: 0; padding: 0.5rem 0; }
+.settings-picker label, .avatar-picker { display: flex; gap: 0.55rem; align-items: center; min-height: var(--touch-target); }
+.avatar-picker img { width: 2.5rem; height: 2.5rem; border-radius: 50%; object-fit: cover; }
 .header-actions p { margin: 0; font-size: 0.85rem; color: #52635b; }
 .app-header h1, .invite-view h1 { margin: 0; font-size: 1.35rem; }
 .app-header p, .card-meta, .message-status, .card-kicker { margin: 0.15rem 0; color: #52635b; font-size: 0.9rem; }

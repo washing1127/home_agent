@@ -11,9 +11,11 @@ const chatModel: PwaUiModel = {
   todos: [{ id: 'todo-1', title: '服用晚间药物', timing: '今天 20:00', state: 'due' }]
 };
 
-test('chat is the mobile-first home screen without legacy reminder or todo entry points', () => {
+test('chat is the mobile-first home screen with compact assistant title and adjacent status dot', () => {
   render(<MemoryRouter><App model={chatModel} /></MemoryRouter>);
-  expect(screen.getByRole('heading', { name: '家庭健康助理' })).toBeDefined();
+  expect(screen.getByRole('heading', { name: '家庭助手' })).toBeDefined();
+  expect(screen.getByLabelText('在线')).toBeDefined();
+  expect(screen.queryByText('在线')).toBeNull();
   expect(screen.getByText('王阿姨')).toBeDefined();
   expect(screen.getByText('今天量了血压')).toBeDefined();
   expect(screen.getByText('已保存')).toBeDefined();

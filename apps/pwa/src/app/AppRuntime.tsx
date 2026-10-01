@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Static } from '@sinclair/typebox';
-import { MessageViewSchema, type SessionView } from '@home-health/contracts';
+import { MessageViewSchema, type SessionView, type UiPreferencesView } from '@home-health/contracts';
 import { ApiClient } from '../api/http-client';
 import { createSseClient } from '../api/sse-client';
 import type { AttachmentModel, ChatMessage, ConnectionState } from '../features/chat/types';
 import { App, type PwaUiModel } from './App';
 import { createPwaState } from './state';
+import { cropAvatarImageBlob } from '../features/settings/AvatarEditor';
+
+export async function commitAvatarUpload(previous: UiPreferencesView, upload: Promise<UiPreferencesView>): Promise<UiPreferencesView> {
+  try { return await upload; } catch { return previous; }
+}
 
 const confirmationStatus = (status: string): NonNullable<ChatMessage['confirmation']>['status'] => {
   if (status === 'confirmed' || status === 'modified') return 'approved';
@@ -83,6 +88,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   const [attachments, setAttachments] = useState<readonly AttachmentModel[]>([]);
   const [sessionInvalid, setSessionInvalid] = useState(false);
   const [actionError, setActionError] = useState<string>();
+  const [uiPreferences, setUiPreferences] = useState<UiPreferencesView>({ memberAvatar: null, assistantAvatar: null, fontScale: 'system', version: 1 });
   const [sseGeneration, setSseGeneration] = useState(0);
   const pwaState = useRef(createPwaState());
   const reachable = useRef(navigator.onLine);
@@ -94,9 +100,10 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   const load = useCallback(async (active: SessionView) => {
     const generation = ++loadGeneration.current;
     runtimeClient.setCsrfToken(active.csrfToken);
-    const [page, state] = await Promise.allSettled([runtimeClient.getMessages({ limit: 100 }), runtimeClient.getCurrentState()]);
+    const [page, state, preferences] = await Promise.allSettled([runtimeClient.getMessages({ limit: 100 }), runtimeClient.getCurrentState(), runtimeClient.getUiPreferences()]);
     if (generation !== loadGeneration.current) return false;
     if (state.status === 'fulfilled') pwaState.current.applySnapshot(state.value);
+    if (preferences.status === 'fulfilled') setUiPreferences(preferences.value);
     if (page.status === 'fulfilled') {
       const confirmations = new Map(pwaState.current.view().confirmations.map(item => [item.id, item]));
       setMessages(messageModels(page.value.items).map(mapped => {
@@ -147,7 +154,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
     return startReconnectPolling(()=>load(session),10_000);
   },[load,session]);
 
-  const model: PwaUiModel = useMemo(() => ({ session: session ? { kind: 'active', memberName: session.memberName, connection } : sessionInvalid ? { kind: 'invalid' } : { kind: 'invite' }, messages, attachments, todos: [], ...(actionError ? { actionError } : {}) }), [actionError, attachments, connection, messages, session, sessionInvalid]);
+  const model: PwaUiModel = useMemo(() => ({ session: session ? { kind: 'active', memberName: session.memberName, connection } : sessionInvalid ? { kind: 'invalid' } : { kind: 'invite' }, messages, attachments, todos: [], uiPreferences, ...(actionError ? { actionError } : {}) }), [actionError, attachments, connection, messages, session, sessionInvalid, uiPreferences]);
   return <App model={model} actions={{
     onLogin: async (username,password) => {setActionError(undefined);try{const active=await runtimeClient.login(username,password);runtimeClient.setCsrfToken(active.csrfToken);setSessionInvalid(false);setSession(active);await load(active);}catch{setActionError('用户名或密码错误。');}},
     onLogout:async()=>{await runtimeClient.logout().catch(()=>undefined);loadGeneration.current+=1;localStorage.removeItem('home-health:last-event-id');pwaState.current=createPwaState();setSession(undefined);setSessionInvalid(false);setMessages([]);setAttachments([]);setActionError(undefined);},
@@ -172,6 +179,8 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
       void runtimeClient.uploadAttachment(item.file, item.clientAttachmentKey ?? crypto.randomUUID()).then(result => setAttachments(current => current.map(candidate => candidate.id === id ? { ...withoutAttachmentError(candidate), serverId: result.attachmentId, state: 'stored' } : candidate))).catch(() => setAttachments(current => current.map(candidate => candidate.id === id ? { ...candidate, state: 'failed', error: '上传失败' } : candidate)));
     },
     onRemoveAttachment: id => setAttachments(current => current.filter(item => item.id !== id)),
+    onFontScaleChange: value => { setActionError(undefined); void runtimeClient.updateUiPreferences({ schemaVersion: 1, fontScale: value, expectedVersion: uiPreferences.version }).then(setUiPreferences).catch(() => setActionError('字体大小未能保存，请重试。')); },
+    onAvatarChange: (target,file) => { setActionError(undefined); void cropAvatarImageBlob(file).then(blob => commitAvatarUpload(uiPreferences, runtimeClient.uploadAvatar(target, blob, uiPreferences.version))).then(setUiPreferences).catch(() => setActionError('头像上传失败，已保留原头像。')); },
     onConfirm: (id, decision) => { setActionError(undefined); void runtimeClient.resolveConfirmation(id, crypto.randomUUID(), decision).then(() => session && load(session)).catch(() => setActionError('确认操作未完成，请重试。')); },
     onTtsAction: (messageId, action) => {
       if (action === 'request') {

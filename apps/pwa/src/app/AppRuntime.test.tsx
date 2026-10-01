@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from 'vitest';
-import { connectionAfterNetworkChange, messageModel, messageModels, reconcileAttachments, startConnectivityPolling, startReconnectPolling, startTtsAudio } from './AppRuntime';
+import { commitAvatarUpload, connectionAfterNetworkChange, messageModel, messageModels, reconcileAttachments, startConnectivityPolling, startReconnectPolling, startTtsAudio } from './AppRuntime';
 
 afterEach(()=>vi.useRealTimers());
+
+test('keeps the previously saved avatar when a replacement upload fails', async () => {
+  const previous = { memberAvatar: { id: '018f47bb-3c22-7c21-8f34-1234567890ab', purpose: 'member' as const, contentUrl: '/old.webp?v=1', version: 1 }, assistantAvatar: null, fontScale: 'system' as const, version: 1 };
+  await expect(commitAvatarUpload(previous, Promise.reject(new Error('offline')))).resolves.toBe(previous);
+});
 
 test('maps server confirmation cards into authoritative UI state', () => {
   const model = messageModel({

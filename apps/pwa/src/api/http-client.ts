@@ -7,6 +7,8 @@ import {
   SafeError,
   SessionViewSchema,
   SubmitMessageRequestSchema,
+  UiPreferencesViewSchema,
+  UpdateUiPreferencesRequestSchema,
 } from '@home-health/contracts';
 import {
   ResolveConfirmationResultSchema,
@@ -76,6 +78,10 @@ export class ApiClient {
     return this.request(path, schema, { method: 'POST', body, ...(signal === undefined ? {} : { signal }) });
   }
 
+  async put<T extends TSchema>(path: string, body: unknown, schema: T, signal?: AbortSignal): Promise<Static<T>> {
+    return this.request(path, schema, { method: 'PUT', body, ...(signal === undefined ? {} : { signal }) });
+  }
+
   getSession(signal?: AbortSignal) { return this.get('/api/v1/session', SessionViewSchema, signal); }
   login(username:string,password:string,signal?:AbortSignal){return this.post('/api/v1/auth/login',{schemaVersion:1,username,password},SessionViewSchema,signal);}
   async logout(signal?:AbortSignal){await this.#fetch('/api/v1/auth/logout',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'content-type':'application/json'},body:'{}',...(signal?{signal}:{})});this.#csrfToken=undefined;}
@@ -90,6 +96,20 @@ export class ApiClient {
   submitMessage(body: Static<typeof SubmitMessageRequestSchema>, signal?: AbortSignal) { return this.post('/api/v1/conversations/current/messages', parseClientValue(SubmitMessageRequestSchema, body), SubmitMessageResultSchema, signal); }
   requestTts(messageId: string, clientActionKey: string, signal?: AbortSignal) { return this.post(`/api/v1/messages/${encodeURIComponent(messageId)}/tts`, { clientActionKey }, TtsRequestResultSchema, signal); }
   resolveConfirmation(confirmationId: string, clientActionKey: string, decision: 'approve' | 'reject', signal?: AbortSignal) { return this.post(`/api/v1/confirmations/${encodeURIComponent(confirmationId)}/resolve`, { schemaVersion: 1, clientActionKey, decision }, ResolveConfirmationResultSchema, signal); }
+  getUiPreferences(signal?: AbortSignal) { return this.get('/api/v1/ui-preferences', UiPreferencesViewSchema, signal); }
+  updateUiPreferences(input: Static<typeof UpdateUiPreferencesRequestSchema>, signal?: AbortSignal) { return this.put('/api/v1/ui-preferences', parseClientValue(UpdateUiPreferencesRequestSchema, input), UiPreferencesViewSchema, signal); }
+  async uploadAvatar(target: 'self' | 'assistant', blob: Blob, expectedVersion: number, signal?: AbortSignal) {
+    const headers = new Headers({ accept: 'application/json', 'content-type': blob.type, 'x-avatar-expected-version': String(expectedVersion) });
+    if (this.#csrfToken) headers.set('x-csrf-token', this.#csrfToken);
+    let response: Response;
+    try { response = await this.#fetch(`/api/v1/avatars/${target}`, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers, body: blob, ...(signal ? { signal } : {}) }); }
+    catch (cause) { throw new SafeError({ code: 'TEMPORARILY_UNAVAILABLE', category: 'provider', retryable: true, userMessage: '网络暂时不可用，请稍后重试。', cause }); }
+    let envelope: ApiEnvelope<typeof UiPreferencesViewSchema>;
+    try { envelope = parseClientValue(ApiResponseSchema(UiPreferencesViewSchema), await response.json()) as typeof envelope; } catch (cause) { throw invalidResponse(cause); }
+    if (!envelope.ok) throw apiFailure(envelope.error);
+    if (!response.ok) throw invalidResponse();
+    return envelope.data;
+  }
   async uploadAttachment(file: File, clientAttachmentKey: string, signal?: AbortSignal) {
     const form = new FormData();
     form.append('clientAttachmentKey', clientAttachmentKey);
