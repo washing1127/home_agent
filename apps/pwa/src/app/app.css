@@ -41,7 +41,10 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .message-sender { color: var(--color-text-muted); font-size: 0.82rem; font-weight: 600; }
 .message--superseded { color: #66736b; background: #e9edeb; }
 .link-button { min-height: 36px; padding: 0; color: #315d4c; background: transparent; text-decoration: underline; }
-.interaction-card, .todo-panel, .attachment { margin-top: 0.65rem; padding: 0.75rem; border: 1px solid #bdd3c8; border-radius: 12px; background: #fbfdfb; }
+.interaction-card, .todo-panel, .attachment { min-width: 0; max-width: 100%; margin-top: 0.65rem; padding: 0.75rem; border: 1px solid #bdd3c8; border-radius: 12px; background: #fbfdfb; }
+.attachment-name { display: block; max-width: 100%; overflow-wrap: anywhere; }
+.attachment .inline-actions { min-width: 0; }
+.attachment .inline-actions button { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .todo-panel--overlay { position: absolute; top: 100%; right: 0; left: 0; max-height: 60dvh; margin-top: 0.25rem; overflow-y: auto; box-shadow: 0 8px 24px #16251d33; }
 .card-kicker { font-weight: 700; color: #8d5300; }
 .card-actions, .inline-actions, .composer-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }

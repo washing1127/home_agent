@@ -50,6 +50,15 @@ test('320px extra-large chat never lets bubbles cross avatar columns or create h
   expect(await textbox.evaluate(element=>element.scrollHeight<=element.clientHeight)).toBe(true);
 });
 
+test('320px extra-large long attachment names remain inside the viewport',async({page})=>{
+  await page.setViewportSize({width:320,height:640});await mockSignedInChat(page);
+  await page.route('**/api/v1/ui-preferences',route=>route.fulfill({json:api({memberAvatar:null,assistantAvatar:null,fontScale:'extra_large',version:1})}));
+  await page.route('**/api/v1/conversations/current/state',route=>route.fulfill({json:api({conversation:{id:'018f0f65-5c14-7d0e-8000-000000000001',latestSequenceNo:'0',processingVersion:'1',eventWatermark:'0'},activeRuns:[],confirmations:[],attachments:[{id:'018f0f65-5c14-7d0e-8000-000000000099',entityVersion:'2',fileName:'x'.repeat(500)+'.pdf',mediaType:'application/pdf',sizeBytes:100,uploadState:'stored',processingState:'failed'}]})}));
+  await page.goto('/');await expect(page.getByText('原件已保存，处理失败')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBe(0);
+  await expect(page.getByRole('button',{name:/重试/})).toHaveCount(0);
+});
+
 test('a failed attachment upload stays visible with a retryable error', async ({ page }) => {
   await mockSignedInChat(page);
   let attempts = 0;

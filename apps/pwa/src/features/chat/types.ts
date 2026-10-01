@@ -18,7 +18,7 @@ export interface MemoryCardModel {
   readonly id: string;
   readonly summary: string;
   readonly about: string;
-  readonly status: 'active' | 'retracted';
+  readonly status: 'active' | 'pending' | 'retracted' | 'rejected' | 'superseded';
 }
 
 export interface TtsModel {

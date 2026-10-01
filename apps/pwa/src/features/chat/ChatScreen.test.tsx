@@ -31,7 +31,8 @@ test('superseded reply remains available in a collapsed, inert bubble', () => {
 test('failed attachment gives a clear reason and preserves retry and remove choices', () => {
   const onRetryAttachment = vi.fn();
   const onRemoveAttachment = vi.fn();
-  render(<ChatScreen messages={[]} attachments={[{ id: 'bad-pdf', fileName: '检查报告.pdf', state: 'failed', error: '文件过大，单个文件最大支持 25 MiB。' }]} actions={{ onRetryAttachment, onRemoveAttachment }} />);
+  const file=new File(['synthetic oversized content'],'检查报告.pdf',{type:'application/pdf'});
+  render(<ChatScreen messages={[]} attachments={[{ id: 'bad-pdf', fileName: '检查报告.pdf', file, state: 'failed', error: '文件过大，单个文件最大支持 25 MiB。' }]} actions={{ onRetryAttachment, onRemoveAttachment }} />);
   expect(screen.getByText('文件过大，单个文件最大支持 25 MiB。')).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: '重试检查报告.pdf' }));
   fireEvent.click(screen.getByRole('button', { name: '移除检查报告.pdf' }));

@@ -5,9 +5,9 @@ import { commitAvatarUpload, commitMemoryUpdate, connectionAfterNetworkChange, m
 
 afterEach(()=>vi.useRealTimers());
 
-test('keeps the previously saved avatar when a replacement upload fails', async () => {
+test('keeps the previously saved avatar visible but propagates replacement failure', async () => {
   const previous = { memberAvatar: { id: '018f47bb-3c22-7c21-8f34-1234567890ab', purpose: 'member' as const, contentUrl: '/old.webp?v=1', version: 1 }, assistantAvatar: null, fontScale: 'system' as const, version: 1 };
-  await expect(commitAvatarUpload(previous, Promise.reject(new Error('offline')))).resolves.toBe(previous);
+  await expect(commitAvatarUpload(previous, Promise.reject(new Error('offline')))).rejects.toThrow('offline');
 });
 
 test('refreshes the current memory version after an optimistic concurrency conflict', async () => {
@@ -33,6 +33,13 @@ test('maps server memory cards into editable chat cards', () => {
     cards:[{kind:'memory',memory:{id:'018f47bb-3c22-7c21-8f34-1234567890ac',entityVersion:'2',status:'active',summary:'喜欢清淡饮食',about:'王阿姨'}}],
   });
   expect(model.memory).toEqual({id:'018f47bb-3c22-7c21-8f34-1234567890ac',summary:'喜欢清淡饮食',about:'王阿姨',status:'active'});
+});
+
+test.each([
+  ['pending','pending'],['withdrawn','retracted'],['rejected','rejected'],['superseded','superseded'],
+] as const)('preserves non-active memory status %s', (serverStatus,uiStatus) => {
+  const model=messageModel({id:'018f47bb-3c22-7c21-8f34-1234567890ab',sequenceNo:'2',role:'assistant',createdAt:'2026-09-20T10:00:00.000Z',content:{kind:'text',text:'记忆状态'},attachments:[],deliveryState:'saved',assistantState:'complete',cards:[{kind:'memory',memory:{id:'018f47bb-3c22-7c21-8f34-1234567890ac',entityVersion:'2',status:serverStatus,summary:'虚构记忆',about:'王阿姨'}}]});
+  expect(model.memory?.status).toBe(uiStatus);
 });
 
 test('renders newest-first API pages in chronological chat order', () => {

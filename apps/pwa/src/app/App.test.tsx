@@ -44,6 +44,20 @@ test('memory cards open controlled editing and complex memories return to the co
   expect((screen.getByRole('textbox',{name:'消息'}) as HTMLTextAreaElement).value).toBe('我想修改这条记忆：复杂记忆');
 });
 
+test('memory editor moves focus inside, closes on Escape, and returns focus to its opener', () => {
+  const onCloseMemoryEditor=vi.fn();
+  const memoryEditor={id:'20000000-0000-7000-8000-000000000301',status:'active' as const,version:2,summary:'体重 70 kg',editMode:'fields' as const,fields:[{key:'value',label:'数值',kind:'number' as const,value:'70'}]};
+  const view=render(<MemoryRouter><App model={chatModel} actions={{onCloseMemoryEditor}} /></MemoryRouter>);
+  const opener=screen.getByRole('button',{name:'打开菜单'});
+  opener.focus();
+  view.rerender(<MemoryRouter><App model={{...chatModel,memoryEditor}} actions={{onCloseMemoryEditor}} /></MemoryRouter>);
+  expect(document.activeElement).toBe(screen.getByRole('button',{name:'关闭记忆编辑'}));
+  fireEvent.keyDown(screen.getByRole('dialog',{name:'修改记忆'}),{key:'Escape'});
+  expect(onCloseMemoryEditor).toHaveBeenCalledOnce();
+  view.rerender(<MemoryRouter><App model={chatModel} actions={{onCloseMemoryEditor}} /></MemoryRouter>);
+  expect(document.activeElement).toBe(opener);
+});
+
 test('sending adds a clearly transient message before the server has saved it', () => {
   const onSend = vi.fn(),scrollTo=vi.fn();
   vi.stubGlobal('requestAnimationFrame',(callback:FrameRequestCallback)=>{callback(0);return 1;});

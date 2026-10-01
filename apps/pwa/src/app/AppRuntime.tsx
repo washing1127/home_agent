@@ -9,8 +9,11 @@ import { createPwaState } from './state';
 import { cropAvatarImageBlob } from '../features/settings/AvatarEditor';
 import type { MemoryView } from '../api/schemas';
 
+const defaultUiPreferences=():UiPreferencesView=>({memberAvatar:null,assistantAvatar:null,fontScale:'system',version:1});
+
 export async function commitAvatarUpload(previous: UiPreferencesView, upload: Promise<UiPreferencesView>): Promise<UiPreferencesView> {
-  try { return await upload; } catch { return previous; }
+  void previous;
+  return upload;
 }
 
 export async function commitMemoryUpdate(update:Promise<MemoryView>,refresh:()=>Promise<MemoryView>):Promise<{view:MemoryView;conflicted:boolean}>{try{return{view:await update,conflicted:false};}catch(error){if(error instanceof SafeError&&error.code==='STATE_CONFLICT')return{view:await refresh(),conflicted:true};throw error;}}
@@ -20,6 +23,7 @@ const confirmationStatus = (status: string): NonNullable<ChatMessage['confirmati
   if (status === 'rejected' || status === 'expired' || status === 'superseded') return status;
   return 'pending';
 };
+const memoryStatus=(status:string):NonNullable<ChatMessage['memory']>['status']=>status==='withdrawn'?'retracted':status==='pending'||status==='rejected'||status==='superseded'?status:'active';
 
 export const messageModel = (message: Static<typeof MessageViewSchema>): ChatMessage => {
  const role: ChatMessage['role'] = message.role === 'system_event' ? 'system' : message.role as 'user' | 'assistant';
@@ -37,7 +41,7 @@ export const messageModel = (message: Static<typeof MessageViewSchema>): ChatMes
   ...(message.assistantState ? { assistantState: message.assistantState as NonNullable<ChatMessage['assistantState']> } : {}),
   ...(message.role === 'assistant' && message.assistantState === 'complete' ? { tts: { status: 'ready' as const } } : {}),
   ...(confirmation?.kind === 'confirmation' ? { confirmation: { id: confirmation.confirmation.id, summary: confirmation.confirmation.prompt, about: '当前对话', status: confirmationStatus(confirmation.confirmation.status) } } : {}),
-  ...(memory?.kind==='memory'?{memory:{id:memory.memory.id,summary:memory.memory.summary,about:memory.memory.about,status:memory.memory.status==='withdrawn'?'retracted' as const:'active' as const}}:{}),
+  ...(memory?.kind==='memory'?{memory:{id:memory.memory.id,summary:memory.memory.summary,about:memory.memory.about,status:memoryStatus(memory.memory.status)}}:{}),
  });
 };
 
@@ -93,12 +97,14 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   const [attachments, setAttachments] = useState<readonly AttachmentModel[]>([]);
   const [sessionInvalid, setSessionInvalid] = useState(false);
   const [actionError, setActionError] = useState<string>();
-  const [uiPreferences, setUiPreferences] = useState<UiPreferencesView>({ memberAvatar: null, assistantAvatar: null, fontScale: 'system', version: 1 });
+  const [uiPreferences, setUiPreferences] = useState<UiPreferencesView>(defaultUiPreferences);
   const [memoryEditor,setMemoryEditor]=useState<MemoryView>();
+  const [identityEpoch,setIdentityEpoch]=useState(0);
   const [sseGeneration, setSseGeneration] = useState(0);
   const pwaState = useRef(createPwaState());
   const reachable = useRef(navigator.onLine);
   const loadGeneration = useRef(0);
+  const sessionGeneration=useRef(0);
   const audioByMessage = useRef(new Map<string, HTMLAudioElement>());
   const ttsKeys = useRef(new Map<string, string>());
   const setTts = useCallback((messageId: string, status: NonNullable<ChatMessage['tts']>['status']) => setMessages(current => current.map(message => message.id === messageId ? { ...message, tts: { status } } : message)), []);
@@ -118,7 +124,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
       }));
     }
     if (state.status === 'fulfilled') {
-      const serverAttachments=state.value.attachments.map(item => ({ id: item.id, serverId: item.id, fileName: item.fileName, state: item.processingState === 'failed' ? 'failed' as const : 'stored' as const }));
+      const serverAttachments=state.value.attachments.map(item => ({ id: item.id, serverId: item.id, fileName: item.fileName, state: item.processingState === 'failed' ? 'failed' as const : 'stored' as const, ...(item.processingState==='failed'?{error:'原件已保存，处理失败'}:{}) }));
       const committedIds=new Set(page.status==='fulfilled'?page.value.items.flatMap(message=>message.attachments.map(attachment=>attachment.id)):[]);
       setAttachments(current=>reconcileAttachments(current,serverAttachments,committedIds));
     }
@@ -127,7 +133,8 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
 
   useEffect(() => {
     let disposed = false;
-    void runtimeClient.getSession().then(active => { if (!disposed) { setSessionInvalid(false); setSession(active); void load(active); } }).catch(() => { if (!disposed) { setSession(undefined); setSessionInvalid(false); } });
+    const generation=sessionGeneration.current;
+    void runtimeClient.getSession().then(active => { if (!disposed&&generation===sessionGeneration.current) { setSessionInvalid(false); setSession(active); setIdentityEpoch(current=>current+1); void load(active); } }).catch(() => { if (!disposed&&generation===sessionGeneration.current) { setSession(undefined); setSessionInvalid(false); } });
     const online = () => setConnection(connectionAfterNetworkChange(true)), offline = () => { reachable.current = false; setConnection(connectionAfterNetworkChange(false)); };
     window.addEventListener('online', online); window.addEventListener('offline', offline);
     return () => { disposed = true; window.removeEventListener('online', online); window.removeEventListener('offline', offline); };
@@ -161,9 +168,9 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   },[load,session]);
 
   const model: PwaUiModel = useMemo(() => ({ session: session ? { kind: 'active', memberName: session.memberName, connection } : sessionInvalid ? { kind: 'invalid' } : { kind: 'invite' }, messages, attachments, todos: [], uiPreferences, ...(memoryEditor?{memoryEditor}:{}), ...(actionError ? { actionError } : {}) }), [actionError, attachments, connection, memoryEditor, messages, session, sessionInvalid, uiPreferences]);
-  return <App model={model} actions={{
-    onLogin: async (username,password) => {setActionError(undefined);try{const active=await runtimeClient.login(username,password);runtimeClient.setCsrfToken(active.csrfToken);setSessionInvalid(false);setSession(active);await load(active);}catch{setActionError('用户名或密码错误。');}},
-    onLogout:async()=>{await runtimeClient.logout().catch(()=>undefined);loadGeneration.current+=1;localStorage.removeItem('home-health:last-event-id');pwaState.current=createPwaState();setSession(undefined);setSessionInvalid(false);setMessages([]);setAttachments([]);setActionError(undefined);},
+  return <App key={identityEpoch} model={model} actions={{
+    onLogin: async (username,password) => {const generation=++sessionGeneration.current;setActionError(undefined);setMemoryEditor(undefined);setUiPreferences(defaultUiPreferences());try{const active=await runtimeClient.login(username,password);if(generation!==sessionGeneration.current)return;runtimeClient.setCsrfToken(active.csrfToken);setSessionInvalid(false);setSession(active);setIdentityEpoch(current=>current+1);await load(active);}catch{if(generation===sessionGeneration.current)setActionError('用户名或密码错误。');}},
+    onLogout:async()=>{sessionGeneration.current+=1;loadGeneration.current+=1;localStorage.removeItem('home-health:last-event-id');pwaState.current=createPwaState();for(const audio of audioByMessage.current.values())audio.pause();audioByMessage.current.clear();ttsKeys.current.clear();setSession(undefined);setSessionInvalid(false);setMessages([]);setAttachments([]);setMemoryEditor(undefined);setUiPreferences(defaultUiPreferences());setActionError(undefined);setIdentityEpoch(current=>current+1);await runtimeClient.logout().catch(()=>undefined);},
     onSend: async (text,clientMessageKey) => {
       const attachmentIds = attachments.flatMap(item => item.state === 'stored' && item.serverId ? [item.serverId] : []);
       const result = await runtimeClient.submitMessage({ schemaVersion: 1, clientMessageKey: clientMessageKey??crypto.randomUUID(), ...(text ? { text } : {}), ...(attachmentIds.length ? { attachmentIds } : {}) });
@@ -185,10 +192,10 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
       void runtimeClient.uploadAttachment(item.file, item.clientAttachmentKey ?? crypto.randomUUID()).then(result => setAttachments(current => current.map(candidate => candidate.id === id ? { ...withoutAttachmentError(candidate), serverId: result.attachmentId, state: 'stored' } : candidate))).catch(() => setAttachments(current => current.map(candidate => candidate.id === id ? { ...candidate, state: 'failed', error: '上传失败' } : candidate)));
     },
     onRemoveAttachment: id => setAttachments(current => current.filter(item => item.id !== id)),
-    onFontScaleChange: value => { setActionError(undefined); void runtimeClient.updateUiPreferences({ schemaVersion: 1, fontScale: value, expectedVersion: uiPreferences.version }).then(setUiPreferences).catch(() => setActionError('字体大小未能保存，请重试。')); },
-    onAvatarChange: (target,file) => { setActionError(undefined); void cropAvatarImageBlob(file).then(blob => commitAvatarUpload(uiPreferences, runtimeClient.uploadAvatar(target, blob, uiPreferences.version))).then(setUiPreferences).catch(() => setActionError('头像上传失败，已保留原头像。')); },
+    onFontScaleChange: value => { const generation=sessionGeneration.current;setActionError(undefined); void runtimeClient.updateUiPreferences({ schemaVersion: 1, fontScale: value, expectedVersion: uiPreferences.version }).then(result=>{if(generation===sessionGeneration.current)setUiPreferences(result);}).catch(() => {if(generation===sessionGeneration.current)setActionError('字体大小未能保存，请重试。');}); },
+    onAvatarChange: (target,file) => { const generation=sessionGeneration.current;setActionError(undefined); void cropAvatarImageBlob(file).then(blob => commitAvatarUpload(uiPreferences, runtimeClient.uploadAvatar(target, blob, uiPreferences.version))).then(result=>{if(generation===sessionGeneration.current)setUiPreferences(result);}).catch(() => {if(generation===sessionGeneration.current)setActionError('头像上传失败，已保留原头像。');}); },
     onConfirm: (id, decision) => { setActionError(undefined); void runtimeClient.resolveConfirmation(id, crypto.randomUUID(), decision).then(() => session && load(session)).catch(() => setActionError('确认操作未完成，请重试。')); },
-    onEditMemory:id=>{setActionError(undefined);void runtimeClient.getMemory(id).then(setMemoryEditor).catch(()=>setActionError('记忆暂时无法打开，请重试。'));},
+    onEditMemory:id=>{const generation=sessionGeneration.current;setActionError(undefined);void runtimeClient.getMemory(id).then(result=>{if(generation===sessionGeneration.current)setMemoryEditor(result);}).catch(()=>{if(generation===sessionGeneration.current)setActionError('记忆暂时无法打开，请重试。');});},
     onCloseMemoryEditor:()=>setMemoryEditor(undefined),
     onSaveMemory:input=>{setActionError(undefined);void commitMemoryUpdate(runtimeClient.updateMemory(input.memoryId,{schemaVersion:1,expectedVersion:input.expectedVersion,fields:input.fields,reason:input.reason,clientActionKey:crypto.randomUUID()}),()=>runtimeClient.getMemory(input.memoryId)).then(result=>{setMemoryEditor(result.view);if(result.conflicted)setActionError('这条记忆已经变化，已刷新为最新版本，请重新确认。');else{setMemoryEditor(undefined);if(session)void load(session);}}).catch(()=>setActionError('记忆修改未能保存，请重试。'));},
     onRetractMemory:id=>{setActionError(undefined);void runtimeClient.getMemory(id).then(view=>runtimeClient.retractMemory(id,{schemaVersion:1,expectedVersion:view.version,reason:'用户从记忆卡片撤回',clientActionKey:crypto.randomUUID()})).then(()=>{setMemoryEditor(undefined);if(session)return load(session);}).catch(()=>setActionError('记忆撤回未完成，请重试。'));},

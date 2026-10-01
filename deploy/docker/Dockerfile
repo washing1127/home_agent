@@ -9,6 +9,7 @@ COPY config ./config
 COPY db ./db
 COPY scripts ./scripts
 RUN pnpm install --frozen-lockfile && pnpm build
+RUN pnpm --filter @home-health/infrastructure deploy --prod --legacy /runtime-deps
 
 FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production
@@ -18,6 +19,7 @@ RUN printf '{"type":"module"}\n' > package.json
 RUN printf '#!/bin/sh\nexec node /app/dist/server/admin.js "$@"\n' > /usr/local/bin/home-health-admin && chmod 0755 /usr/local/bin/home-health-admin
 COPY --from=build --chown=node:node /workspace/dist/server ./dist/server
 COPY --from=build --chown=node:node /workspace/apps/pwa/dist ./public
+COPY --from=build --chown=node:node /runtime-deps/node_modules ./node_modules
 COPY --chmod=0755 deploy/docker/entrypoint.sh /usr/local/bin/home-health-entrypoint
 USER node
 EXPOSE 3000

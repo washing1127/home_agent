@@ -74,7 +74,9 @@ check_runtime() {
   done
   [[ -z "$("${compose[@]}" port postgres 5432 2>/dev/null || true)" ]]
   "${compose[@]}" exec -T web node -e "fetch('http://127.0.0.1:3000/health').then(async r=>{if(!r.ok||JSON.stringify(await r.json())!==JSON.stringify({status:'ok'}))process.exit(1)}).catch(()=>process.exit(1))"
+  "${compose[@]}" exec -T web node -e "import('sharp').then(async({default:sharp})=>{const output=await sharp({create:{width:4,height:4,channels:4,background:{r:244,g:136,b:76,alpha:1}}}).resize(2,2).webp().toBuffer();const metadata=await sharp(output).metadata();if(metadata.format!=='webp'||metadata.width!==2||metadata.height!==2)process.exit(1)}).catch(error=>{console.error(error);process.exit(1)})"
   echo 'PASS: healthy Web, non-root services, shared Web/Worker image, PostgreSQL has no published port.'
+  echo 'PASS: runtime image can normalize a synthetic image through sharp/libvips.'
 }
 check_persistence() {
   [[ "$("${compose[@]}" exec -T postgres psql -U home_health_test -d home_health_test -Atc 'SELECT marker FROM scaffold_smoke')" == synthetic-phase-0 ]]

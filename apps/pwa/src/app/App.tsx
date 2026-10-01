@@ -46,12 +46,20 @@ function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly act
   const [optimisticMessages, setOptimisticMessages] = useState<readonly ChatMessage[]>([]);
   const [requestedDraft,setRequestedDraft]=useState<string>();
   const retryDraft=useRef<{id:string;text:string;clientMessageKey:string}|undefined>(undefined);
+  const memoryEditorOpener=useRef<HTMLElement|null>(null);
+  const memoryEditorClose=useRef<HTMLButtonElement|null>(null);
   const fontScale=model.uiPreferences?.fontScale??'system';
   useEffect(()=>{
     const root=document.documentElement,previous=root.dataset.fontScale;
     root.dataset.fontScale=fontScale;
     return()=>{if(previous===undefined)delete root.dataset.fontScale;else root.dataset.fontScale=previous;};
   },[fontScale]);
+  useEffect(()=>{
+    if(model.memoryEditor){
+      memoryEditorOpener.current=document.activeElement as HTMLElement;
+      memoryEditorClose.current?.focus();
+    }else memoryEditorOpener.current?.focus();
+  },[model.memoryEditor]);
   if (model.session.kind === 'invalid') return <LoginView onLogin={actions?.onLogin} error="登录已失效，请重新登录。"/>;
   const member = model.session.kind === 'active' ? model.session : undefined;
   if (member === undefined) return <LoginView onLogin={actions?.onLogin} error={model.actionError}/>;
@@ -88,7 +96,7 @@ function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly act
     </header>
     <PrimaryStatus input={{connection:member.connection,hasUnsentMessage:messages.some(message=>message.delivery==='send_failed'),hasSavedAgentFailure:messages.some(message=>message.delivery==='saved'&&message.assistantState==='failed'),hasSavedAttachmentFailure:Boolean(model.attachments?.some(item=>item.state==='failed'&&item.serverId)),hasUnsavedAttachmentFailure:Boolean(model.attachments?.some(item=>item.state==='failed'&&!item.serverId)),...(model.actionError?{actionError:model.actionError}:{})}}/>
     <ChatScreen messages={messages} attachments={model.attachments} actions={actions} memberName={member.memberName} memberAvatarUrl={model.uiPreferences?.memberAvatar?.contentUrl} assistantAvatarUrl={model.uiPreferences?.assistantAvatar?.contentUrl} />
-    {model.memoryEditor?<dialog open aria-label="修改记忆"><div className="menu-heading"><strong>修改记忆</strong><button type="button" className="icon-button" aria-label="关闭记忆编辑" onClick={actions?.onCloseMemoryEditor}>×</button></div><MemoryEditor memoryId={model.memoryEditor.id} version={model.memoryEditor.version} editMode={model.memoryEditor.editMode} summary={model.memoryEditor.summary} fields={model.memoryEditor.fields} onSave={input=>actions?.onSaveMemory?.(input)} onConversation={draft=>{setRequestedDraft(draft);actions?.onCloseMemoryEditor?.();}}/></dialog>:null}
+    {model.memoryEditor?<dialog open aria-label="修改记忆" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();actions?.onCloseMemoryEditor?.();}}}><div className="menu-heading"><strong>修改记忆</strong><button ref={memoryEditorClose} type="button" className="icon-button" aria-label="关闭记忆编辑" onClick={actions?.onCloseMemoryEditor}>×</button></div><MemoryEditor memoryId={model.memoryEditor.id} version={model.memoryEditor.version} editMode={model.memoryEditor.editMode} summary={model.memoryEditor.summary} fields={model.memoryEditor.fields} onSave={input=>actions?.onSaveMemory?.(input)} onConversation={draft=>{setRequestedDraft(draft);actions?.onCloseMemoryEditor?.();}}/></dialog>:null}
     <ChatComposer disabled={member.connection === 'session_invalid'} requestedDraft={requestedDraft} hasReadyAttachment={model.attachments?.some(item => item.state === 'stored')} onSend={submit} onAddAttachment={actions?.onAddAttachment} />
   </main>;
 }

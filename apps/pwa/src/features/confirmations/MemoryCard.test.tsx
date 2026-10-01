@@ -23,3 +23,20 @@ test('field editor renders only server-declared safe fields and conversation mod
  expect(screen.getByLabelText('数值')).toBeDefined();expect(screen.getByLabelText('单位')).toBeDefined();expect(screen.queryByLabelText('任意 JSON')).toBeNull();
  rerender(<MemoryEditor memoryId="m1" version={2} editMode="conversation" summary="复杂记忆" fields={[]} onSave={onSave} onConversation={onConversation}/>);fireEvent.click(screen.getByRole('button',{name:'在对话中修改'}));expect(onConversation).toHaveBeenCalledWith('我想修改这条记忆：复杂记忆');
 });
+
+test('conflict refresh replaces dirty values with the new authoritative version',()=>{
+ const onSave=vi.fn(),props={memoryId:'m1',editMode:'fields' as const,onSave,onConversation:vi.fn()};
+ const {rerender}=render(<MemoryEditor {...props} version={1} fields={[{key:'value',label:'数值',kind:'number',value:'70'}]}/>);
+ fireEvent.change(screen.getByLabelText('数值'),{target:{value:'71'}});
+ rerender(<MemoryEditor {...props} version={2} fields={[{key:'value',label:'数值',kind:'number',value:'80'}]}/>);
+ expect((screen.getByLabelText('数值') as HTMLInputElement).value).toBe('80');
+ fireEvent.click(screen.getByRole('button',{name:'保存修改'}));
+ expect(onSave).toHaveBeenCalledWith(expect.objectContaining({expectedVersion:2,fields:{value:'80'}}));
+});
+
+test('pending and invalid memories never expose edit actions',()=>{
+ const view=render(<MemoryCard memory={{id:'m1',summary:'候选内容',about:'王阿姨',status:'pending'}}/>);
+ expect(screen.getByText('等待确认')).toBeDefined();expect(screen.queryByRole('button')).toBeNull();
+ view.rerender(<MemoryCard memory={{id:'m1',summary:'旧内容',about:'王阿姨',status:'superseded'}}/>);
+ expect(screen.getByText('已被取代')).toBeDefined();expect(screen.queryByRole('button')).toBeNull();
+});

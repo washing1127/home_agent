@@ -25,3 +25,11 @@ test('selects one file, closes, and restores focus to the element that opened it
   view.rerender(<AttachmentSheet open={false} onClose={onClose} onSelect={onSelect} />);
   expect(document.activeElement).toBe(trigger);trigger.remove();
 });
+
+test('moves focus inside, closes on Escape, and returns focus to the opener',()=>{
+ const onClose=vi.fn(),trigger=document.createElement('button');document.body.append(trigger);trigger.focus();
+ const view=render(<AttachmentSheet open onClose={onClose} onSelect={vi.fn()}/>);
+ expect(document.activeElement).toBe(screen.getByRole('button',{name:'拍照'}));
+ fireEvent.keyDown(screen.getByRole('dialog'),{key:'Escape'});expect(onClose).toHaveBeenCalledOnce();
+ view.rerender(<AttachmentSheet open={false} onClose={onClose} onSelect={vi.fn()}/>);expect(document.activeElement).toBe(trigger);trigger.remove();
+});
