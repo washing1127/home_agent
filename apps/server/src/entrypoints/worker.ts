@@ -78,7 +78,7 @@ export function developmentWorkerOptions(storageRoot='/app/data/attachments'): P
 }
 export async function startWorker(databaseUrl:string, options: WorkerOptions = {}, database=createDatabase(databaseUrl)){
  assertWorkerAllowed(process.env);
- const queue=await createPgBossTaskQueue(databaseUrl).start(),registry=createTaskRegistry();
+ const queue=await createPgBossTaskQueue(databaseUrl,'pgboss',()=>logger.error({status:'failed',errorCategory:'queue_connection'},'event')).start(),registry=createTaskRegistry();
  let stopping=false;
  const policy={executionTimeoutSeconds:30,maxAttempts:5,retryDelaysSeconds:[5,30,120,600,1800],progressMinIntervalSeconds:1};
  const periodPayload=MaintenancePeriodPayloadSchema;
