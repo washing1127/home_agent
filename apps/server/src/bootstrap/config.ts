@@ -60,8 +60,16 @@ function validateHttpAuth(config: ApplicationConfig): void {
   if (config.httpAuth.rotationWindowSeconds >= config.httpAuth.sessionTtlSeconds) throw configError('The session rotation window must be shorter than the session TTL.');
   if (config.httpAuth.rotationOverlapSeconds >= config.httpAuth.rotationWindowSeconds) throw configError('The rotation overlap must be shorter than the rotation window.');
   for (const origin of config.httpAuth.allowedOrigins) {
-    const url = new URL(origin);
-    if (url.origin !== origin || url.username || url.password || url.search || url.hash) throw configError('Allowed origins must be exact HTTPS origins without paths or credentials.');
+    let url: URL;
+    try {
+      url = new URL(origin);
+    } catch (error) {
+      throw configError('Allowed origins must be exact HTTPS origins or HTTP localhost origins without paths or credentials.', error);
+    }
+    const allowedProtocol = url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost');
+    if (!allowedProtocol || url.origin !== origin || url.username || url.password || url.search || url.hash) {
+      throw configError('Allowed origins must be exact HTTPS origins or HTTP localhost origins without paths or credentials.');
+    }
   }
 }
 

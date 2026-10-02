@@ -45,7 +45,7 @@ export const ApplicationConfigSchema = StrictObject({
     inputTokenBudget: Type.Integer({ minimum: 1_024, maximum: 1_000_000 }),
   })),
   httpAuth: StrictObject({
-    allowedOrigins: Type.Array(Type.String({ format: 'https-url', maxLength: 2048 }), { minItems: 1, maxItems: 8, uniqueItems: true }),
+    allowedOrigins: Type.Array(Type.String({ minLength: 1, maxLength: 2048 }), { minItems: 1, maxItems: 8, uniqueItems: true }),
     sessionTtlSeconds: Type.Integer({ minimum: 3600, maximum: 31_536_000 }),
     rotationWindowSeconds: Type.Integer({ minimum: 60, maximum: 2_592_000 }),
     rotationOverlapSeconds: Type.Integer({ minimum: 10, maximum: 3600 }),

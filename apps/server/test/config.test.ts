@@ -164,6 +164,30 @@ describe('application configuration', () => {
     })).householdTimezone).toBe('Etc/GMT+8');
   });
 
+  test('allows exact localhost HTTP origins for an SSH-tunneled preproduction browser', () => {
+    const config = providerRouteConfig([]);
+    config.httpAuth.allowedOrigins = ['http://localhost:3000'];
+
+    expect(parseApplicationConfig(JSON.stringify(config)).httpAuth.allowedOrigins).toEqual([
+      'http://localhost:3000',
+    ]);
+  });
+
+  test.each([
+    'http://127.0.0.1:3000',
+    'http://192.168.0.104:3000',
+    'http://health.example.invalid',
+    'http://localhost:3000/path',
+    'http://user:password@localhost:3000',
+  ])('rejects non-localhost or non-origin HTTP value %s', (origin) => {
+    const config = providerRouteConfig([]);
+    config.httpAuth.allowedOrigins = [origin];
+
+    expect(() => parseApplicationConfig(JSON.stringify(config))).toThrowError(
+      expect.objectContaining({ code: 'CONFIG_INVALID' }),
+    );
+  });
+
   test('requires provider endpoints to be valid HTTPS URLs', () => {
     const config = {
       schemaVersion: APPLICATION_CONFIG_SCHEMA_VERSION,
