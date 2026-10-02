@@ -59,6 +59,8 @@ export function createAdminCli(input: Readonly<{ actor: AdminActor; services: Ad
   return { async run(argv: readonly string[], confirm: (prompt: string) => Promise<string> = async () => ''): Promise<CliResult> {
     if (input.actor.role !== 'admin') return failure(4, 'ADMIN_REQUIRED');
     let parsed: ReturnType<typeof parse>; try { parsed = parse(argv); } catch { return failure(2, 'INVALID_ARGUMENTS'); }
+    const confirmedTarget = parsed.flags['confirm-target'];
+    delete parsed.flags['confirm-target'];
     const spec: AdminCommandSpec | undefined = commandSpecs.get(parsed.command); if (!spec) return failure(2, 'UNKNOWN_COMMAND');
     if (spec.risk !== 'read' && !parsed.flags.reason?.trim()) return failure(2, 'REASON_REQUIRED');
     for (const required of spec.required) if (!parsed.flags[required]) return failure(2, `MISSING_${required.toUpperCase().replaceAll('-', '_')}`);
@@ -68,7 +70,7 @@ export function createAdminCli(input: Readonly<{ actor: AdminActor; services: Ad
     const hash = fingerprint(parsed.command, parsed.flags), previous = await input.ledger.get(operationKey);
     if (previous) {if(previous.fingerprint===hash)return{...previous.result,replayed:true};await input.services.auditFailure?.(parsed.command,auditTarget(parsed.flags,input.actor.memberId),reason,'operation_key_conflict',input.actor.osAccount);return failure(3,'OPERATION_KEY_CONFLICT');}
     let preview:ChangePreview;try{preview=await input.services.preview(parsed.command,parsed.flags);}catch{await input.services.auditFailure?.(parsed.command,auditTarget(parsed.flags,input.actor.memberId),reason,'target_not_found',input.actor.osAccount);return failure(3,'TARGET_NOT_FOUND');}write(renderPreview(preview, reason));
-    if (spec.risk === 'high') { const expected = `CONFIRM ${preview.targetId}`; if (await confirm(`Type ${expected}`) !== expected){await input.services.auditFailure?.(parsed.command,preview.targetId,reason,'confirmation_rejected',input.actor.osAccount);return failure(4, 'CONFIRMATION_MISMATCH');} }
+    if (spec.risk === 'high') { const expected = `CONFIRM ${preview.targetId}`; if (confirmedTarget !== preview.targetId && await confirm(`Type ${expected}`) !== expected){await input.services.auditFailure?.(parsed.command,preview.targetId,reason,'confirmation_rejected',input.actor.osAccount);return failure(4, 'CONFIRMATION_MISMATCH');} }
     try {
       const value = await input.services.execute(parsed.command, parsed.flags, { actor: input.actor, operationKey, reason });
       const deliveredValue = parsed.command === 'invitations:create' ? oneTimeInvitationOutput(value) : safeAdminOutput(value) as AdminResult;

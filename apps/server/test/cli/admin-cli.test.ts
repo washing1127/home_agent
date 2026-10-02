@@ -32,6 +32,18 @@ describe('admin CLI safety boundary', () => {
     expect(api.execute).not.toHaveBeenCalled();
   });
 
+  test('accepts an exact non-secret confirm-target without reading stdin again', async () => {
+    const api = services();
+    const prompt = vi.fn(async () => '');
+    const result = await createAdminCli({ actor: { memberId: target, householdId: target, role: 'admin', osAccount: 'operator' }, services: api, ledger: new InMemoryOperationLedger() }).run([
+      'devices:revoke', '--device', target, '--reason', 'lost device', '--operation-key', 'revoke-noninteractive', '--confirm-target', target,
+    ], prompt);
+
+    expect(result.exitCode).toBe(0);
+    expect(prompt).not.toHaveBeenCalled();
+    expect(api.preview).toHaveBeenCalledWith('devices:revoke', { device: target, reason: 'lost device', 'operation-key': 'revoke-noninteractive' });
+  });
+
   test('replays the same operation-key and rejects the key with changed parameters', async () => {
     const api = services(), ledger = new InMemoryOperationLedger();
     const cli = createAdminCli({ actor: { memberId: target, householdId: target, role: 'admin', osAccount: 'operator' }, services: api, ledger });
