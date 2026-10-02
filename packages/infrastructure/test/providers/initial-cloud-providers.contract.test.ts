@@ -35,6 +35,22 @@ test('DeepSeek model uses bearer authentication, strict JSON output and reports 
   expect(JSON.stringify(result)).not.toContain('test-secret-never-log');
 });
 
+test('DeepSeek model teaches the action proposal wrapper instead of the available-action descriptor shape', async () => {
+  const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    const sent = JSON.parse(String(init!.body)) as { messages: Array<{ role: string; content: string }> };
+    const system = sent.messages.find(message => message.role === 'system')?.content ?? '';
+    const content = system.includes('proposalKey') && system.includes('actionVersion') && system.includes('sourceRefs')
+      ? '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"action_proposals","proposals":[{"proposalKey":"weight-1","action":"health_event.record","actionVersion":1,"payload":{"relatedMemberRefs":["member-1"],"eventKind":"measurement","occurredAt":{"originalExpression":"today","precision":"day"},"eventState":"occurred","statementKind":"self_report","detailsSchemaVersion":1,"details":{"value":70,"unit":"kg"}},"sourceRefs":["evidence-1"]}]}'
+      : '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"action_proposals","proposals":[{"name":"health_event.record","version":1,"payload":{}}]}';
+    return response({ choices: [{ message: { content } }] });
+  });
+  const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: fetcher });
+  await expect(provider.decideNextStep({ operation: 'decide_next_step', input: '{"availableActions":[{"name":"health_event.record","version":1}]}' }, attempt())).resolves.toMatchObject({
+    ok: true,
+    value: { structured: { kind: 'action_proposals', proposals: [{ proposalKey: 'weight-1', action: 'health_event.record', actionVersion: 1, sourceRefs: ['evidence-1'] }] } },
+  });
+});
+
 test('DeepSeek model exposes generic JSON invocation for routed summaries', async () => {
   const fetcher = vi.fn(async (...args: [string | URL | Request, RequestInit?]) => { void args; return response({ choices: [{ message: { content: '{"title":"一周摘要","body":"情况稳定","sourceRefs":[]}' } }] }); });
   const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: fetcher });

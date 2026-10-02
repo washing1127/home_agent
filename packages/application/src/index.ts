@@ -36,5 +36,5 @@ export * from './health-insights/index';
 
 export * from './attachment-processing';
 export * from './notifications/push-delivery';
-export { ModelTurnOutputSchema, SafeError } from '@home-health/contracts';
+export { ModelTurnOutputSchema, SafeError, parseOrThrow } from '@home-health/contracts';
 export type { TtsGenerateTaskPayload } from '@home-health/contracts';
