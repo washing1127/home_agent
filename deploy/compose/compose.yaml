@@ -22,7 +22,8 @@ x-app: &app
   stop_grace_period: 30s
   security_opt: [no-new-privileges:true]
   cap_drop: [ALL]
-  tmpfs: [/tmp:size=32m,mode=1777]
+  tmpfs:
+    - "/tmp:size=32m,mode=1777"
   logging: *logging
   networks: [backend, egress]
   environment: *app-environment
@@ -76,7 +77,9 @@ services:
     stop_grace_period: 60s
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
-    tmpfs: [/tmp:size=32m,mode=1777, /run/postgresql:size=8m]
+    tmpfs:
+      - "/tmp:size=32m,mode=1777"
+      - "/run/postgresql:size=8m"
     logging: *logging
     environment:
       POSTGRES_USER: home_health

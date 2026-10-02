@@ -33,6 +33,13 @@ describe('production deployment artifacts', () => {
     expect(block('migrate', 'postgres')).not.toMatch(/auth_rotation_secret|deepseek_api_key|siliconflow_api_key/);
   });
 
+  test('compose keeps tmpfs mount options inside each YAML list item', async () => {
+    const compose = await read('deploy/compose/compose.yaml');
+    expect(compose).not.toContain('tmpfs: [');
+    expect(compose).toContain('- "/tmp:size=32m,mode=1777"');
+    expect(compose).toContain('- "/run/postgresql:size=8m"');
+  });
+
   test('backup timer serializes jobs, bounds execution and retains failed staging', async () => {
     const [service, script] = await Promise.all([
       read('deploy/systemd/home-health-backup.service'),
