@@ -12,6 +12,19 @@ test('confirmation clearly names its subject and says the content is not effecti
  expect(screen.getByText('请确认，尚未生效')).toBeDefined();expect(screen.getByText('关于：王阿姨')).toBeDefined();
 });
 
+test.each([
+ ['approved','已确认并生效'],
+ ['rejected','未记录'],
+ ['expired','已过期'],
+ ['superseded','已被新内容取代'],
+] as const)('confirmation status %s replaces the pending heading with %s and disables decisions',(status,heading)=>{
+ const {container}=render(<ConfirmationCard confirmation={{id:'c1',summary:'虚构记录',about:'王阿姨',status}} onConfirm={vi.fn()}/>);
+ expect(container.querySelector('.card-kicker')?.textContent).toBe(heading);
+ expect(screen.queryByText('请确认，尚未生效')).toBeNull();
+ expect((screen.getByRole('button',{name:'确认记录'}) as HTMLButtonElement).disabled).toBe(true);
+ expect((screen.getByRole('button',{name:'不记录'}) as HTMLButtonElement).disabled).toBe(true);
+});
+
 test('active memory exposes correction and retraction while withdrawn memory is inert',()=>{
  const onEdit=vi.fn(),onRetract=vi.fn();const view=render(<MemoryCard memory={{id:'m1',summary:'喜欢清淡饮食',about:'王阿姨',status:'active'}} onEdit={onEdit} onRetract={onRetract}/>);
  fireEvent.click(screen.getByRole('button',{name:'修改记忆'}));fireEvent.click(screen.getByRole('button',{name:'撤回记忆'}));expect(onEdit).toHaveBeenCalledWith('m1');expect(onRetract).toHaveBeenCalledWith('m1');

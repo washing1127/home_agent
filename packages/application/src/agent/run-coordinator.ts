@@ -110,8 +110,10 @@ export class AgentRunCoordinator {
           output = parseModelTurnOutput(raw, references(run));
           if (composing && output.kind !== 'final_response') throw protocolError('FINAL_RESPONSE_REQUIRED');
           if (output.kind === 'final_response') {
-            output = { ...output, message: { ...output.message, text: renderReply(output.message.text, run.receipts.length ? receiptFallback(run).message.text : undefined, request.toolResults) } };
-            if (run.receipts.length) progress = { ...progress, fallback_template_used: true, fallback_template_version: 1 };
+            const fallback = run.receipts.length ? receiptFallback(run) : undefined;
+            const rendered = renderReply(output.message.text, fallback?.message.text, request.toolResults, run.receipts);
+            output = { ...output, message: { ...output.message, text: rendered } };
+            if (fallback && rendered === fallback.message.text) progress = { ...progress, fallback_template_used: true, fallback_template_version: 1 };
           }
         } catch (error) {
           if (error instanceof SafeError && ['validation', 'protocol'].includes(error.category)) await store.rejectActions?.(run, error.code);

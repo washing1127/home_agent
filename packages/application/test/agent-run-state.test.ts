@@ -40,6 +40,20 @@ test('动作产生真实回执后独立调用最终回复，重复任务不重�
   await agent.execute(IDS.household, IDS.run);
   expect(purposes).toHaveLength(2); expect(store.responses).toHaveLength(1);
 }, 15_000);
+test('最终回复完整引用真实回执时保留模型自然正文且不标记模板降级', async () => {
+  const store = new FakeAgentStore();
+  const text = '已经为你记下这条虚构健康记录。';
+  const model: ModelEngine = { async invoke(_run, request) {
+    return request.purpose === 'decide_next_step'
+      ? actionOutput(request)
+      : final(request.priorReceipts.map(item => item.receiptRef), text);
+  } };
+  const agent = await coordinator(store, model);
+
+  expect(await agent.execute(IDS.household, IDS.run)).toMatchObject({ status: 'completed' });
+  expect(store.responses[0]?.message.text).toBe(text);
+  expect(store.snapshot.progress.fallback_template_used).not.toBe(true);
+});
 test('v1 不读取或暴露历史提醒上下文',async()=>{const {ContextAssembler}=await import('../src/agent/context-assembler');const {AgentToolRegistry}=await import('../src/tools/registry');const {runContext}=await import('./support/agent');const store=new FakeAgentStore();let calls=0;(store as FakeAgentStore&{dailyReminders:()=>Promise<unknown[]>}).dailyReminders=async()=>{calls++;return[{instanceId:'reminder-instance-1'}];};const run=runContext();(run.progress as typeof run.progress&{dailyReminders:unknown[]}).dailyReminders=[{instanceId:'legacy'}];const request=await new ContextAssembler(store,new AgentToolRegistry()).assemble(run);expect('reminders' in request).toBe(false);expect(request.availableActions.some(action=>action.name.startsWith('reminder.'))).toBe(false);expect(calls).toBe(0);});
 test.each(['throw', 'missing_receipt', 'false_success'] as const)('最终回复失败 %s 时按真实回执回退且不重执行已提交动作', async failure => {
   const store = new FakeAgentStore(); let decisions = 0;

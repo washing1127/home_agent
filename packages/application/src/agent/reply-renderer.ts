@@ -1,4 +1,5 @@
 import type { ToolExecutionResult } from '../../../contracts/src/tools';
+import type { ExecutionReceipt } from '../../../contracts/src/actions';
 
 /** Conservative wording check, not a semantic proof. Execution status always comes from the server. */
 export function mentionsOperationStatus(text: string): boolean {
@@ -12,8 +13,18 @@ export function mentionsOperationStatus(text: string): boolean {
   return englishOperation.test(normalized) && englishStatus.test(normalized);
 }
 
-export function renderReply(text: string, receiptText: string | undefined, tools: readonly ToolExecutionResult[]): string {
+function contradictsReceipts(text: string, receipts: readonly ExecutionReceipt[]): boolean {
+  const normalized = text.normalize('NFKC').toLowerCase().replace(/[\p{White_Space}\p{Cf}\p{P}\p{S}]/gu, '');
+  const claimsReminder = /(提醒|闹钟|remind|alarm|schedul)/u.test(normalized);
+  const hasReminderReceipt = receipts.some(receipt => receipt.action.startsWith('reminder.'));
+  const claimsFailure = /(保存失败|记录失败|登记失败|未保存|未记录|未完成|failed|not(?:saved|recorded|completed))/u.test(normalized);
+  const allCommitted = receipts.length > 0 && receipts.every(receipt => receipt.status === 'succeeded' || receipt.status === 'needs_confirmation');
+  return (claimsReminder && !hasReminderReceipt) || (claimsFailure && allCommitted);
+}
+
+export function renderReply(text: string, receiptText: string | undefined, tools: readonly ToolExecutionResult[], receipts: readonly ExecutionReceipt[] = []): string {
   const status = receiptText ?? '本轮没有执行记录、修改或提醒操作。';
+  if (receiptText && !contradictsReceipts(text, receipts)) return text;
   if (!mentionsOperationStatus(text)) return `${text}\n\n执行状态：\n${status}`;
   const results = !receiptText ? tools.filter(result => result.status === 'succeeded').map(result => JSON.stringify('data' in result ? result.data : null)).join('\n').slice(0, 12_000) : '';
   return status + (results ? `\n查询数据：\n${results}` : '');
