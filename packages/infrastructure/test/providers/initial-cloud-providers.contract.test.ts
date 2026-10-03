@@ -51,6 +51,33 @@ test('DeepSeek model teaches the action proposal wrapper instead of the availabl
   });
 });
 
+test('DeepSeek model treats the final user message as current and records explicit facts before replying', async () => {
+  const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    const sent = JSON.parse(String(init!.body)) as { messages: Array<{ role: string; content: string }> };
+    const system = sent.messages.find(message => message.role === 'system')?.content ?? '';
+    const followsCurrentRequest = system.includes('final user-role message is the current request')
+      && system.includes('explicitly asks to record')
+      && system.includes('action_proposals before any final_response');
+    const content = followsCurrentRequest
+      ? '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"action_proposals","proposals":[{"proposalKey":"weight-1","action":"health_event.record","actionVersion":1,"payload":{"relatedMemberRefs":["member-1"],"eventKind":"measurement","occurredAt":{"originalExpression":"today","precision":"day"},"eventState":"occurred","statementKind":"self_report","detailsSchemaVersion":1,"details":{"value":70,"unit":"kg"}},"sourceRefs":["evidence-3"]}]}'
+      : '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"final_response","message":{"text":"No changes.","evidenceRefs":["evidence-3"],"receiptRefs":[]}}';
+    return response({ choices: [{ message: { content } }] });
+  });
+  const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: fetcher });
+  const input = JSON.stringify({
+    messages: [
+      { role: 'user', text: 'Reply only: connected', evidenceRef: 'evidence-1' },
+      { role: 'assistant', text: 'connected', evidenceRef: 'evidence-2' },
+      { role: 'user', text: 'Record my synthetic weight as 70 kg', evidenceRef: 'evidence-3' },
+    ],
+    availableActions: [{ name: 'health_event.record', version: 1 }],
+  });
+  await expect(provider.decideNextStep({ operation: 'decide_next_step', input }, attempt())).resolves.toMatchObject({
+    ok: true,
+    value: { structured: { kind: 'action_proposals', proposals: [{ action: 'health_event.record' }] } },
+  });
+});
+
 test('DeepSeek model exposes generic JSON invocation for routed summaries', async () => {
   const fetcher = vi.fn(async (...args: [string | URL | Request, RequestInit?]) => { void args; return response({ choices: [{ message: { content: '{"title":"一周摘要","body":"情况稳定","sourceRefs":[]}' } }] }); });
   const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: fetcher });
