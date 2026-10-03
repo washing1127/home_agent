@@ -78,6 +78,25 @@ test('DeepSeek model treats the final user message as current and records explic
   });
 });
 
+test('DeepSeek final composition summarizes receipts without proposing actions again', async () => {
+  const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    const sent = JSON.parse(String(init!.body)) as { messages: Array<{ role: string; content: string }> };
+    const system = sent.messages.find(message => message.role === 'system')?.content ?? '';
+    const composesOnly = system.includes('Return only final_response')
+      && system.includes('summarize the supplied receipts')
+      && !system.includes('explicitly asks to record');
+    const content = composesOnly
+      ? '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"final_response","message":{"text":"Weight needs confirmation; sleep and breakfast were recorded.","evidenceRefs":[],"receiptRefs":["receipt-1","receipt-2","receipt-3"]}}'
+      : '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"action_proposals","proposals":[]}';
+    return response({ choices: [{ message: { content } }] });
+  });
+  const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: fetcher });
+  await expect(provider.composeFinalResponse({ operation: 'compose_final_response', input: '{"priorReceipts":[{"receiptRef":"receipt-1"},{"receiptRef":"receipt-2"},{"receiptRef":"receipt-3"}]}' }, attempt())).resolves.toMatchObject({
+    ok: true,
+    value: { structured: { kind: 'final_response', message: { receiptRefs: ['receipt-1', 'receipt-2', 'receipt-3'] } } },
+  });
+});
+
 test('DeepSeek model exposes generic JSON invocation for routed summaries', async () => {
   const fetcher = vi.fn(async (...args: [string | URL | Request, RequestInit?]) => { void args; return response({ choices: [{ message: { content: '{"title":"一周摘要","body":"情况稳定","sourceRefs":[]}' } }] }); });
   const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: fetcher });
