@@ -54,6 +54,21 @@ test('最终回复完整引用真实回执时保留模型自然正文且不标�
   expect(store.responses[0]?.message.text).toBe(text);
   expect(store.snapshot.progress.fallback_template_used).not.toBe(true);
 });
+test('待确认回执允许自然说明尚未记录而不被误判为执行失败', async () => {
+  const store = new FakeAgentStore();
+  const receipts = [
+    { receiptRef: 'receipt-pending', proposalKey: 'weight', action: 'health_event.record' as const, status: 'needs_confirmation' as const, confirmation: { confirmationRef: 'confirmation-weight', prompt: '请确认体重记录。', allowedResponses: ['approve', 'modify', 'reject'] } },
+    { receiptRef: 'receipt-succeeded', proposalKey: 'sleep', action: 'health_event.record' as const, status: 'succeeded' as const, result: { summary: '睡眠记录已保存。' } },
+  ];
+  store.snapshot.status = 'composing_response';
+  store.snapshot.progress.receipts = receipts;
+  const text = '体重尚未记录，需要你确认；昨晚的睡眠已经记录。';
+  const agent = await coordinator(store, { async invoke() { return final(receipts.map(item => item.receiptRef), text); } });
+
+  expect(await agent.execute(IDS.household, IDS.run)).toMatchObject({ status: 'completed_needs_confirmation' });
+  expect(store.responses[0]?.message.text).toBe(text);
+  expect(store.snapshot.progress.fallback_template_used).not.toBe(true);
+});
 test('v1 不读取或暴露历史提醒上下文',async()=>{const {ContextAssembler}=await import('../src/agent/context-assembler');const {AgentToolRegistry}=await import('../src/tools/registry');const {runContext}=await import('./support/agent');const store=new FakeAgentStore();let calls=0;(store as FakeAgentStore&{dailyReminders:()=>Promise<unknown[]>}).dailyReminders=async()=>{calls++;return[{instanceId:'reminder-instance-1'}];};const run=runContext();(run.progress as typeof run.progress&{dailyReminders:unknown[]}).dailyReminders=[{instanceId:'legacy'}];const request=await new ContextAssembler(store,new AgentToolRegistry()).assemble(run);expect('reminders' in request).toBe(false);expect(request.availableActions.some(action=>action.name.startsWith('reminder.'))).toBe(false);expect(calls).toBe(0);});
 test.each(['throw', 'missing_receipt', 'false_success'] as const)('最终回复失败 %s 时按真实回执回退且不重执行已提交动作', async failure => {
   const store = new FakeAgentStore(); let decisions = 0;

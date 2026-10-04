@@ -18,8 +18,8 @@ function contradictsReceipts(text: string, receipts: readonly ExecutionReceipt[]
   const claimsReminder = /(提醒|闹钟|remind|alarm|schedul)/u.test(normalized);
   const hasReminderReceipt = receipts.some(receipt => receipt.action.startsWith('reminder.'));
   const claimsFailure = /(保存失败|记录失败|登记失败|未保存|未记录|未完成|failed|not(?:saved|recorded|completed))/u.test(normalized);
-  const allCommitted = receipts.length > 0 && receipts.every(receipt => receipt.status === 'succeeded' || receipt.status === 'needs_confirmation');
-  return (claimsReminder && !hasReminderReceipt) || (claimsFailure && allCommitted);
+  const allSucceeded = receipts.length > 0 && receipts.every(receipt => receipt.status === 'succeeded');
+  return (claimsReminder && !hasReminderReceipt) || (claimsFailure && allSucceeded);
 }
 
 export function renderReply(text: string, receiptText: string | undefined, tools: readonly ToolExecutionResult[], receipts: readonly ExecutionReceipt[] = []): string {

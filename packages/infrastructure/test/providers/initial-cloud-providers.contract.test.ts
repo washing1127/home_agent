@@ -78,6 +78,23 @@ test('DeepSeek model treats the final user message as current and records explic
   });
 });
 
+test('DeepSeek model is instructed not to suppress a current fact merely because history contains a similar record', async () => {
+  const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    const sent = JSON.parse(String(init!.body)) as { messages: Array<{ role: string; content: string }> };
+    const system = sent.messages.find(message => message.role === 'system')?.content ?? '';
+    const coversEveryCurrentFact = system.includes('one proposal for every distinct supported fact')
+      && system.includes('similar fact appears in conversation history or retrieved context');
+    const proposals = coversEveryCurrentFact
+      ? ['measurement', 'sleep', 'diet'].map((eventKind, index) => ({ proposalKey: `fact-${index}`, action: 'health_event.record', actionVersion: 1, payload: { relatedMemberRefs: ['member-1'], eventKind, occurredAt: { originalExpression: 'today', precision: 'day' }, eventState: 'occurred', statementKind: 'self_report', detailsSchemaVersion: 1, details: { text: eventKind } }, sourceRefs: ['evidence-current'] }))
+      : [{ proposalKey: 'fact-0', action: 'health_event.record', actionVersion: 1, payload: { relatedMemberRefs: ['member-1'], eventKind: 'measurement', occurredAt: { originalExpression: 'today', precision: 'day' }, eventState: 'occurred', statementKind: 'self_report', detailsSchemaVersion: 1, details: { text: 'measurement' } }, sourceRefs: ['evidence-current'] }];
+    return response({ choices: [{ message: { content: JSON.stringify({ protocol: 'home-health-agent/model-turn/v1', schemaVersion: 1, kind: 'action_proposals', proposals }) } }] });
+  });
+  const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: fetcher });
+  const result = await provider.decideNextStep({ operation: 'decide_next_step', input: JSON.stringify({ messages: [{ role: 'user', text: 'Earlier breakfast was an egg', evidenceRef: 'evidence-old' }, { role: 'user', text: 'Today record weight, sleep, and an egg breakfast', evidenceRef: 'evidence-current' }], retrievedContext: [{ category: 'diet', text: 'egg breakfast' }], availableActions: [{ name: 'health_event.record', version: 1 }] }) }, attempt());
+
+  expect(result).toMatchObject({ ok: true, value: { structured: { kind: 'action_proposals', proposals: [{ payload: { eventKind: 'measurement' } }, { payload: { eventKind: 'sleep' } }, { payload: { eventKind: 'diet' } }] } } });
+});
+
 test('DeepSeek final composition summarizes receipts without proposing actions again', async () => {
   const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
     const sent = JSON.parse(String(init!.body)) as { messages: Array<{ role: string; content: string }> };
