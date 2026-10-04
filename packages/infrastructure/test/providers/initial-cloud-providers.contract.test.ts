@@ -40,8 +40,9 @@ test('DeepSeek model teaches the action proposal wrapper instead of the availabl
     const sent = JSON.parse(String(init!.body)) as { messages: Array<{ role: string; content: string }> };
     const system = sent.messages.find(message => message.role === 'system')?.content ?? '';
     const content = system.includes('proposalKey') && system.includes('actionVersion') && system.includes('sourceRefs')
+      && system.includes('top-level "proposals"') && system.includes('do not add an "action_proposals" wrapper property')
       ? '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"action_proposals","proposals":[{"proposalKey":"weight-1","action":"health_event.record","actionVersion":1,"payload":{"relatedMemberRefs":["member-1"],"eventKind":"measurement","occurredAt":{"originalExpression":"today","precision":"day"},"eventState":"occurred","statementKind":"self_report","detailsSchemaVersion":1,"details":{"value":70,"unit":"kg"}},"sourceRefs":["evidence-1"]}]}'
-      : '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"action_proposals","proposals":[{"name":"health_event.record","version":1,"payload":{}}]}';
+      : '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"action_proposals","action_proposals":{"proposals":[{"proposalKey":"weight-1","action":"health_event.record","actionVersion":1,"payload":{"relatedMemberRefs":["member-1"],"eventKind":"measurement","occurredAt":{"originalExpression":"today","precision":"day"},"eventState":"occurred","statementKind":"self_report","detailsSchemaVersion":1,"details":{"value":70,"unit":"kg"}},"sourceRefs":["evidence-1"]}]}}';
     return response({ choices: [{ message: { content } }] });
   });
   const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: fetcher });
