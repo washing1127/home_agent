@@ -6,7 +6,7 @@ import { MessageRow } from './MessageRow';
 export interface ChatScreenProps {
   readonly messages: readonly ChatMessage[];
   readonly attachments?: readonly AttachmentModel[] | undefined;
-  readonly actions?: Pick<PwaUiActions, 'onConfirm' | 'onRetryAttachment' | 'onRemoveAttachment' | 'onTtsAction'|'onEditMemory'|'onRetractMemory'> | undefined;
+  readonly actions?: Pick<PwaUiActions, 'onConfirm'|'onModifyConfirmation'|'onRetryAttachment'|'onRemoveAttachment'|'onTtsAction'|'onEditMemory'|'onRetractMemory'> | undefined;
   readonly memberName?: string;
   readonly memberAvatarUrl?: string | undefined;
   readonly assistantAvatarUrl?: string | undefined;

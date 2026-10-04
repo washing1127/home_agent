@@ -87,6 +87,7 @@ function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly act
   };
   const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const statusLabel=offline?'离线':member.connection==='reconnecting'?'正在重连':member.connection==='session_invalid'?'登录已失效':'在线';
+  const chatActions: PwaUiActions = {...actions,onModifyConfirmation:(_confirmationId,draft)=>setRequestedDraft(draft)};
   return <main className="pwa-shell" data-reduced-motion={reducedMotion ? 'true' : 'false'} data-font-scale={fontScale}>
     <header className="app-header">
       <div className="header-title"><div><h1>家庭助手</h1><span className={`connection-dot connection-dot--${member.connection}`} role="status" aria-label={statusLabel} /></div><p>{member.memberName}</p></div>
@@ -95,7 +96,7 @@ function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly act
       </div>
     </header>
     <PrimaryStatus input={{connection:member.connection,hasUnsentMessage:messages.some(message=>message.delivery==='send_failed'),hasSavedAgentFailure:messages.some(message=>message.delivery==='saved'&&message.assistantState==='failed'),hasSavedAttachmentFailure:Boolean(model.attachments?.some(item=>item.state==='failed'&&item.serverId)),hasUnsavedAttachmentFailure:Boolean(model.attachments?.some(item=>item.state==='failed'&&!item.serverId)),...(model.actionError?{actionError:model.actionError}:{})}}/>
-    <ChatScreen messages={messages} attachments={model.attachments} actions={actions} memberName={member.memberName} memberAvatarUrl={model.uiPreferences?.memberAvatar?.contentUrl} assistantAvatarUrl={model.uiPreferences?.assistantAvatar?.contentUrl} />
+    <ChatScreen messages={messages} attachments={model.attachments} actions={chatActions} memberName={member.memberName} memberAvatarUrl={model.uiPreferences?.memberAvatar?.contentUrl} assistantAvatarUrl={model.uiPreferences?.assistantAvatar?.contentUrl} />
     {model.memoryEditor?<dialog open aria-label="修改记忆" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();actions?.onCloseMemoryEditor?.();}}}><div className="menu-heading"><strong>修改记忆</strong><button ref={memoryEditorClose} type="button" className="icon-button" aria-label="关闭记忆编辑" onClick={actions?.onCloseMemoryEditor}>×</button></div><MemoryEditor memoryId={model.memoryEditor.id} version={model.memoryEditor.version} editMode={model.memoryEditor.editMode} summary={model.memoryEditor.summary} fields={model.memoryEditor.fields} onSave={input=>actions?.onSaveMemory?.(input)} onConversation={draft=>{setRequestedDraft(draft);actions?.onCloseMemoryEditor?.();}}/></dialog>:null}
     <ChatComposer disabled={member.connection === 'session_invalid'} requestedDraft={requestedDraft} hasReadyAttachment={model.attachments?.some(item => item.state === 'stored')} onSend={submit} onAddAttachment={actions?.onAddAttachment} />
   </main>;

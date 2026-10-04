@@ -11,6 +11,7 @@ export interface ConfirmationCardModel {
   readonly id: string;
   readonly summary: string;
   readonly about: string;
+  readonly modifyDraft: string;
   readonly status: ConfirmationStatus;
 }
 
@@ -69,6 +70,7 @@ export interface PwaUiActions {
   readonly onRetryAttachment?: (attachmentId: string) => void;
   readonly onRemoveAttachment?: (attachmentId: string) => void;
   readonly onConfirm?: (confirmationId: string, decision: 'approve' | 'reject') => void;
+  readonly onModifyConfirmation?: (confirmationId: string, draft: string) => void;
   readonly onTodoAction?: (todoId: string, action: 'complete' | 'snooze') => void;
   readonly onTtsAction?: (messageId: string, action: 'request' | 'pause' | 'resume' | 'stop') => void;
   readonly onFontScaleChange?: (value: 'system' | 'standard' | 'large' | 'extra_large') => void;

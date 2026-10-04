@@ -8,8 +8,15 @@ import { MemoryEditor } from './MemoryEditor';
 afterEach(cleanup);
 
 test('confirmation clearly names its subject and says the content is not effective yet',()=>{
- render(<ConfirmationCard confirmation={{id:'c1',summary:'记录青霉素过敏',about:'王阿姨',status:'pending'}} onConfirm={vi.fn()}/>);
+ render(<ConfirmationCard confirmation={{id:'c1',summary:'记录青霉素过敏',about:'王阿姨',modifyDraft:'请修改待确认记录“记录青霉素过敏”：“”',status:'pending'}} onConfirm={vi.fn()} onModify={vi.fn()}/>);
  expect(screen.getByText('请确认，尚未生效')).toBeDefined();expect(screen.getByText('关于：王阿姨')).toBeDefined();
+});
+
+test('pending confirmation offers a prefilled modification draft',()=>{
+ const onModify=vi.fn(),draft='请修改待确认记录“体重 72.3 公斤”：“”';
+ render(<ConfirmationCard confirmation={{id:'c1',summary:'体重 72.3 公斤',about:'王阿姨',modifyDraft:draft,status:'pending'}} onConfirm={vi.fn()} onModify={onModify}/>);
+ fireEvent.click(screen.getByRole('button',{name:'修改'}));
+ expect(onModify).toHaveBeenCalledWith('c1',draft);
 });
 
 test.each([
@@ -17,12 +24,11 @@ test.each([
  ['rejected','未记录'],
  ['expired','已过期'],
  ['superseded','已被新内容取代'],
-] as const)('confirmation status %s replaces the pending heading with %s and disables decisions',(status,heading)=>{
- const {container}=render(<ConfirmationCard confirmation={{id:'c1',summary:'虚构记录',about:'王阿姨',status}} onConfirm={vi.fn()}/>);
+] as const)('confirmation status %s replaces the pending heading with %s and removes decisions',(status,heading)=>{
+ const {container}=render(<ConfirmationCard confirmation={{id:'c1',summary:'虚构记录',about:'王阿姨',modifyDraft:'请修改待确认记录“虚构记录”：“”',status}} onConfirm={vi.fn()} onModify={vi.fn()}/>);
  expect(container.querySelector('.card-kicker')?.textContent).toBe(heading);
  expect(screen.queryByText('请确认，尚未生效')).toBeNull();
- expect((screen.getByRole('button',{name:'确认记录'}) as HTMLButtonElement).disabled).toBe(true);
- expect((screen.getByRole('button',{name:'不记录'}) as HTMLButtonElement).disabled).toBe(true);
+ expect(screen.queryByRole('button')).toBeNull();
 });
 
 test('active memory exposes correction and retraction while withdrawn memory is inert',()=>{

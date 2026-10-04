@@ -94,7 +94,7 @@ test('uploaded attachment id is included when the message is submitted', async (
 test('pending confirmation can be approved through the server route', async ({ page }) => {
   await mockSignedInChat(page);
   const confirmationId='018f0f65-5c14-7d0e-8000-000000000020';
-  await page.route('**/api/v1/conversations/current/messages*', route => route.fulfill({json:api({items:[{id:'018f0f65-5c14-7d0e-8000-000000000021',sequenceNo:'1',role:'assistant',createdAt:'2026-09-20T00:00:00.000Z',content:{kind:'text',text:'请确认'},attachments:[],deliveryState:'saved',assistantState:'complete',cards:[{kind:'confirmation',confirmation:{id:confirmationId,entityVersion:'1',status:'pending',prompt:'记录虚构事实'}}]}],hasMore:false})}));
+  await page.route('**/api/v1/conversations/current/messages*', route => route.fulfill({json:api({items:[{id:'018f0f65-5c14-7d0e-8000-000000000021',sequenceNo:'1',role:'assistant',createdAt:'2026-09-20T00:00:00.000Z',content:{kind:'text',text:'请确认'},attachments:[],deliveryState:'saved',assistantState:'complete',cards:[{kind:'confirmation',confirmation:{id:confirmationId,entityVersion:'1',status:'pending',summary:'记录虚构事实',about:'王阿姨',modifyDraft:'请修改待确认记录“记录虚构事实”：“”'}}]}],hasMore:false})}));
   let resolved=false;
   await page.route(`**/api/v1/confirmations/${confirmationId}/resolve`,async route=>{resolved=true;await route.fulfill({json:api({confirmationId,status:'confirmed',messageId:'018f0f65-5c14-7d0e-8000-000000000022',receipt:{}})});});
   await page.goto('/');

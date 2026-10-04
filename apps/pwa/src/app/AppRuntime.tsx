@@ -40,7 +40,7 @@ export const messageModel = (message: Static<typeof MessageViewSchema>): ChatMes
   delivery: 'saved',
   ...(message.assistantState ? { assistantState: message.assistantState as NonNullable<ChatMessage['assistantState']> } : {}),
   ...(message.role === 'assistant' && message.assistantState === 'complete' ? { tts: { status: 'ready' as const } } : {}),
-  ...(confirmation?.kind === 'confirmation' ? { confirmation: { id: confirmation.confirmation.id, summary: confirmation.confirmation.prompt, about: '当前对话', status: confirmationStatus(confirmation.confirmation.status) } } : {}),
+  ...(confirmation?.kind === 'confirmation' ? { confirmation: { id: confirmation.confirmation.id, summary: confirmation.confirmation.summary, about: confirmation.confirmation.about, modifyDraft: confirmation.confirmation.modifyDraft, status: confirmationStatus(confirmation.confirmation.status) } } : {}),
   ...(memory?.kind==='memory'?{memory:{id:memory.memory.id,summary:memory.memory.summary,about:memory.memory.about,status:memoryStatus(memory.memory.status)}}:{}),
  });
 };

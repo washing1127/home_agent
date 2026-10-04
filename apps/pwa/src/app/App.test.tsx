@@ -32,6 +32,15 @@ test('memory management starts as an editable chat draft instead of writing data
   expect(onSend).not.toHaveBeenCalled();
 });
 
+test('confirmation modification opens its specific safe draft without sending it', () => {
+  const onSend=vi.fn();
+  const model={...chatModel,messages:[{id:'assistant-confirmation',role:'assistant' as const,text:'请确认',delivery:'saved' as const,assistantState:'complete' as const,confirmation:{id:'c1',summary:'体重 72.3 公斤',about:'王阿姨',modifyDraft:'请修改待确认记录“体重 72.3 公斤”：“”',status:'pending' as const}}]};
+  render(<MemoryRouter><App model={model} actions={{onSend}} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button',{name:'修改'}));
+  expect((screen.getByRole('textbox',{name:'消息'}) as HTMLTextAreaElement).value).toBe('请修改待确认记录“体重 72.3 公斤”：“”');
+  expect(onSend).not.toHaveBeenCalled();
+});
+
 test('memory cards open controlled editing and complex memories return to the composer', () => {
   const onEditMemory=vi.fn(),onRetractMemory=vi.fn();
   const withMemory={...chatModel,messages:[{id:'assistant-memory',role:'assistant' as const,text:'我记住了',delivery:'saved' as const,assistantState:'complete' as const,memory:{id:'20000000-0000-7000-8000-000000000301',summary:'复杂记忆',about:'王阿姨',status:'active' as const}}],memoryEditor:{id:'20000000-0000-7000-8000-000000000301',status:'active' as const,version:2,summary:'复杂记忆',editMode:'conversation' as const,fields:[]}};

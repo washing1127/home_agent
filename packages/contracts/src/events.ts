@@ -19,7 +19,12 @@ export const ReminderPublicStatusSchema = literals(['pending_confirmation', 'act
 export const TtsPublicStatusSchema = literals(['queued', 'processing', 'completed', 'failed', 'superseded'] as const);
 export const SseEventTypeSchema = literals(['message_saved', 'agent_run_progress', 'attachment_progress', 'reply_started', 'reply_chunk', 'reply_completed', 'reply_superseded', 'confirmation_changed', 'memory_changed', 'reminder_changed', 'tts_changed', 'resync_required', 'session_revoked'] as const);
 
-export const ConfirmationViewSchema = StrictObject({ id: UUIDSchema, entityVersion: EntityVersionSchema, status: ConfirmationPublicStatusSchema, prompt: Type.String({ minLength: 1, maxLength: 2_000 }) });
+export const ConfirmationViewSchema = StrictObject({
+  id: UUIDSchema, entityVersion: EntityVersionSchema, status: ConfirmationPublicStatusSchema,
+  summary: Type.String({ minLength: 1, maxLength: 2_000 }),
+  about: Type.String({ minLength: 1, maxLength: 200 }),
+  modifyDraft: Type.String({ minLength: 1, maxLength: 2_000 }),
+});
 export const InteractionCardSchema = Type.Union([
   StrictObject({ kind: Type.Literal('confirmation'), confirmation: ConfirmationViewSchema }),
   StrictObject({ kind: Type.Literal('memory'), memory: StrictObject({ id: UUIDSchema, entityVersion: EntityVersionSchema, status: MemoryPublicStatusSchema, summary: Type.String({ minLength: 1, maxLength: 2_000 }), about: Type.String({ minLength: 1, maxLength: 200 }) }) }),

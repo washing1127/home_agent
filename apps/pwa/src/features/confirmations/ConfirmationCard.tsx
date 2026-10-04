@@ -11,18 +11,20 @@ const statusHeading: Record<ConfirmationCardModel['status'], string> = {
 export interface ConfirmationCardProps {
   readonly confirmation: ConfirmationCardModel;
   readonly onConfirm?: PwaUiActions['onConfirm'] | undefined;
+  readonly onModify?: PwaUiActions['onModifyConfirmation'] | undefined;
 }
 
-export function ConfirmationCard({ confirmation, onConfirm }: ConfirmationCardProps) {
+export function ConfirmationCard({ confirmation, onConfirm, onModify }: ConfirmationCardProps) {
   const pending = confirmation.status === 'pending';
   return <section className="interaction-card confirmation-card" aria-label="待确认内容">
     <p className="card-kicker">{statusHeading[confirmation.status]}</p>
     <p>{confirmation.summary}</p>
     <p className="card-meta">关于：{confirmation.about}</p>
     <p aria-live="polite">{statusLabel[confirmation.status]}</p>
-    <div className="card-actions">
-      <button type="button" disabled={!pending || !onConfirm} onClick={() => onConfirm?.(confirmation.id, 'approve')}>确认记录</button>
-      <button type="button" disabled={!pending || !onConfirm} onClick={() => onConfirm?.(confirmation.id, 'reject')}>不记录</button>
-    </div>
+    {pending ? <div className="card-actions">
+      <button type="button" disabled={!onConfirm} onClick={() => onConfirm?.(confirmation.id, 'approve')}>确认记录</button>
+      <button type="button" disabled={!onModify} onClick={() => onModify?.(confirmation.id, confirmation.modifyDraft)}>修改</button>
+      <button type="button" disabled={!onConfirm} onClick={() => onConfirm?.(confirmation.id, 'reject')}>不记录</button>
+    </div> : null}
   </section>;
 }

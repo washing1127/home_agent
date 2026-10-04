@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { EventIdSchema, SseCursorHeadersSchema, SseQuerySchema, SseEnvelopeSchema, parseOrThrow } from '../src';
+import { ConfirmationViewSchema, EventIdSchema, SseCursorHeadersSchema, SseQuerySchema, SseEnvelopeSchema, parseOrThrow } from '../src';
 const id = '00000000-0000-7000-8000-000000000001';
 
 test('zero is a snapshot cursor but never a business event id', () => {
@@ -17,4 +17,14 @@ test('completed reply accepts canonical bounded public content and rejects incom
   expect(() => parseOrThrow(SseEnvelopeSchema, { ...envelope, payload: { ...payload, text: 'a'.repeat(16_001) } })).toThrow();
   expect(() => parseOrThrow(SseEnvelopeSchema, { ...envelope, payload: { ...payload, cards: Array.from({ length: 33 }, () => ({ kind: 'status', messageKey: 'processing' })) } })).toThrow();
   expect(() => parseOrThrow(SseEnvelopeSchema, { ...envelope, payload: { ...payload, rawProvider: 'internal' } })).toThrow();
+});
+
+test('confirmation views identify the candidate, subject and safe modification draft', () => {
+  const view = { id, entityVersion: '1', status: 'pending', summary: '体重 72.3 公斤', about: '王阿姨', modifyDraft: '请修改待确认记录“体重 72.3 公斤”：“”' };
+  expect(parseOrThrow(ConfirmationViewSchema, view)).toEqual(view);
+  for (const key of ['summary', 'about', 'modifyDraft']) {
+    const incomplete: Record<string, unknown> = { ...view };
+    delete incomplete[key];
+    expect(() => parseOrThrow(ConfirmationViewSchema, incomplete)).toThrow();
+  }
 });
