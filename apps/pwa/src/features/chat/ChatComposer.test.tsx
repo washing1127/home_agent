@@ -20,6 +20,26 @@ test('accepts a requested draft without sending it automatically', () => {
   expect(onSend).not.toHaveBeenCalled();
 });
 
+test('sends with Enter while Shift+Enter and IME confirmation keep editing', () => {
+  const onSend = vi.fn();
+  render(<ChatComposer onSend={onSend} />);
+  const input = screen.getByRole('textbox', { name: '消息' });
+
+  fireEvent.change(input, { target: { value: '第一行' } });
+  fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', shiftKey: true });
+  expect(onSend).not.toHaveBeenCalled();
+  expect((input as HTMLTextAreaElement).value).toBe('第一行');
+
+  fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', isComposing: true });
+  expect(onSend).not.toHaveBeenCalled();
+  expect((input as HTMLTextAreaElement).value).toBe('第一行');
+
+  fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
+  expect(onSend).toHaveBeenCalledOnce();
+  expect(onSend).toHaveBeenCalledWith('第一行');
+  expect((input as HTMLTextAreaElement).value).toBe('');
+});
+
 test('records microphone audio as an attachment and always releases the track', async () => {
   const stopTrack = vi.fn();
   const onAddAttachment = vi.fn();

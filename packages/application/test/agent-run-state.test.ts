@@ -69,6 +69,23 @@ test('待确认回执允许自然说明尚未记录而不被误判为执行失�
   expect(store.responses[0]?.message.text).toBe(text);
   expect(store.snapshot.progress.fallback_template_used).not.toBe(true);
 });
+test('最终回复不得向家庭成员暴露内部回执或声称本轮没有执行动作', async () => {
+  const store = new FakeAgentStore();
+  const receipts = [
+    { receiptRef: 'receipt-pending', proposalKey: 'weight', action: 'health_event.record' as const, status: 'needs_confirmation' as const, confirmation: { confirmationRef: 'confirmation-weight', prompt: '请确认体重 72.3 公斤。', allowedResponses: ['approve', 'modify', 'reject'] } },
+    { receiptRef: 'receipt-succeeded', proposalKey: 'sleep', action: 'health_event.record' as const, status: 'succeeded' as const, result: { summary: '睡眠 7.2 小时已记录。' } },
+  ];
+  store.snapshot.status = 'composing_response';
+  store.snapshot.progress.receipts = receipts;
+  const unsafe = '模型连接成功。本轮未执行任何新操作。睡眠已记录（receipt-succeeded，状态 succeeded），体重等待确认。';
+  const agent = await coordinator(store, { async invoke() { return final(receipts.map(item => item.receiptRef), unsafe); } });
+
+  await expect(agent.execute(IDS.household, IDS.run)).resolves.toMatchObject({ status: expect.stringMatching(/^completed/) });
+  expect(store.responses[0]?.message.text).toContain('请确认体重 72.3 公斤');
+  expect(store.responses[0]?.message.text).toContain('睡眠 7.2 小时已记录');
+  expect(store.responses[0]?.message.text).not.toMatch(/receipt-|succeeded|模型连接|本轮未执行/u);
+  expect(store.snapshot.progress.fallback_template_used).toBe(true);
+});
 test('v1 不读取或暴露历史提醒上下文',async()=>{const {ContextAssembler}=await import('../src/agent/context-assembler');const {AgentToolRegistry}=await import('../src/tools/registry');const {runContext}=await import('./support/agent');const store=new FakeAgentStore();let calls=0;(store as FakeAgentStore&{dailyReminders:()=>Promise<unknown[]>}).dailyReminders=async()=>{calls++;return[{instanceId:'reminder-instance-1'}];};const run=runContext();(run.progress as typeof run.progress&{dailyReminders:unknown[]}).dailyReminders=[{instanceId:'legacy'}];const request=await new ContextAssembler(store,new AgentToolRegistry()).assemble(run);expect('reminders' in request).toBe(false);expect(request.availableActions.some(action=>action.name.startsWith('reminder.'))).toBe(false);expect(calls).toBe(0);});
 test.each(['throw', 'missing_receipt', 'false_success'] as const)('最终回复失败 %s 时按真实回执回退且不重执行已提交动作', async failure => {
   const store = new FakeAgentStore(); let decisions = 0;

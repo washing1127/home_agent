@@ -26,7 +26,7 @@ export function ChatComposer({ disabled = false, onSend, onAddAttachment, hasRea
     <label className="sr-only" htmlFor="message-input">消息</label>
     <div className="composer-actions">
       <button type="button" data-composer-control="attachment" aria-label="添加附件" disabled={disabled} onClick={()=>setSheetOpen(true)}>＋</button>
-      <textarea data-composer-control="text" id="message-input" aria-label="消息" value={text} disabled={disabled} onChange={(event) => setText(event.target.value)} placeholder="输入想说的话" rows={1} />
+      <textarea data-composer-control="text" id="message-input" aria-label="消息" value={text} disabled={disabled} onChange={(event) => setText(event.target.value)} onKeyDown={(event)=>{if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();submit();}}} placeholder="输入想说的话" rows={1} />
       <button type="button" data-composer-control="record" aria-label="开始录音" disabled={disabled} aria-pressed={recording} onClick={()=>setRecording(true)}>录音</button>
       <button type="submit" data-composer-control="send" disabled={disabled || (text.trim().length === 0 && !hasReadyAttachment)}>发送</button>
     </div>

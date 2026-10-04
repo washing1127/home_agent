@@ -19,7 +19,11 @@ function contradictsReceipts(text: string, receipts: readonly ExecutionReceipt[]
   const hasReminderReceipt = receipts.some(receipt => receipt.action.startsWith('reminder.'));
   const claimsFailure = /(保存失败|记录失败|登记失败|未保存|未记录|未完成|failed|not(?:saved|recorded|completed))/u.test(normalized);
   const allSucceeded = receipts.length > 0 && receipts.every(receipt => receipt.status === 'succeeded');
-  return (claimsReminder && !hasReminderReceipt) || (claimsFailure && allSucceeded);
+  const deniesCurrentOperations = receipts.length > 0 && /(本轮|此次|当前)(?:没有|未)(?:执行|进行|产生|完成)(?:任何)?(?:新)?(?:操作|动作|记录|修改|写入)/u.test(normalized);
+  const exposesInternalMetadata = /receipt[-_:][a-z0-9-]+/iu.test(text)
+    || /\b(?:succeeded|needs_confirmation|failed_retryable|failed_terminal|not_executed_superseded)\b/iu.test(text)
+    || /(模型|provider)(?:连接|调用)(?:成功|正常|完成)/iu.test(normalized);
+  return (claimsReminder && !hasReminderReceipt) || (claimsFailure && allSucceeded) || deniesCurrentOperations || exposesInternalMetadata;
 }
 
 export function renderReply(text: string, receiptText: string | undefined, tools: readonly ToolExecutionResult[], receipts: readonly ExecutionReceipt[] = []): string {
