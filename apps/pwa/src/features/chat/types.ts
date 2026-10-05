@@ -2,7 +2,7 @@ export type ConnectionState = 'online' | 'reconnecting' | 'offline' | 'session_i
 
 export type MessageDelivery = 'transient' | 'saved' | 'send_failed';
 export type AssistantState = 'streaming' | 'complete' | 'superseded' | 'failed';
-export type ConfirmationStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'superseded';
+export type ConfirmationStatus = 'pending' | 'approved' | 'modified' | 'rejected' | 'expired' | 'superseded';
 export type TtsStatus = 'preparing' | 'ready' | 'playing' | 'paused' | 'failed';
 export type AttachmentState = 'uploading' | 'stored' | 'failed';
 export type TodoState = 'due' | 'overdue' | 'upcoming' | 'completed' | 'snoozed' | 'cancelled';
@@ -11,7 +11,7 @@ export interface ConfirmationCardModel {
   readonly id: string;
   readonly summary: string;
   readonly about: string;
-  readonly modifyDraft: string;
+  readonly editFields: readonly { readonly key: string; readonly label: string; readonly kind: 'number' | 'unit'; readonly value: string; readonly options?: readonly { readonly value: string; readonly label: string }[] }[];
   readonly status: ConfirmationStatus;
 }
 
@@ -70,7 +70,7 @@ export interface PwaUiActions {
   readonly onRetryAttachment?: (attachmentId: string) => void;
   readonly onRemoveAttachment?: (attachmentId: string) => void;
   readonly onConfirm?: (confirmationId: string, decision: 'approve' | 'reject') => void;
-  readonly onModifyConfirmation?: (confirmationId: string, draft: string) => void;
+  readonly onModifyConfirmation?: (confirmationId: string, fields: { value: string; unit: string }) => boolean | Promise<boolean>;
   readonly onTodoAction?: (todoId: string, action: 'complete' | 'snooze') => void;
   readonly onTtsAction?: (messageId: string, action: 'request' | 'pause' | 'resume' | 'stop') => void;
   readonly onFontScaleChange?: (value: 'system' | 'standard' | 'large' | 'extra_large') => void;

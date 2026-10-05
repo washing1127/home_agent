@@ -8,15 +8,18 @@ import { MemoryEditor } from './MemoryEditor';
 afterEach(cleanup);
 
 test('confirmation clearly names its subject and says the content is not effective yet',()=>{
- render(<ConfirmationCard confirmation={{id:'c1',summary:'记录青霉素过敏',about:'王阿姨',modifyDraft:'请修改待确认记录“记录青霉素过敏”：“”',status:'pending'}} onConfirm={vi.fn()} onModify={vi.fn()}/>);
+ render(<ConfirmationCard confirmation={{id:'c1',summary:'记录青霉素过敏',about:'王阿姨',editFields:[],status:'pending'}} onConfirm={vi.fn()} onModify={vi.fn()}/>);
  expect(screen.getByText('请确认，尚未生效')).toBeDefined();expect(screen.getByText('关于：王阿姨')).toBeDefined();
 });
 
-test('pending confirmation offers a prefilled modification draft',()=>{
- const onModify=vi.fn(),draft='请修改待确认记录“体重 72.3 公斤”：“”';
- render(<ConfirmationCard confirmation={{id:'c1',summary:'体重 72.3 公斤',about:'王阿姨',modifyDraft:draft,status:'pending'}} onConfirm={vi.fn()} onModify={onModify}/>);
+test('pending confirmation edits safe fields in an inline form and saves them directly',async()=>{
+ const onModify=vi.fn(async()=>true);
+ render(<ConfirmationCard confirmation={{id:'c1',summary:'体重 72.3 公斤',about:'王阿姨',editFields:[{key:'value',label:'数值',kind:'number',value:'72.3'},{key:'unit',label:'单位',kind:'unit',value:'kg',options:[{value:'kg',label:'公斤'},{value:'g',label:'克'}]}],status:'pending'}} onConfirm={vi.fn()} onModify={onModify}/>);
  fireEvent.click(screen.getByRole('button',{name:'修改'}));
- expect(onModify).toHaveBeenCalledWith('c1',draft);
+ fireEvent.change(screen.getByLabelText('数值'),{target:{value:'75'}});
+ fireEvent.change(screen.getByLabelText('单位'),{target:{value:'kg'}});
+ fireEvent.click(screen.getByRole('button',{name:'保存修改'}));
+ expect(onModify).toHaveBeenCalledWith('c1',{value:'75',unit:'kg'});
 });
 
 test.each([
@@ -25,7 +28,7 @@ test.each([
  ['expired','已过期'],
  ['superseded','已被新内容取代'],
 ] as const)('confirmation status %s replaces the pending heading with %s and removes decisions',(status,heading)=>{
- const {container}=render(<ConfirmationCard confirmation={{id:'c1',summary:'虚构记录',about:'王阿姨',modifyDraft:'请修改待确认记录“虚构记录”：“”',status}} onConfirm={vi.fn()} onModify={vi.fn()}/>);
+ const {container}=render(<ConfirmationCard confirmation={{id:'c1',summary:'虚构记录',about:'王阿姨',editFields:[],status}} onConfirm={vi.fn()} onModify={vi.fn()}/>);
  expect(container.querySelector('.card-kicker')?.textContent).toBe(heading);
  expect(screen.queryByText('请确认，尚未生效')).toBeNull();
  expect(screen.queryByRole('button')).toBeNull();

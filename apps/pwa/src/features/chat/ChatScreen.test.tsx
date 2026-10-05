@@ -19,7 +19,7 @@ test('uses fixed left and right avatar columns while retaining sender names and 
 });
 
 test('superseded reply remains available in a collapsed, inert bubble', () => {
-  render(<ChatScreen messages={[{ id: 'old-reply', role: 'assistant', text: '这是已显示的一段旧回复。', assistantState: 'superseded', delivery: 'saved', tts: { status: 'ready' }, confirmation: { id: 'confirmation-1', summary: '记录血压 140/90', about: '王阿姨', modifyDraft:'请修改待确认记录“记录血压 140/90”：“”', status: 'pending' } }]} />);
+  render(<ChatScreen messages={[{ id: 'old-reply', role: 'assistant', text: '这是已显示的一段旧回复。', assistantState: 'superseded', delivery: 'saved', tts: { status: 'ready' }, confirmation: { id: 'confirmation-1', summary: '记录血压 140/90', about: '王阿姨', editFields:[], status: 'pending' } }]} />);
   expect(screen.getByText('已停止，正在根据你的新消息重新处理')).toBeDefined();
   expect(screen.queryByRole('button', { name: '播放回复' })).toBeNull();
   expect(screen.queryByRole('button', { name: '确认记录' })).toBeNull();
@@ -42,10 +42,10 @@ test('failed attachment gives a clear reason and preserves retry and remove choi
 
 test('pending confirmation names the candidate and removes decisions after a result', () => {
   const onConfirm = vi.fn();
-  const { rerender } = render(<ChatScreen messages={[{ id: 'reply', role: 'assistant', text: '请确认。', delivery: 'saved', assistantState: 'complete', confirmation: { id: 'c1', summary: '记录对青霉素过敏', about: '王阿姨', modifyDraft:'请修改待确认记录“记录对青霉素过敏”：“”', status: 'pending' } }]} actions={{ onConfirm }} />);
+  const { rerender } = render(<ChatScreen messages={[{ id: 'reply', role: 'assistant', text: '请确认。', delivery: 'saved', assistantState: 'complete', confirmation: { id: 'c1', summary: '记录对青霉素过敏', about: '王阿姨', editFields:[], status: 'pending' } }]} actions={{ onConfirm }} />);
   fireEvent.click(screen.getByRole('button', { name: '确认记录' }));
   expect(onConfirm).toHaveBeenCalledWith('c1', 'approve');
-  rerender(<ChatScreen messages={[{ id: 'reply', role: 'assistant', text: '请确认。', delivery: 'saved', assistantState: 'complete', confirmation: { id: 'c1', summary: '记录对青霉素过敏', about: '王阿姨', modifyDraft:'请修改待确认记录“记录对青霉素过敏”：“”', status: 'approved' } }]} />);
+  rerender(<ChatScreen messages={[{ id: 'reply', role: 'assistant', text: '请确认。', delivery: 'saved', assistantState: 'complete', confirmation: { id: 'c1', summary: '记录对青霉素过敏', about: '王阿姨', editFields:[], status: 'approved' } }]} />);
   expect(screen.getByText('已确认')).toBeDefined();
   expect(screen.queryByRole('button')).toBeNull();
 });

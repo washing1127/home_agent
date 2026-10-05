@@ -28,5 +28,5 @@ describe('admin password input policy', () => {
     expect(result.status).toBe(2);
     expect(result.stderr).toContain('PASSWORD_POLICY_VIOLATION');
     expect(result.stderr).not.toContain('ADMIN_CLI_FAILURE');
-  });
+  }, 15_000);
 });

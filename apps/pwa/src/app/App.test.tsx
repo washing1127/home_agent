@@ -32,12 +32,13 @@ test('memory management starts as an editable chat draft instead of writing data
   expect(onSend).not.toHaveBeenCalled();
 });
 
-test('confirmation modification opens its specific safe draft without sending it', () => {
-  const onSend=vi.fn();
-  const model={...chatModel,messages:[{id:'assistant-confirmation',role:'assistant' as const,text:'请确认',delivery:'saved' as const,assistantState:'complete' as const,confirmation:{id:'c1',summary:'体重 72.3 公斤',about:'王阿姨',modifyDraft:'请修改待确认记录“体重 72.3 公斤”：“”',status:'pending' as const}}]};
-  render(<MemoryRouter><App model={model} actions={{onSend}} /></MemoryRouter>);
+test('confirmation modification stays in its form and never enters the chat composer', () => {
+  const onSend=vi.fn(),onModifyConfirmation=vi.fn(async()=>true);
+  const model={...chatModel,messages:[{id:'assistant-confirmation',role:'assistant' as const,text:'请确认',delivery:'saved' as const,assistantState:'complete' as const,confirmation:{id:'c1',summary:'体重 72.3 公斤',about:'王阿姨',editFields:[{key:'value' as const,label:'数值',kind:'number' as const,value:'72.3'}],status:'pending' as const}}]};
+  render(<MemoryRouter><App model={model} actions={{onSend,onModifyConfirmation}} /></MemoryRouter>);
   fireEvent.click(screen.getByRole('button',{name:'修改'}));
-  expect((screen.getByRole('textbox',{name:'消息'}) as HTMLTextAreaElement).value).toBe('请修改待确认记录“体重 72.3 公斤”：“”');
+  expect(screen.getByLabelText('数值')).toBeDefined();
+  expect((screen.getByRole('textbox',{name:'消息'}) as HTMLTextAreaElement).value).toBe('');
   expect(onSend).not.toHaveBeenCalled();
 });
 

@@ -36,7 +36,11 @@ async function confirmationView(executor:Executor,identity:QueryIdentity,row:{id
  const snapshot=object(row.display_snapshot_json),summary=proposalSummary(snapshot)??'一项待确认记录',ids=confirmationMemberIds(snapshot);
  const members=ids.length?await executor.selectFrom('members').select('preferred_name').where('household_id','=',identity.householdId).where('id','in',ids).execute():[];
  const about=bounded(snapshot.about,200)??members.map(member=>member.preferred_name).filter(Boolean).join('、').slice(0,200)??'家庭成员';
- return{id:row.id,entityVersion:row.public_version,status:row.status,summary,about:about||'家庭成员',modifyDraft:`请修改待确认记录“${summary.slice(0,1800)}”：“”`};
+ const proposal=object(snapshot.proposal),payload=object(proposal.payload),details=object(payload.details);
+ const editFields=proposal.action==='health_event.record'&&payload.eventKind==='measurement'&&(typeof details.value==='number'||typeof details.value==='string')&&(details.unit==='kg'||details.unit==='g')
+  ?[{key:'value' as const,label:'数值',kind:'number' as const,value:String(details.value)},{key:'unit' as const,label:'单位',kind:'unit' as const,value:details.unit,options:[{value:'kg',label:'公斤'},{value:'g',label:'克'}]}]
+  :[];
+ return{id:row.id,entityVersion:row.public_version,status:row.status,summary,about:about||'家庭成员',editFields};
 }
 export function createQueryStore(db:Kysely<DatabaseSchema>,rootSecret:string,hooks:QueryStoreHooks={}){if(rootSecret.length<32)throw new Error('Query cursor root secret must contain at least 32 characters.');const key=keyOf(rootSecret);
  async function conversation(executor:Executor,identity:QueryIdentity){const row=await executor.selectFrom('conversations').selectAll().where('household_id','=',identity.householdId).where('owner_member_id','=',identity.memberId).executeTakeFirst();if(!row)throw notFound();await hooks.afterConversationRead?.();return row;}

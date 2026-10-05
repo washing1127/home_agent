@@ -44,6 +44,20 @@ test('确认 HTTP 存储原子创建可信响应来源、执行业务决议并�
   expect(events.kind).toBe('events');
   if (events.kind === 'events') expect(events.events.map(event => event.eventType)).toEqual(expect.arrayContaining(['message_saved', 'confirmation_changed']));
 });
+test('确认 HTTP 修改只替换服务端允许的测量字段并直接生效', async () => {
+  const { actor, command, dependencies, subject, session } = await setup();
+  const pending = await createHealthEventService(dependencies).execute(actor, command({ action: 'health_event.record', payload: { relatedMemberRefs: [subject.id], eventKind: 'measurement', occurredAt: time, eventState: 'occurred', statementKind: 'family_report', detailsSchemaVersion: 1, details: { value: 73.1, unit: 'kg' } } }));
+  const confirmationId = pending.confirmation!.confirmationRef;
+  const result = await database.confirmationHttp.resolve({ ...actor, sessionId: session.id }, confirmationId, { clientActionKey: 'modify-weight-1', decision: 'modify', fields: { value: 75, unit: 'kg' } });
+  expect(result.status).toBe('modified');
+  expect((await database.repositories.confirmationRequests.findByIdIncludingHistory(actor.householdId, confirmationId))?.status).toBe('modified');
+  const event = (await database.repositories.healthEvents.listIncludingHistory(actor.householdId)).items[0]!;
+  expect(event.confirmationStatus).toBe('effective');
+  const revisions = (await database.repositories.healthEventRevisions.listIncludingHistory(actor.householdId)).items;
+  expect(revisions.at(-1)?.snapshotJson).toMatchObject({ eventDataJson: { value: 75, unit: 'kg' } });
+  expect((await database.repositories.sourceItems.listIncludingHistory(actor.householdId)).items.filter(item => item.sourceKind === 'user_confirmation')).toHaveLength(1);
+  expect((await database.repositories.agentRuns.listIncludingHistory(actor.householdId)).items).toHaveLength(0);
+});
 test('真实Repository：并发相同动作仅提交一个事件和同一回执', async () => {
   const { actor, command, dependencies, subject } = await setup();
   const service = createHealthEventService(dependencies);

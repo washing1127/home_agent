@@ -48,6 +48,10 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .todo-panel--overlay { position: absolute; top: 100%; right: 0; left: 0; max-height: 60dvh; margin-top: 0.25rem; overflow-y: auto; box-shadow: 0 8px 24px #16251d33; }
 .card-kicker { font-weight: 700; color: #8d5300; }
 .card-actions, .inline-actions, .composer-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.confirmation-edit { display: grid; gap: 0.75rem; margin-top: 0.75rem; }
+.confirmation-edit label { display: grid; gap: 0.35rem; font-weight: 600; }
+.confirmation-edit input, .confirmation-edit select { min-height: 2.75rem; border: 1px solid #aebdb5; border-radius: 0.75rem; background: #fff; color: inherit; font: inherit; padding: 0.55rem 0.7rem; }
+.confirmation-edit [role="alert"] { margin: 0; color: #9c2f2f; }
 .attachment-list, .todo-panel ul { padding: 0; list-style: none; }
 .todo-item { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.75rem 0; border-bottom: 1px solid #d5ded8; }
 .todo-item p { margin: 0; }

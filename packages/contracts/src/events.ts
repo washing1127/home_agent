@@ -23,7 +23,13 @@ export const ConfirmationViewSchema = StrictObject({
   id: UUIDSchema, entityVersion: EntityVersionSchema, status: ConfirmationPublicStatusSchema,
   summary: Type.String({ minLength: 1, maxLength: 2_000 }),
   about: Type.String({ minLength: 1, maxLength: 200 }),
-  modifyDraft: Type.String({ minLength: 1, maxLength: 2_000 }),
+  editFields: Type.Array(StrictObject({
+    key: literals(['value', 'unit'] as const),
+    label: Type.String({ minLength: 1, maxLength: 64 }),
+    kind: literals(['number', 'unit'] as const),
+    value: Type.String({ maxLength: 128 }),
+    options: Type.Optional(Type.Array(StrictObject({ value: Type.String({ minLength: 1, maxLength: 32 }), label: Type.String({ minLength: 1, maxLength: 64 }) }), { maxItems: 8 })),
+  }), { maxItems: 4 }),
 });
 export const InteractionCardSchema = Type.Union([
   StrictObject({ kind: Type.Literal('confirmation'), confirmation: ConfirmationViewSchema }),
