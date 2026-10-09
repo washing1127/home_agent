@@ -5,18 +5,21 @@ import { ActionProposalSchema, parseOrThrow, SafeError, type ActionProposal } fr
 import { appendMemberEvent } from './event-store';
 import { createRepositories } from './repositories';
 import type { DatabaseSchema } from './schema';
+import { isValidMeasurementValue, resolveMeasurementEditRule } from './measurement-edit-rules';
 
 export type ConfirmationHttpIdentity = Readonly<{ householdId: string; operatorMemberId: string; sessionId: string; role: 'admin' | 'member'; timezone: string }>;
-type ResolveInput={clientActionKey:string;decision:'approve'}|{clientActionKey:string;decision:'reject'}|{clientActionKey:string;decision:'modify';fields:{value:number;unit:'kg'|'g'}};
+type ResolveInput={clientActionKey:string;decision:'approve'}|{clientActionKey:string;decision:'reject'}|{clientActionKey:string;decision:'modify';fields:{value:number}};
 type ConfirmationPayload=Extract<ActionProposal,{action:'confirmation.resolve'}>['payload'];
 function modifiedProposal(request:{display_snapshot_json:unknown},input:Extract<ResolveInput,{decision:'modify'}>):ConfirmationPayload{
   const snapshot=request.display_snapshot_json;
   const candidate=snapshot&&typeof snapshot==='object'&&!Array.isArray(snapshot)?(snapshot as {proposal?:unknown}).proposal:undefined;
   const original=parseOrThrow(ActionProposalSchema,candidate);
   if(original.action!=='health_event.record'||original.payload.eventKind!=='measurement'||!original.payload.details||typeof original.payload.details!=='object'||Array.isArray(original.payload.details))throw new SafeError({code:'VALIDATION_ERROR',category:'validation',retryable:false,userMessage:'这条记录暂不支持表单修改。'});
-  return{confirmationRef:'',decision:'modify',modifiedPayload:{...original.payload,details:{...original.payload.details,value:input.fields.value,unit:input.fields.unit}}};
+  const rule=resolveMeasurementEditRule(original.payload.details);
+  if(!rule||!isValidMeasurementValue(rule,input.fields.value))throw new SafeError({code:'VALIDATION_ERROR',category:'validation',retryable:false,userMessage:'数值不符合这类测量记录的范围。'});
+  return{confirmationRef:'',decision:'modify',modifiedPayload:{...original.payload,details:{...original.payload.details,value:input.fields.value}}};
 }
-const responseText=(input:ResolveInput)=>input.decision==='approve'?'确认记录':input.decision==='reject'?'不记录':`修改确认记录：${input.fields.value} ${input.fields.unit}`;
+const responseText=(input:ResolveInput)=>input.decision==='approve'?'确认记录':input.decision==='reject'?'不记录':`修改确认记录：${input.fields.value}`;
 export function createConfirmationHttpStore(db: Kysely<DatabaseSchema>) {
   return { resolve(identity: ConfirmationHttpIdentity, confirmationId: string, input: ResolveInput) {
     return db.transaction().execute(async tx => {

@@ -48,7 +48,7 @@ test('确认 HTTP 修改只替换服务端允许的测量字段并直接生效',
   const { actor, command, dependencies, subject, session } = await setup();
   const pending = await createHealthEventService(dependencies).execute(actor, command({ action: 'health_event.record', payload: { relatedMemberRefs: [subject.id], eventKind: 'measurement', occurredAt: time, eventState: 'occurred', statementKind: 'family_report', detailsSchemaVersion: 1, details: { value: 73.1, unit: 'kg' } } }));
   const confirmationId = pending.confirmation!.confirmationRef;
-  const result = await database.confirmationHttp.resolve({ ...actor, sessionId: session.id }, confirmationId, { clientActionKey: 'modify-weight-1', decision: 'modify', fields: { value: 75, unit: 'kg' } });
+  const result = await database.confirmationHttp.resolve({ ...actor, sessionId: session.id }, confirmationId, { clientActionKey: 'modify-weight-1', decision: 'modify', fields: { value: 75 } });
   expect(result.status).toBe('modified');
   expect((await database.repositories.confirmationRequests.findByIdIncludingHistory(actor.householdId, confirmationId))?.status).toBe('modified');
   const event = (await database.repositories.healthEvents.listIncludingHistory(actor.householdId)).items[0]!;
@@ -57,6 +57,15 @@ test('确认 HTTP 修改只替换服务端允许的测量字段并直接生效',
   expect(revisions.at(-1)?.snapshotJson).toMatchObject({ eventDataJson: { value: 75, unit: 'kg' } });
   expect((await database.repositories.sourceItems.listIncludingHistory(actor.householdId)).items.filter(item => item.sourceKind === 'user_confirmation')).toHaveLength(1);
   expect((await database.repositories.agentRuns.listIncludingHistory(actor.householdId)).items).toHaveLength(0);
+});
+test('确认 HTTP 按测量类型校验数值并保留候选单位', async () => {
+  const { actor, command, dependencies, subject, session } = await setup();
+  const pending = await createHealthEventService(dependencies).execute(actor, command({ action: 'health_event.record', payload: { relatedMemberRefs: [subject.id], eventKind: 'measurement', occurredAt: time, eventState: 'occurred', statementKind: 'family_report', detailsSchemaVersion: 1, details: { metric: 'temperature', value: 38.5, unit: 'C' } } }));
+  const confirmationId = pending.confirmation!.confirmationRef;
+  await expect(database.confirmationHttp.resolve({ ...actor, sessionId: session.id }, confirmationId, { clientActionKey: 'temperature-impossible', decision: 'modify', fields: { value: 3 } })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+  const result = await database.confirmationHttp.resolve({ ...actor, sessionId: session.id }, confirmationId, { clientActionKey: 'temperature-valid', decision: 'modify', fields: { value: 37.2 } });
+  expect(result.status).toBe('modified');
+  expect((await database.repositories.healthEvents.listIncludingHistory(actor.householdId)).items[0]?.eventDataJson).toMatchObject({ metric: 'temperature', value: 37.2, unit: 'C' });
 });
 test('真实Repository：并发相同动作仅提交一个事件和同一回执', async () => {
   const { actor, command, dependencies, subject } = await setup();

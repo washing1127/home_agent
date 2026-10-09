@@ -3,6 +3,7 @@ import type { Kysely, Transaction } from 'kysely';
 import { AgentRunViewSchema, CurrentConversationStateSchema, CurrentConversationViewSchema, MessagePageSchema, MessageViewSchema, QueryCursorPayloadSchema, SafeError, parseOrThrow } from '../../../contracts/src';
 import type { DatabaseSchema } from './schema';
 import { publicMemberEventWatermark } from './event-store';
+import { resolveMeasurementEditRule } from './measurement-edit-rules';
 export type QueryIdentity=Readonly<{householdId:string;memberId:string}>;export type QueryStoreHooks=Readonly<{afterConversationRead?():Promise<void>}>;type Executor=Kysely<DatabaseSchema>|Transaction<DatabaseSchema>;type CursorPayload=Readonly<{v:1;householdId:string;memberId:string;conversationId:string;beforeSequence:string}>;
 const notFound=()=>new SafeError({code:'NOT_FOUND',category:'permission',retryable:false,userMessage:'未找到该资源。'}),invalidCursor=()=>new SafeError({code:'VALIDATION_ERROR',category:'validation',retryable:false,userMessage:'分页位置无效。'}),encode=(v:string)=>Buffer.from(v).toString('base64url'),keyOf=(root:string)=>createHmac('sha256',root).update('home-health/query-cursor/v1').digest(),sign=(v:string,key:Buffer)=>createHmac('sha256',key).update(v).digest('base64url'),equal=(a:string,b:string)=>{const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);};
 const active=['queued','preparing_inputs','assembling_context','calling_model','executing_tools','validating_actions','executing_actions','composing_response','failed_retryable','completed_needs_confirmation'] as const;
@@ -37,8 +38,9 @@ async function confirmationView(executor:Executor,identity:QueryIdentity,row:{id
  const members=ids.length?await executor.selectFrom('members').select('preferred_name').where('household_id','=',identity.householdId).where('id','in',ids).execute():[];
  const about=bounded(snapshot.about,200)??members.map(member=>member.preferred_name).filter(Boolean).join('、').slice(0,200)??'家庭成员';
  const proposal=object(snapshot.proposal),payload=object(proposal.payload),details=object(payload.details);
- const editFields=proposal.action==='health_event.record'&&payload.eventKind==='measurement'&&(typeof details.value==='number'||typeof details.value==='string')&&(details.unit==='kg'||details.unit==='g')
-  ?[{key:'value' as const,label:'数值',kind:'number' as const,value:String(details.value)},{key:'unit' as const,label:'单位',kind:'unit' as const,value:details.unit,options:[{value:'kg',label:'公斤'},{value:'g',label:'克'}]}]
+ const rule=proposal.action==='health_event.record'&&payload.eventKind==='measurement'?resolveMeasurementEditRule(details):undefined;
+ const editFields=rule&&(typeof details.value==='number'||typeof details.value==='string')
+  ?[{key:'value' as const,label:'数值',kind:'number' as const,value:String(details.value),minimum:rule.minimum,maximum:rule.maximum,step:rule.step,suffix:rule.unitLabel}]
   :[];
  return{id:row.id,entityVersion:row.public_version,status:row.status,summary,about:about||'家庭成员',editFields};
 }

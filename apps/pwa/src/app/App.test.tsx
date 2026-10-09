@@ -34,7 +34,7 @@ test('memory management starts as an editable chat draft instead of writing data
 
 test('confirmation modification stays in its form and never enters the chat composer', () => {
   const onSend=vi.fn(),onModifyConfirmation=vi.fn(async()=>true);
-  const model={...chatModel,messages:[{id:'assistant-confirmation',role:'assistant' as const,text:'请确认',delivery:'saved' as const,assistantState:'complete' as const,confirmation:{id:'c1',summary:'体重 72.3 公斤',about:'王阿姨',editFields:[{key:'value' as const,label:'数值',kind:'number' as const,value:'72.3'}],status:'pending' as const}}]};
+  const model={...chatModel,messages:[{id:'assistant-confirmation',role:'assistant' as const,text:'请确认',delivery:'saved' as const,assistantState:'complete' as const,confirmation:{id:'c1',summary:'体重 72.3 公斤',about:'王阿姨',editFields:[{key:'value' as const,label:'数值',kind:'number' as const,value:'72.3',minimum:0.1,maximum:1000,step:0.1,suffix:'公斤'}],status:'pending' as const}}]};
   render(<MemoryRouter><App model={model} actions={{onSend,onModifyConfirmation}} /></MemoryRouter>);
   fireEvent.click(screen.getByRole('button',{name:'修改'}));
   expect(screen.getByLabelText('数值')).toBeDefined();

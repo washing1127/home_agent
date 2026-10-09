@@ -24,12 +24,15 @@ export const ConfirmationViewSchema = StrictObject({
   summary: Type.String({ minLength: 1, maxLength: 2_000 }),
   about: Type.String({ minLength: 1, maxLength: 200 }),
   editFields: Type.Array(StrictObject({
-    key: literals(['value', 'unit'] as const),
+    key: Type.Literal('value'),
     label: Type.String({ minLength: 1, maxLength: 64 }),
-    kind: literals(['number', 'unit'] as const),
+    kind: Type.Literal('number'),
     value: Type.String({ maxLength: 128 }),
-    options: Type.Optional(Type.Array(StrictObject({ value: Type.String({ minLength: 1, maxLength: 32 }), label: Type.String({ minLength: 1, maxLength: 64 }) }), { maxItems: 8 })),
-  }), { maxItems: 4 }),
+    minimum: Type.Number(),
+    maximum: Type.Number(),
+    step: Type.Number({ exclusiveMinimum: 0 }),
+    suffix: Type.String({ minLength: 1, maxLength: 64 }),
+  }), { maxItems: 1 }),
 });
 export const InteractionCardSchema = Type.Union([
   StrictObject({ kind: Type.Literal('confirmation'), confirmation: ConfirmationViewSchema }),

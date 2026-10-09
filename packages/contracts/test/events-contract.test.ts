@@ -20,7 +20,7 @@ test('completed reply accepts canonical bounded public content and rejects incom
 });
 
 test('confirmation views identify the candidate, subject and safe editable fields', () => {
-  const view = { id, entityVersion: '1', status: 'pending', summary: '体重 72.3 公斤', about: '王阿姨', editFields: [{ key: 'value', label: '数值', kind: 'number', value: '72.3' }, { key: 'unit', label: '单位', kind: 'unit', value: 'kg', options: [{ value: 'kg', label: '公斤' }, { value: 'g', label: '克' }] }] };
+  const view = { id, entityVersion: '1', status: 'pending', summary: '体重 72.3 公斤', about: '王阿姨', editFields: [{ key: 'value', label: '数值', kind: 'number', value: '72.3', minimum: 0.1, maximum: 1000, step: 0.1, suffix: '公斤' }] };
   expect(parseOrThrow(ConfirmationViewSchema, view)).toEqual(view);
   for (const key of ['summary', 'about', 'editFields']) {
     const incomplete: Record<string, unknown> = { ...view };

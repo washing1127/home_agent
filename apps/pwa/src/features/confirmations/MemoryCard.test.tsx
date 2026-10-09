@@ -12,14 +12,15 @@ test('confirmation clearly names its subject and says the content is not effecti
  expect(screen.getByText('请确认，尚未生效')).toBeDefined();expect(screen.getByText('关于：王阿姨')).toBeDefined();
 });
 
-test('pending confirmation edits safe fields in an inline form and saves them directly',async()=>{
+test('measurement confirmation keeps its typed unit read-only and saves only the value',async()=>{
  const onModify=vi.fn(async()=>true);
- render(<ConfirmationCard confirmation={{id:'c1',summary:'体重 72.3 公斤',about:'王阿姨',editFields:[{key:'value',label:'数值',kind:'number',value:'72.3'},{key:'unit',label:'单位',kind:'unit',value:'kg',options:[{value:'kg',label:'公斤'},{value:'g',label:'克'}]}],status:'pending'}} onConfirm={vi.fn()} onModify={onModify}/>);
+ render(<ConfirmationCard confirmation={{id:'c1',summary:'体重 72.3 公斤',about:'王阿姨',editFields:[{key:'value',label:'数值',kind:'number',value:'72.3',minimum:0.1,maximum:1000,step:0.1,suffix:'公斤'}],status:'pending'}} onConfirm={vi.fn()} onModify={onModify}/>);
  fireEvent.click(screen.getByRole('button',{name:'修改'}));
  fireEvent.change(screen.getByLabelText('数值'),{target:{value:'75'}});
- fireEvent.change(screen.getByLabelText('单位'),{target:{value:'kg'}});
+ expect(screen.queryByLabelText('单位')).toBeNull();
+ expect(screen.getByText('公斤')).toBeDefined();
  fireEvent.click(screen.getByRole('button',{name:'保存修改'}));
- expect(onModify).toHaveBeenCalledWith('c1',{value:'75',unit:'kg'});
+ expect(onModify).toHaveBeenCalledWith('c1',{value:'75'});
 });
 
 test.each([

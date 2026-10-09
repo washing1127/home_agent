@@ -11,7 +11,7 @@ export interface ConfirmationCardModel {
   readonly id: string;
   readonly summary: string;
   readonly about: string;
-  readonly editFields: readonly { readonly key: string; readonly label: string; readonly kind: 'number' | 'unit'; readonly value: string; readonly options?: readonly { readonly value: string; readonly label: string }[] }[];
+  readonly editFields: readonly { readonly key: 'value'; readonly label: string; readonly kind: 'number'; readonly value: string; readonly minimum: number; readonly maximum: number; readonly step: number; readonly suffix: string }[];
   readonly status: ConfirmationStatus;
 }
 
@@ -70,7 +70,7 @@ export interface PwaUiActions {
   readonly onRetryAttachment?: (attachmentId: string) => void;
   readonly onRemoveAttachment?: (attachmentId: string) => void;
   readonly onConfirm?: (confirmationId: string, decision: 'approve' | 'reject') => void;
-  readonly onModifyConfirmation?: (confirmationId: string, fields: { value: string; unit: string }) => boolean | Promise<boolean>;
+  readonly onModifyConfirmation?: (confirmationId: string, fields: { value: string }) => boolean | Promise<boolean>;
   readonly onTodoAction?: (todoId: string, action: 'complete' | 'snooze') => void;
   readonly onTtsAction?: (messageId: string, action: 'request' | 'pause' | 'resume' | 'stop') => void;
   readonly onFontScaleChange?: (value: 'system' | 'standard' | 'large' | 'extra_large') => void;
