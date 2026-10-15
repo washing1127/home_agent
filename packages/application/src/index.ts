@@ -20,6 +20,8 @@ export * from './backup/restore-service';
 export * from './providers/index';
 export { AgentRunCoordinator, assertRunTransition, isTerminal, receiptFallback } from './agent/run-coordinator';
 export { ContextAssembler } from './agent/context-assembler';
+export { parseHarnessProfile, renderHarnessPrompt } from './agent/harness-profile';
+export type { HarnessProfile } from './agent/harness-profile';
 export { ModelTurnEngine } from './agent/model-turn-engine';
 export type { ModelCallAudit } from './agent/model-turn-engine';
 export type { AgentRunStore, TrustedRunContext, RunIdentity, RunSnapshot, RunProgress, RunStatus, ModelTurnRequest, ModelEngine, ReplyStream, TaskLease } from './agent/types';

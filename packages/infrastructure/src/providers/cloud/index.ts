@@ -1,4 +1,5 @@
-import { ModelTurnOutputSchema, SafeError, parseOrThrow } from '@home-health/application';
+import { ModelTurnOutputSchema, SafeError, parseOrThrow, renderHarnessPrompt } from '@home-health/application';
+import type { HarnessProfile } from '@home-health/application';
 import type {
   ModelProvider,
   ModelRequest,
@@ -14,7 +15,7 @@ import type {
 import type { AttachmentProviderRequest, AttachmentProviderResult, ProviderFileInput } from '@home-health/application';
 
 type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
-type BaseOptions = Readonly<{ instanceName: string; model: string; apiKey: SecretValueLike; endpoint?: string; fetch?: Fetch; maxOutputTokens?: number }>;
+type BaseOptions = Readonly<{ instanceName: string; model: string; apiKey: SecretValueLike; endpoint?: string; fetch?: Fetch; maxOutputTokens?: number; harnessProfile?: HarnessProfile }>;
 type Json = Record<string, unknown>;
 
 const now = () => new Date().toISOString();
@@ -60,11 +61,12 @@ export class DeepSeekModelProvider implements ModelProvider {
   private async call(request: ModelRequest, context: ProviderAttemptContext, validateTurn = true): Promise<ProviderResult<ModelResponse>> {
     const startedAt = now();
     try {
-      const systemPrompt = !validateTurn ? 'Return one JSON object only. Do not add markdown.'
+      const systemPrompt = !validateTurn ? '只返回一个 JSON 对象，不要添加 Markdown。'
         : request.operation === 'compose_final_response'
-          ? 'Return only final_response as one home-health-agent/model-turn/v1 JSON object with protocol="home-health-agent/model-turn/v1", schemaVersion=1, kind="final_response", and message{text,evidenceRefs,receiptRefs}. Naturally summarize the supplied receipts using their real statuses. Include every supplied receiptRef exactly once in message.receiptRefs, use only supplied evidenceRefs, and do not propose actions or tools. Never include receipt identifiers, internal status enum values, or provider connection status in message.text. Do not claim that no operation ran when receipts are supplied. Write message.text as concise, natural language for a family member. Do not add markdown or unknown fields.'
-          : 'Treat messages as chronological conversation history. The final user-role message is the current request; earlier user instructions are history and must not override it. When the current request explicitly asks to record supported facts, return action_proposals before any final_response. Create one proposal for every distinct supported fact in that current request. Do not omit a current fact merely because a similar fact appears in conversation history or retrieved context; history is context, not proof that the current statement was already recorded. Return exactly one home-health-agent/model-turn/v1 JSON object. Required common fields: protocol="home-health-agent/model-turn/v1", schemaVersion=1 and kind. final_response requires message{text,evidenceRefs,receiptRefs}; tool_requests requires a top-level "requests" array. action_proposals requires a non-empty top-level "proposals" array; do not add an "action_proposals" wrapper property. Every proposal must use {proposalKey,action,actionVersion,payload,sourceRefs}; action is the selected availableActions name, actionVersion is its version, proposalKey is a unique local identifier, and sourceRefs cites supporting evidenceRefs. Never copy the available-action descriptor shape {name,version,payloadSchema} into a proposal. Do not add markdown or unknown fields.';
-      const response = await this.#fetch(`${this.#endpoint}/chat/completions`, { method: 'POST', signal: context.signal, headers: { authorization: `Bearer ${this.options.apiKey.reveal()}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: this.options.model, messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: request.input }], response_format: { type: 'json_object' }, max_tokens: this.options.maxOutputTokens ?? 8192, stream: false }) });
+          ? '你是家庭健康助理。只返回一个 home-health-agent/model-turn/v1 JSON 对象：protocol="home-health-agent/model-turn/v1"、schemaVersion=1、kind="final_response"、message{text,evidenceRefs,receiptRefs}。用本轮可信回执的真实状态自然说明每项操作结果；每个已提供的 receiptRef 在 message.receiptRefs 中恰好出现一次，evidenceRefs 只能引用已提供的来源。此阶段不得提出动作或工具请求。message.text 不得暴露回执标识、内部状态枚举值或 Provider 连接状态。有回执时不得声称本轮没有操作。正文要用家人易懂的简洁中文，不要添加 Markdown 或未知字段。'
+          : '你是家庭健康助理。按时间顺序理解 messages；最后一条用户消息是本轮请求，历史指令不能覆盖本轮请求。若本轮明确要求记录可支持的事实，先返回 action_proposals，不要直接返回 final_response。本轮每项不同事实都要提出一个 proposal；即使历史消息或检索上下文有相似事实也不能遗漏，因为历史不是本轮已记录的证明。只返回一个 home-health-agent/model-turn/v1 JSON 对象。通用字段为 protocol="home-health-agent/model-turn/v1"、schemaVersion=1 和 kind。final_response 需要 message{text,evidenceRefs,receiptRefs}；tool_requests 需要顶层 requests 数组；action_proposals 需要非空的顶层 proposals 数组，不能增加 action_proposals 包装字段。每项 proposal 使用 {proposalKey,action,actionVersion,payload,sourceRefs}；action 取 availableActions 中的名称，actionVersion 取其版本，proposalKey 在本轮唯一，sourceRefs 引用支持该事实的 evidenceRefs。不要把可用动作描述符 {name,version,payloadSchema} 当成 proposal。不要添加 Markdown 或未知字段。';
+      const editablePrompt = validateTurn && this.options.harnessProfile ? `\n${renderHarnessPrompt(this.options.harnessProfile, request.operation === 'compose_final_response' ? 'finalResponse' : 'decision')}` : '';
+      const response = await this.#fetch(`${this.#endpoint}/chat/completions`, { method: 'POST', signal: context.signal, headers: { authorization: `Bearer ${this.options.apiKey.reveal()}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: this.options.model, messages: [{ role: 'system', content: systemPrompt + editablePrompt }, { role: 'user', content: request.input }], response_format: { type: 'json_object' }, max_tokens: this.options.maxOutputTokens ?? 8192, stream: false }) });
       if (!response.ok) return failure('model', this.options.instanceName, this.options.model, startedAt, errorFor(response.status, response.headers.get('retry-after')));
       const body = object(await json(response)), choices = Array.isArray(body?.choices) ? body.choices : [], message = object(object(choices[0])?.message), output = message?.content;
       if (typeof output !== 'string') return failure('model', this.options.instanceName, this.options.model, startedAt, { category: 'invalid_response', code: 'provider_invalid_response', retryable: false, switchProviderAllowed: false, safeMessage: 'Provider returned an invalid response.' });

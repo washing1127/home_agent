@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "profileVersion": "family-default-1",
+  "prompts": {
+    "decision": "以最后一条用户消息为本轮请求；需要记录时，先为每项事实提出结构化动作。历史消息只作背景，不代表本轮已经记录。",
+    "finalResponse": "用自然中文回答，准确说明本轮每项可信操作结果；待确认候选不得说成已经生效。"
+  },
+  "context": {
+    "sections": [
+      { "name": "currentMessage", "maxTokens": 2048 },
+      { "name": "currentReceipts", "maxTokens": 2048 },
+      { "name": "pendingConfirmations", "maxTokens": 4096 },
+      { "name": "retrievedContext", "maxTokens": 8192 },
+      { "name": "recentMessages", "maxTokens": 8192 },
+      { "name": "members", "maxTokens": 1024 },
+      { "name": "toolResults", "maxTokens": 4096 }
+    ]
+  },
+  "tools": { "decision": ["nutrition.search", "web_page.fetch"], "maxCalls": 4 },
+  "limits": { "maxInputTokens": 32768, "maxTurns": 12 }
+}

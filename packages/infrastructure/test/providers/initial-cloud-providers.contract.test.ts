@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { expect, test, vi } from 'vitest';
-import { ProviderRegistry } from '@home-health/application';
+import { ProviderRegistry, parseHarnessProfile } from '@home-health/application';
 import {
   DeepSeekModelProvider,
   DeepSeekVisionProvider,
@@ -35,12 +35,40 @@ test('DeepSeek model uses bearer authentication, strict JSON output and reports 
   expect(JSON.stringify(result)).not.toContain('test-secret-never-log');
 });
 
+test('DeepSeek decision and final prompts are Chinese while protocol keys remain stable', async () => {
+  const sent: string[] = [];
+  const fetcher = async (_url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init!.body)) as { messages: { role: string; content: string }[] };
+    sent.push(body.messages[0]!.content);
+    return response({ choices: [{ message: { content: '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"final_response","message":{"text":"测试","evidenceRefs":[],"receiptRefs":[]}}' } }] });
+  };
+  const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: fetcher });
+  await provider.decideNextStep({ operation: 'decide_next_step', input: '{}' }, attempt());
+  await provider.composeFinalResponse({ operation: 'compose_final_response', input: '{}' }, attempt());
+  expect(sent[0]).toContain('最后一条用户消息');
+  expect(sent[0]).toContain('proposalKey');
+  expect(sent[1]).toContain('本轮');
+  expect(sent[1]).toContain('receiptRefs');
+});
+
+test('DeepSeek uses a validated editable decision prompt without losing fixed protocol constraints', async () => {
+  let system = '';
+  const profile = parseHarnessProfile({ schemaVersion: 1, profileVersion: 'test-1', prompts: { decision: '虚构家庭指令：先处理本轮请求。', finalResponse: '虚构家庭指令：准确回复。' }, context: { sections: [{ name: 'currentMessage', maxTokens: 2048 }, { name: 'members', maxTokens: 1024 }, { name: 'currentReceipts', maxTokens: 2048 }] }, tools: { decision: [], maxCalls: 0 }, limits: { maxInputTokens: 8192, maxTurns: 2 } }, []);
+  const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, harnessProfile: profile, fetch: async (_url, init) => {
+    system = (JSON.parse(String(init!.body)) as { messages: { content: string }[] }).messages[0]!.content;
+    return response({ choices: [{ message: { content: '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"final_response","message":{"text":"测试","evidenceRefs":[],"receiptRefs":[]}}' } }] });
+  } });
+  await provider.decideNextStep({ operation: 'decide_next_step', input: '{}' }, attempt());
+  expect(system).toContain('虚构家庭指令：先处理本轮请求。');
+  expect(system).toContain('proposalKey');
+});
+
 test('DeepSeek model teaches the action proposal wrapper instead of the available-action descriptor shape', async () => {
   const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
     const sent = JSON.parse(String(init!.body)) as { messages: Array<{ role: string; content: string }> };
     const system = sent.messages.find(message => message.role === 'system')?.content ?? '';
     const content = system.includes('proposalKey') && system.includes('actionVersion') && system.includes('sourceRefs')
-      && system.includes('top-level "proposals"') && system.includes('do not add an "action_proposals" wrapper property')
+      && system.includes('顶层 proposals 数组') && system.includes('不能增加 action_proposals 包装字段')
       ? '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"action_proposals","proposals":[{"proposalKey":"weight-1","action":"health_event.record","actionVersion":1,"payload":{"relatedMemberRefs":["member-1"],"eventKind":"measurement","occurredAt":{"originalExpression":"today","precision":"day"},"eventState":"occurred","statementKind":"self_report","detailsSchemaVersion":1,"details":{"value":70,"unit":"kg"}},"sourceRefs":["evidence-1"]}]}'
       : '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"action_proposals","action_proposals":{"proposals":[{"proposalKey":"weight-1","action":"health_event.record","actionVersion":1,"payload":{"relatedMemberRefs":["member-1"],"eventKind":"measurement","occurredAt":{"originalExpression":"today","precision":"day"},"eventState":"occurred","statementKind":"self_report","detailsSchemaVersion":1,"details":{"value":70,"unit":"kg"}},"sourceRefs":["evidence-1"]}]}}';
     return response({ choices: [{ message: { content } }] });
@@ -56,9 +84,9 @@ test('DeepSeek model treats the final user message as current and records explic
   const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
     const sent = JSON.parse(String(init!.body)) as { messages: Array<{ role: string; content: string }> };
     const system = sent.messages.find(message => message.role === 'system')?.content ?? '';
-    const followsCurrentRequest = system.includes('final user-role message is the current request')
-      && system.includes('explicitly asks to record')
-      && system.includes('action_proposals before any final_response');
+    const followsCurrentRequest = system.includes('最后一条用户消息是本轮请求')
+      && system.includes('本轮明确要求记录')
+      && system.includes('先返回 action_proposals');
     const content = followsCurrentRequest
       ? '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"action_proposals","proposals":[{"proposalKey":"weight-1","action":"health_event.record","actionVersion":1,"payload":{"relatedMemberRefs":["member-1"],"eventKind":"measurement","occurredAt":{"originalExpression":"today","precision":"day"},"eventState":"occurred","statementKind":"self_report","detailsSchemaVersion":1,"details":{"value":70,"unit":"kg"}},"sourceRefs":["evidence-3"]}]}'
       : '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"final_response","message":{"text":"No changes.","evidenceRefs":["evidence-3"],"receiptRefs":[]}}';
@@ -83,8 +111,8 @@ test('DeepSeek model is instructed not to suppress a current fact merely because
   const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
     const sent = JSON.parse(String(init!.body)) as { messages: Array<{ role: string; content: string }> };
     const system = sent.messages.find(message => message.role === 'system')?.content ?? '';
-    const coversEveryCurrentFact = system.includes('one proposal for every distinct supported fact')
-      && system.includes('similar fact appears in conversation history or retrieved context');
+    const coversEveryCurrentFact = system.includes('本轮每项不同事实都要提出一个 proposal')
+      && system.includes('历史消息或检索上下文有相似事实也不能遗漏');
     const proposals = coversEveryCurrentFact
       ? ['measurement', 'sleep', 'diet'].map((eventKind, index) => ({ proposalKey: `fact-${index}`, action: 'health_event.record', actionVersion: 1, payload: { relatedMemberRefs: ['member-1'], eventKind, occurredAt: { originalExpression: 'today', precision: 'day' }, eventState: 'occurred', statementKind: 'self_report', detailsSchemaVersion: 1, details: { text: eventKind } }, sourceRefs: ['evidence-current'] }))
       : [{ proposalKey: 'fact-0', action: 'health_event.record', actionVersion: 1, payload: { relatedMemberRefs: ['member-1'], eventKind: 'measurement', occurredAt: { originalExpression: 'today', precision: 'day' }, eventState: 'occurred', statementKind: 'self_report', detailsSchemaVersion: 1, details: { text: 'measurement' } }, sourceRefs: ['evidence-current'] }];
@@ -100,10 +128,10 @@ test('DeepSeek final composition summarizes receipts without proposing actions a
   const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
     const sent = JSON.parse(String(init!.body)) as { messages: Array<{ role: string; content: string }> };
     const system = sent.messages.find(message => message.role === 'system')?.content ?? '';
-    const composesOnly = system.includes('Return only final_response')
-      && system.includes('summarize the supplied receipts')
-      && system.includes('Never include receipt identifiers, internal status enum values, or provider connection status in message.text')
-      && !system.includes('explicitly asks to record');
+    const composesOnly = system.includes('kind="final_response"')
+      && system.includes('本轮可信回执的真实状态')
+      && system.includes('message.text 不得暴露回执标识、内部状态枚举值或 Provider 连接状态')
+      && !system.includes('本轮明确要求记录');
     const content = composesOnly
       ? '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"final_response","message":{"text":"Weight needs confirmation; sleep and breakfast were recorded.","evidenceRefs":[],"receiptRefs":["receipt-1","receipt-2","receipt-3"]}}'
       : '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"action_proposals","proposals":[]}';
