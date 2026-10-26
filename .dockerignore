@@ -11,6 +11,8 @@
 !config/
 !config/schema/
 !config/schema/**
+!config/examples/
+!config/examples/harness-profile.json
 !db/
 !db/migrations/
 !db/migrations/**
