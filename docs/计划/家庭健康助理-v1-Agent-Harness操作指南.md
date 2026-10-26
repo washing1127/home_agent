@@ -1,6 +1,6 @@
 # 家庭健康助理 v1 Agent Harness 操作指南
 
-> 文档状态：本地操作说明，远程生效需单独部署
+> 文档状态：预发布已部署，配置修改需验证并重启 Worker
 > 日期：2026-10-26
 > 适用范围：管理员调整中文模型指令、上下文拼接及已安装只读工具策略
 
@@ -8,7 +8,7 @@
 
 仓库模板为 `config/examples/harness-profile.json`。实际 Worker 读取环境变量 `HOME_HEALTH_HARNESS_FILE` 指定的 JSON 文件；Compose 默认路径为容器内 `/app/config/harness-profile.json`，对应宿主机受控配置目录 `HOME_HEALTH_CONFIG_ROOT` 中同名文件。
 
-本轮代码尚未上传到远程服务器。只修改本地模板不会改变现有服务器行为。首次部署本版本时，必须把已校验的文件放入上述受控配置目录；缺失或无效时新 Worker 启动失败。
+2026-10-26 已完成预发布部署，详情见[预发布验收记录](家庭健康助理-v1-Agent-Harness预发布验收记录.md)。当前宿主机编辑位置为 `/home/washing/services/home-health-agent/preprod/config/harness-profile.json`。只修改本地模板不会改变服务器行为；缺失或无效时新 Worker 启动失败。
 
 | 配置位置 | 可以调整什么 |
 | --- | --- |

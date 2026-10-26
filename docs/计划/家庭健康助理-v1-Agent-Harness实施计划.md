@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
-> 文档状态：本地实现与验收完成，待安排预发布
+> 文档状态：本地实现与验收完成，另行授权的预发布已验收
 > 日期：2026-10-26
 > 适用范围：v1 中文提示词、可配置上下文、只读工具阶段策略、可信回执回复核对
 
@@ -22,6 +22,8 @@
 - 用户数据只进入 `user` 消息，不能成为 `system` 指令。
 - 不记录真实家庭正文、完整模型请求或 API Key；自动测试只用虚构数据。
 - 本计划仅实施本地代码，不连接或部署远程服务器。
+
+本地计划完成后，用户另行授权的预发布更新已于 2026-10-26 完成，范围与证据见[预发布验收记录](家庭健康助理-v1-Agent-Harness预发布验收记录.md)。
 
 ## Review Focus
 
