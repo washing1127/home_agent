@@ -84,11 +84,11 @@
 - Consumes: Task 1 的 `HarnessProfile` 与当前注册工具。
 - Produces: `allowedToolsForPhase(profile, phase, registeredTools)`；运行时逐次校验工具名、阶段和调用次数。
 
-- [ ] **Step 1: Write failing tests.** 未注册工具、超次数工具和最终回复工具请求被拒绝；只读白名单交集正确。
-- [ ] **Step 2: Verify RED.** Run `pnpm exec vitest run packages/application/test/tool-phase-policy.test.ts packages/application/test/agent-run-state.test.ts`; Expected: 新断言失败。
-- [ ] **Step 3: Implement.** 在服务端执行前校验策略；业务 ActionExecutor 不受配置扩权。
-- [ ] **Step 4: Verify GREEN.** Run 同 Step 2；Expected: PASS。
-- [ ] **Step 5: Commit.** `git add` 本任务文件并提交 `feat(agent): enforce tool phase policy`。
+- [x] **Step 1: Write failing tests.** 未注册工具、超次数工具和最终回复工具请求被拒绝；只读白名单交集正确。
+- [x] **Step 2: Verify RED.** Run `pnpm exec vitest run packages/application/test/tool-phase-policy.test.ts packages/application/test/agent-run-state.test.ts`; Expected: 新断言失败。
+- [x] **Step 3: Implement.** 在服务端执行前校验策略；业务 ActionExecutor 不受配置扩权。
+- [x] **Step 4: Verify GREEN.** Run 同 Step 2；Expected: PASS。
+- [x] **Step 5: Commit.** `git add` 本任务文件并提交 `feat(agent): enforce tool phase policy`。
 
 ### Task 4: 可信回执回复核对
 

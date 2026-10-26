@@ -23,6 +23,8 @@ import { ToolExecutor } from '../tools/executor';
 import { protocolError } from './references';
 import { renderReply } from './reply-renderer';
 import type { RetrievalService } from '../retrieval/service';
+import type { HarnessProfile } from './harness-profile';
+import { allowedToolsForPhase, assertToolRequestsAllowed } from './tool-phase-policy';
 
 export function receiptFallback(run: TrustedRunContext): FinalResponse {
   const text = run.receipts.map(receipt => {
@@ -42,7 +44,7 @@ function validateFinalReply(output: unknown, run: TrustedRunContext): FinalRespo
 export class AgentRunCoordinator {
   readonly #active = new Map<string, AbortController>();
   readonly #executing = new Map<string, Promise<{ status: RunStatus }>>();
-  constructor(private readonly dependencies: { store: AgentRunStore; model: ModelEngine; tools?: AgentToolRegistry; retrieval?: RetrievalService; maxTurns?: number; timeoutMs?: number; pollIntervalMs?: number }) {}
+  constructor(private readonly dependencies: { store: AgentRunStore; model: ModelEngine; tools?: AgentToolRegistry; retrieval?: RetrievalService; harnessProfile?: HarnessProfile; maxTurns?: number; timeoutMs?: number; pollIntervalMs?: number }) {}
   execute(householdId: string, runId: string, options: { signal?: AbortSignal; stream?: ReplyStream; checkpoint?: () => Promise<void>; finalAttempt?: boolean; lease?: import('./types').TaskLease } = {}): Promise<{ status: RunStatus }> {
     const key = `${householdId}:${runId}`, pending = this.#executing.get(key);
     if (pending) return pending;
@@ -83,6 +85,7 @@ export class AgentRunCoordinator {
       if (run.status === 'queued') await transition('preparing_inputs');
       if (run.status === 'preparing_inputs') await transition('assembling_context');
       const registry = this.dependencies.tools ?? new AgentToolRegistry();
+      const profile = this.dependencies.harnessProfile;
       let request = await new ContextAssembler(store, registry, this.dependencies.retrieval).assemble(run);
       const actions = new ActionExecutor(store), tools = new ToolExecutor(registry, undefined, store);
       if (run.status === 'assembling_context') await transition('calling_model');
@@ -95,11 +98,16 @@ export class AgentRunCoordinator {
       }
       if (run.status === 'executing_tools') await transition('calling_model');
       if (run.receipts.length && run.status !== 'composing_response') await transition('composing_response');
-      const maxTurns = this.dependencies.maxTurns ?? 12;
+      const maxTurns = Math.min(this.dependencies.maxTurns ?? 12, profile?.limits.maxTurns ?? 16);
       for (let turn = 1; turn <= maxTurns; turn++) {
         await assertCurrent();
         const composing = run.status === 'composing_response';
         request = { ...request, purpose: composing ? 'compose_final_response' : 'decide_next_step', priorReceipts: structuredClone(run.receipts), ...(composing ? { availableTools: [], availableActions: [] } : {}) };
+        if (profile) {
+          request.availableTools = allowedToolsForPhase(profile, composing ? 'finalResponse' : 'decision', request.availableTools);
+          run.allowedTools.clear();
+          for (const tool of request.availableTools) run.allowedTools.add(`${tool.name}/v${tool.version}`);
+        }
         let output;
         try {
           delete run.progress.modelCallId;
@@ -123,7 +131,14 @@ export class AgentRunCoordinator {
           if (!composing || !run.receipts.length) throw error;
           output = receiptFallback(run); progress = { ...progress, fallback_template_used: true, fallback_template_version: 1, final_model_error: error instanceof SafeError ? error.code : 'FINAL_MODEL_FAILED' };
         }
-        if (output.kind === 'tool_requests') { await transition('executing_tools'); const results = await tools.executeBatch(run, output.requests); request = { ...request, toolResults: [...request.toolResults, ...results] }; await transition('calling_model'); continue; }
+        if (output.kind === 'tool_requests') {
+          if (profile) {
+            assertToolRequestsAllowed(profile, composing ? 'finalResponse' : 'decision', registry.entries(), output.requests, run.progress.harnessToolRequests ?? 0);
+            run.progress.harnessToolRequests = (run.progress.harnessToolRequests ?? 0) + output.requests.length;
+            await store.saveProgress(run, run.progress);
+          }
+          await transition('executing_tools'); const results = await tools.executeBatch(run, output.requests); request = { ...request, toolResults: [...request.toolResults, ...results] }; await transition('calling_model'); continue;
+        }
         if (output.kind === 'action_proposals') {
           await transition('validating_actions'); progress = { ...progress, ...(run.progress.modelCallId ? { modelCallId: run.progress.modelCallId } : {}), proposals: output.proposals }; await store.saveProgress(run, progress);
           await transition('executing_actions'); await actions.executeBatch(run, output.proposals);
