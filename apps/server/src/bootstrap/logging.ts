@@ -1,6 +1,6 @@
 import pino, { type Logger, type LoggerOptions } from 'pino';
 
-const allowed = new Set(['time','level','service','version','requestId','runId','taskId','providerCallId','auditId','route','taskName','status','errorCategory','durationMs','tokens','estimatedCost','byteSize','pageCount','configVersion','queue','attempt','method','httpStatus','event']);
+const allowed = new Set(['time','level','service','version','requestId','runId','taskId','providerCallId','auditId','route','taskName','status','errorCategory','durationMs','tokens','estimatedCost','byteSize','pageCount','configVersion','queue','attempt','method','httpStatus','event','harnessSha256','contextSection','originalCount','retainedCount','trimReason','estimatedInputTokens']);
 const secretKey = /(?:secret|token|cookie|csrf|authorization|api.?key|password|credential|private.?key|invite|invitation|attachment.?path|file.?path|body|content|text|prompt|response|ocr|asr|health|url)/i;
 const secretValue = /(?:bearer\s+|session=|csrf=|sk-[a-z0-9_-]+)/i;
 
@@ -12,6 +12,8 @@ function safeScalar(value: unknown): string | number | boolean | null {
 export function redactLogRecord(record: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(record)) {
+    if (key === 'contextSection') { if (typeof value === 'string' && ['currentMessage','recentMessages','members','pendingConfirmations','retrievedContext','toolResults','currentReceipts'].includes(value)) result[key] = value; continue; }
+    if (key === 'estimatedInputTokens') { if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 65_536) result[key] = value; continue; }
     if (secretKey.test(key)) continue;
     if (allowed.has(key)) result[key] = safeScalar(value);
     else if (key === 'error' && value && typeof value === 'object') {

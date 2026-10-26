@@ -23,6 +23,14 @@ test('context follows configured order and keeps user instructions out of system
   expect(body.sections[0]!.data).toMatchObject({ evidenceRef: 'evidence-2', text: expect.stringContaining('一碗粥') });
   expect(result.estimatedInputTokens).toBeLessThanOrEqual(profile.limits.maxInputTokens);
 });
+
+test('current text and its attachment derivatives stay together; the last derivative cannot become the request', async () => {
+  const assemble = await assembler(), profile = parseHarnessProfile(example, []), value = request();
+  value.currentMessageRef = 'evidence-2'; value.attachmentMessageRefs = ['evidence-3'];
+  value.messages.push({ role: 'user', text: '虚构附件正文', evidenceRef: 'evidence-3', trust: 'untrusted_data' });
+  const body = JSON.parse(assemble(profile, 'decision', value).messages[1].content) as {sections:{name:string;data:unknown}[]};
+  expect(body.sections.find(item=>item.name==='currentMessage')!.data).toMatchObject({ text: expect.stringContaining('一碗粥'), attachments: [{ text: '虚构附件正文' }] });
+});
 test('optional history truncation is reported and current request survives Chinese/emoji budget', async () => {
   const assemble = await assembler();
   const profile = parseHarnessProfile({ ...example, context: { sections: example.context.sections.map(section => section.name === 'recentMessages' ? { ...section, maxTokens: 50 } : section) } }, ['nutrition.search', 'web_page.fetch']);
@@ -31,9 +39,20 @@ test('optional history truncation is reported and current request survives Chine
   expect(result.report.find(section => section.name === 'recentMessages')).toMatchObject({ originalCount: 1, retainedCount: 0, reason: 'section_budget' });
   expect(result.messages[1].content).toContain('一碗粥');
 });
+
+test('model-visible coverage reflects Harness retrieval trimming and preserves the original snapshot', async () => {
+  const assemble=await assembler(),profile=parseHarnessProfile({...example,context:{sections:example.context.sections.map(section=>section.name==='retrievedContext'?{...section,maxTokens:1}:section)}},[]),value=request();
+  value.retrievedContext=[{kind:'health_event',status:'effective',text:'虚构历史',memberRefs:['member-1'],householdEvent:false,currentVersion:1,evidenceRefs:['evidence-1'],targetRef:'object-1'}];
+  value.retrievalCoverage={truncated:false,truncationReasons:[],candidateCount:1,expandedCount:1,includedCount:1};
+  const result=assemble(profile,'decision',value),body=JSON.parse(result.messages[1].content) as {retrievalCoverage:{truncated:boolean;includedCount:number;truncationReasons:string[]};contextCoverage:{name:string;retainedCount:number}[]};
+  expect(body.retrievalCoverage).toMatchObject({truncated:true,includedCount:0});
+  expect(body.retrievalCoverage.truncationReasons).toContain('harness_section_budget');
+  expect(body.contextCoverage).toContainEqual(expect.objectContaining({name:'retrievedContext',retainedCount:0}));
+  expect(value.retrievalCoverage.truncated).toBe(false);expect(result.estimatedInputTokens).toBeLessThanOrEqual(profile.limits.maxInputTokens);
+});
 test('mandatory message, receipts and pending confirmations cannot be silently dropped', async () => {
   const assemble = await assembler(), profile = parseHarnessProfile(example, ['nutrition.search', 'web_page.fetch']);
-  const value = request(); value.messages[1]!.text = '中😀'.repeat(2000);
+  const value = request(); value.messages[1]!.text = '中😀'.repeat(5000);
   expect(() => assemble(profile, 'decision', value)).toThrowError(expect.objectContaining({ code: 'HARNESS_REQUIRED_CONTEXT_TOO_LARGE' }));
   const pending = request(); pending.pendingConfirmations = [{ confirmationRef: 'confirmation-1', action: 'health_event.record', status: 'not_effective', payload: { text: '待确认'.repeat(3000) } }];
   expect(() => assemble(profile, 'finalResponse', pending)).toThrowError(expect.objectContaining({ code: 'HARNESS_REQUIRED_CONTEXT_TOO_LARGE' }));

@@ -26,6 +26,11 @@ export type HarnessSnapshot = Static<typeof HarnessSnapshotSchema>;
 export function snapshotHarnessProfile(profile: HarnessProfile): HarnessSnapshot {
   return { profile: structuredClone(profile), profileVersion: profile.profileVersion, sha256: fingerprint(profile) };
 }
+export function restoreHarnessSnapshot(value: unknown, registeredTools: readonly string[]): HarnessSnapshot {
+  const snapshot = parseOrThrow(HarnessSnapshotSchema, value);
+  if (snapshot.profileVersion !== snapshot.profile.profileVersion || fingerprint(snapshot.profile) !== snapshot.sha256) throw new Error('HARNESS_SNAPSHOT_MISMATCH');
+  return { ...snapshot, profile: parseHarnessProfile(snapshot.profile, registeredTools) };
+}
 export function defaultHarnessProfile(): HarnessProfile { return parseHarnessProfile(example, []); }
 const PLACEHOLDERS = { protocol: 'home-health-agent/model-turn/v1', decision: 'decision', finalResponse: 'finalResponse' } as const;
 

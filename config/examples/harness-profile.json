@@ -7,7 +7,7 @@
   },
   "context": {
     "sections": [
-      { "name": "currentMessage", "maxTokens": 2048 },
+      { "name": "currentMessage", "maxTokens": 16384 },
       { "name": "currentReceipts", "maxTokens": 2048 },
       { "name": "pendingConfirmations", "maxTokens": 4096 },
       { "name": "retrievedContext", "maxTokens": 8192 },
@@ -17,5 +17,5 @@
     ]
   },
   "tools": { "decision": [], "maxCalls": 4 },
-  "limits": { "maxInputTokens": 32768, "maxTurns": 12 }
+  "limits": { "maxInputTokens": 64000, "maxTurns": 12 }
 }

@@ -19,11 +19,14 @@ export function fixedHarnessInstructions(phase: HarnessPhase): string {
 }
 
 export function assembleHarnessTurn(profile: HarnessProfile, phase: HarnessPhase, request: ModelTurnRequest): HarnessTurn {
-  const currentIndex = request.messages.findLastIndex(message => message.role === 'user');
+  const currentIndex = request.currentMessageRef ? request.messages.findIndex(message => message.role === 'user' && message.evidenceRef === request.currentMessageRef) : request.messages.findLastIndex(message => message.role === 'user');
   if (currentIndex < 0) fail('HARNESS_CURRENT_MESSAGE_MISSING');
+  const attachments = request.messages.filter(message => request.attachmentMessageRefs?.includes(message.evidenceRef));
+  if (attachments.length !== new Set(request.attachmentMessageRefs ?? []).size) fail('HARNESS_ATTACHMENT_REFERENCE_INVALID');
+  if (request.identity && !request.members.some(member => member.memberRef === request.identity?.operatorMemberRef)) fail('HARNESS_IDENTITY_INVALID');
   const sections: Record<ContextSectionName, unknown> = {
-    currentMessage: request.messages[currentIndex],
-    recentMessages: request.messages.filter((_message, index) => index !== currentIndex),
+    currentMessage: { ...request.messages[currentIndex], ...(attachments.length ? { attachments } : {}) },
+    recentMessages: request.messages.filter((message, index) => index !== currentIndex && !request.attachmentMessageRefs?.includes(message.evidenceRef)),
     members: request.members,
     pendingConfirmations: request.pendingConfirmations,
     retrievedContext: request.retrievedContext ?? [],
@@ -41,10 +44,12 @@ export function assembleHarnessTurn(profile: HarnessProfile, phase: HarnessPhase
     availableTools: phase === 'decision' ? request.availableTools : [],
     availableActions: phase === 'decision' ? request.availableActions : [],
     previousRunReceipts: request.previousRunReceipts ?? [],
-    ...(request.retrievalCoverage ? { retrievalCoverage: request.retrievalCoverage } : {}),
+    retrievalCoverage: request.retrievalCoverage ? structuredClone(request.retrievalCoverage) : request.retrievedContext ? { truncated: false, truncationReasons: [] as string[], candidateCount: request.retrievedContext.length, expandedCount: request.retrievedContext.length, includedCount: request.retrievedContext.length } : undefined,
+    contextCoverage: [] as HarnessSectionReport[],
     sections: slots,
   };
-  const total = () => size(system) + size(body) + 32; // conservative message framing allowance
+  const coverageReserve = size(Object.keys(sections).map(name => ({ name, originalCount: 9999999, retainedCount: 9999999, estimatedTokens: 9999999, reason: 'section_budget' }))) + 512;
+  const total = () => size(system) + size(body) + 32 + coverageReserve;
   const report: HarnessSectionReport[] = [];
   for (const section of profile.context.sections) {
     if (mandatory.has(section.name) && size(sections[section.name]) > section.maxTokens) fail('HARNESS_REQUIRED_CONTEXT_TOO_LARGE');
@@ -72,5 +77,12 @@ export function assembleHarnessTurn(profile: HarnessProfile, phase: HarnessPhase
   for (const name of Object.keys(sections) as ContextSectionName[]) {
     if (!configured.has(name)) { const data = sections[name]; report.push({ name, originalCount: Array.isArray(data) ? data.length : 1, retainedCount: 0, estimatedTokens: 0, reason: 'disabled' }); }
   }
-  return { messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(body) }], report, estimatedInputTokens: total(), estimator: 'utf8_bytes_upper_bound' };
+  body.contextCoverage = report;
+  const retrieval = report.find(section => section.name === 'retrievedContext');
+  if (retrieval && retrieval.originalCount > retrieval.retainedCount && body.retrievalCoverage) {
+    body.retrievalCoverage = { ...body.retrievalCoverage, truncated: true, includedCount: retrieval.retainedCount, truncationReasons: [...body.retrievalCoverage.truncationReasons, `harness_${retrieval.reason ?? 'disabled'}`] };
+  }
+  const estimatedInputTokens = size(system) + size(body) + 32;
+  if (estimatedInputTokens > profile.limits.maxInputTokens) fail('HARNESS_REQUIRED_CONTEXT_TOO_LARGE');
+  return { messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(body) }], report, estimatedInputTokens, estimator: 'utf8_bytes_upper_bound' };
 }

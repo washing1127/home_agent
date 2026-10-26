@@ -9,7 +9,7 @@ import { RetrievalPlanner } from '../retrieval/planner';
 
 /** Phase 8 assembles persisted message data and pending confirmations; retrieval is a later phase. */
 export class ContextAssembler {
-  constructor(private readonly store: AgentRunStore, private readonly tools: AgentToolRegistry, private readonly retrieval?: RetrievalService) {}
+  constructor(private readonly store: AgentRunStore, private readonly tools: AgentToolRegistry, private readonly retrieval?: RetrievalService, private readonly now: () => Date = () => new Date()) {}
   async assemble(run: TrustedRunContext): Promise<ModelTurnRequest> {
     await run.assertCurrent();
     const input = run.progress.inputSnapshot ?? await this.store.inputs(run);
@@ -28,7 +28,7 @@ export class ContextAssembler {
     const availableActions = [...createActionRegistry(this.store.services(run)).values()].map(action => { run.allowedActions.add(action.name); return { name: action.name, version: action.version, payloadSchema: JSON.parse(JSON.stringify(action.payloadSchema)) as JsonValue }; });
     const queryText=[...input.messages].reverse().find(message=>message.role==='user')?.text??'';
     if(run.progress.retrievalContext&&this.retrieval){const valid=await this.retrieval.revalidateSnapshot(run.householdId,run.progress.retrievalTargetBindings??{},run.progress.retrievalContext);if(valid.length!==run.progress.retrievalContext.length){run.progress.retrievalContext=valid;run.progress.retrievalCoverage={...(run.progress.retrievalCoverage??{truncated:false,truncationReasons:[],candidateCount:valid.length,expandedCount:valid.length,includedCount:valid.length}),truncated:true,truncationReasons:[...(run.progress.retrievalCoverage?.truncationReasons??[]),'stale_snapshot'],includedCount:valid.length};await this.store.saveProgress(run,run.progress);}}
-    const retrievedContext = run.progress.retrievalContext ? undefined : this.retrieval ? await this.retrieval.retrieve(new RetrievalPlanner().plan({householdId:run.householdId,actorMemberId:run.actor.operatorMemberId,queryText,members:input.members,now:new Date()})) : undefined;
+    const retrievedContext = run.progress.retrievalContext ? undefined : this.retrieval ? await this.retrieval.retrieve(new RetrievalPlanner().plan({householdId:run.householdId,actorMemberId:run.actor.operatorMemberId,queryText,members:input.members,now:this.now()})) : undefined;
     let retrievalEvidenceIndex = 0;
     const contextItems = retrievedContext?.items.map((item, itemIndex) => {
       const targetRef = `retrieval-object-${itemIndex + 1}`; run.targetRefs.set(targetRef, item.candidate.id);
@@ -45,7 +45,9 @@ export class ContextAssembler {
     const persistedContext=run.progress.retrievalContext;const coverage=run.progress.retrievalCoverage;
     const operatorMemberRef = [...run.memberRefs].find(([, id]) => id === run.actor.operatorMemberId)?.[0];
     if (!operatorMemberRef) throw new Error('HARNESS_OPERATOR_REFERENCE_MISSING');
-    return { protocol: MODEL_TURN_PROTOCOL, purpose: 'decide_next_step', identity: { operatorMemberRef }, messages, members, pendingConfirmations, availableTools, availableActions, priorReceipts: structuredClone(run.receipts), previousRunReceipts: input.previousRunReceipts ?? [], toolResults: [], ...(persistedContext ? { retrievedContext: structuredClone(persistedContext) } : {}),...(coverage?{retrievalCoverage:structuredClone(coverage)}:{}) };
+    const triggerIndex = input.messages.findIndex(message => message.id === run.triggerMessageId);
+    if (triggerIndex < 0) throw new Error('HARNESS_TRIGGER_MESSAGE_MISSING');
+    return { protocol: MODEL_TURN_PROTOCOL, purpose: 'decide_next_step', identity: { operatorMemberRef }, currentMessageRef: messages[triggerIndex]!.evidenceRef, attachmentMessageRefs: messages.slice(triggerIndex + 1).map(message => message.evidenceRef), messages, members, pendingConfirmations, availableTools, availableActions, priorReceipts: structuredClone(run.receipts), previousRunReceipts: input.previousRunReceipts ?? [], toolResults: [], ...(persistedContext ? { retrievedContext: structuredClone(persistedContext) } : {}),...(coverage?{retrievalCoverage:structuredClone(coverage)}:{}) };
   }
 }
 function toTemporary(value: unknown, run: TrustedRunContext): unknown {

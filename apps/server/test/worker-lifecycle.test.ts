@@ -49,3 +49,11 @@ test('reverse proxy headers are trusted only from configured proxy addresses',as
  expect(untrusted.json()).toEqual({ip:'192.0.2.8'});
  await app.close();
 });
+
+test('production Worker loads the selected Harness file and rejects an uninstalled tool before opening secrets', async () => {
+ const root=await mkdtemp(join(tmpdir(),'home-health-harness-options-')),path=join(root,'harness.json');
+ const config=parseApplicationConfig(await readFile('deploy/config/application.example.json','utf8'));
+ const profile=JSON.parse(await readFile('config/examples/harness-profile.json','utf8')) as {tools:{decision:string[]}};
+ profile.tools.decision=['nutrition.search']; await writeFile(path,JSON.stringify(profile));
+ await expect(createProductionWorkerOptions(config,{} as never,{secretsRoot:'/nonexistent/fictional-secrets',attachmentRoot:root,harnessProfilePath:path})).rejects.toThrow('HARNESS_TOOL_NOT_REGISTERED');
+});

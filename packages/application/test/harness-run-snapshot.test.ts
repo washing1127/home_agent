@@ -1,0 +1,51 @@
+import { expect, test } from 'vitest';
+import { AgentRunCoordinator } from '../src/agent/run-coordinator';
+import { defaultHarnessProfile } from '../src/agent/harness-profile';
+import { SafeError } from '../../contracts/src/errors';
+import { FakeAgentStore } from './support/agent-store';
+import { IDS } from './support/fake-unit-of-work';
+import type { ModelEngine } from '../src/agent/types';
+
+test('retry freezes the original profile even after worker config changes', async () => {
+  const store = new FakeAgentStore(), first = defaultHarnessProfile(); first.profileVersion = 'original-1';
+  let calls = 0; const versions: (string | undefined)[] = [];
+  const model: ModelEngine = { async invoke(run) {
+    calls++; versions.push(run.progress.harness?.profileVersion);
+    if (calls === 1) throw new SafeError({ code: 'FAKE_NETWORK', category: 'provider', retryable: true, userMessage: '虚构失败' });
+    return { protocol: 'home-health-agent/model-turn/v1', schemaVersion: 1, kind: 'final_response', message: { text: '虚构查询回复', evidenceRefs: [], receiptRefs: [] } };
+  } };
+  expect(await new AgentRunCoordinator({ store, model, harnessProfile: first }).execute(IDS.household, IDS.run)).toMatchObject({ status: 'failed_retryable' });
+  const frozenHash = store.snapshot.progress.harness?.sha256;
+  expect(frozenHash).toMatch(/^[a-f0-9]{64}$/);
+  const second = defaultHarnessProfile(); second.profileVersion = 'changed-2'; second.prompts.decision = '已变更指令';
+  expect(await new AgentRunCoordinator({ store, model, harnessProfile: second }).execute(IDS.household, IDS.run)).toMatchObject({ status: 'completed' });
+  expect(versions).toEqual(['original-1', 'original-1']); expect(store.snapshot.progress.harness?.sha256).toBe(frozenHash);
+});
+
+test('model turn budget is retained across retry attempts', async () => {
+  const store = new FakeAgentStore(), profile = defaultHarnessProfile(); profile.limits.maxTurns = 2;
+  let calls = 0;
+  const model: ModelEngine = { async invoke() { calls++; throw new SafeError({ code: 'FAKE_NETWORK', category: 'provider', retryable: true, userMessage: '虚构失败' }); } };
+  for (let attempt = 0; attempt < 3; attempt++) await new AgentRunCoordinator({ store, model, harnessProfile: profile }).execute(IDS.household, IDS.run);
+  expect(calls).toBe(2); expect(store.snapshot.status).toBe('failed_terminal');
+});
+
+test('a configured sixteen-turn budget is honored rather than silently capped at twelve', async () => {
+  const store=new FakeAgentStore(),profile=defaultHarnessProfile();profile.limits.maxTurns=16;let calls=0;
+  const model:ModelEngine={async invoke(){calls++;throw new SafeError({code:'FAKE_NETWORK',category:'provider',retryable:true,userMessage:'虚构失败'});}};
+  for(let attempt=0;attempt<17;attempt++)await new AgentRunCoordinator({store,model,harnessProfile:profile}).execute(IDS.household,IDS.run);
+  expect(calls).toBe(16);
+});
+
+test('query reply explicitly reports omitted context instead of silently claiming full analysis', async () => {
+  const store=new FakeAgentStore(),profile=defaultHarnessProfile();
+  const model:ModelEngine={async invoke(run){run.harnessCoverage=[{name:'retrievedContext',originalCount:2,retainedCount:1,estimatedTokens:200,reason:'section_budget'}];return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',message:{text:'虚构查询回复。',evidenceRefs:[],receiptRefs:[]}};}};
+  await new AgentRunCoordinator({store,model,harnessProfile:profile}).execute(IDS.household,IDS.run);
+  expect(store.responses[0]?.message.text).toContain('部分历史资料未纳入');
+});
+
+test('a completed read-only query preserves its answer without write-status boilerplate', async () => {
+  const store=new FakeAgentStore(),profile=defaultHarnessProfile();
+  await new AgentRunCoordinator({store,harnessProfile:profile,model:{async invoke(){return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',message:{text:'查询完成，虚构天气为23度。',evidenceRefs:[],receiptRefs:[]}};}}}).execute(IDS.household,IDS.run);
+  expect(store.responses[0]?.message.text).toBe('查询完成，虚构天气为23度。');
+});

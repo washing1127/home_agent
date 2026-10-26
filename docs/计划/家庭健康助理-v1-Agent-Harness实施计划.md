@@ -1,9 +1,9 @@
 # 家庭健康助理 v1 Agent Harness 实施计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
-> 文档状态：待实施
-> 日期：2026-10-15
+> 文档状态：本地实现与验收完成，待安排预发布
+> 日期：2026-10-26
 > 适用范围：v1 中文提示词、可配置上下文、只读工具阶段策略、可信回执回复核对
 
 **Goal:** 让管理员通过已校验的版本化文件调整中文指令、上下文顺序与预算和只读工具可用性，并确保本轮操作结果在回复中准确呈现。
@@ -101,19 +101,19 @@
 - Consumes: 可信本轮回执与模型最终消息。
 - Produces: `groundFinalReply`，对每项成功、待确认、失败或未知结果给出面向用户的摘要；遗漏或矛盾时用可信摘要替代。
 
-- [ ] **Step 1: Write failing tests.** 虚构饮食写入成功、模型仅回复旧体重时，正文仍明确交代饮食结果；待确认不能说已保存；不得泄露内部回执 ID。
-- [ ] **Step 2: Verify RED.** Run `pnpm exec vitest run packages/application/test/agent-reply-grounding.test.ts`; Expected: 遗漏结果的断言失败。
-- [ ] **Step 3: Implement.** 用业务执行结果生成不可省略的用户可见结论，模型补充仅在不冲突时保留。
-- [ ] **Step 4: Verify GREEN.** Run 同 Step 2；Expected: PASS。
-- [ ] **Step 5: Commit.** `git add` 本任务文件并提交 `fix(agent): ground replies in trusted receipts`。
+- [x] **Step 1: Write failing tests.** 虚构饮食写入成功、模型仅回复旧体重时，正文仍明确交代饮食结果；待确认不能说已保存；不得泄露内部回执 ID。
+- [x] **Step 2: Verify RED.** Run `pnpm exec vitest run packages/application/test/agent-reply-grounding.test.ts`; Expected: 遗漏结果的断言失败。
+- [x] **Step 3: Implement.** 用业务执行结果生成不可省略的用户可见结论，模型补充仅在不冲突时保留。
+- [x] **Step 4: Verify GREEN.** Run 同 Step 2；Expected: PASS。
+- [x] **Step 5: Commit.** `git add` 本任务文件并提交 `feat(agent): complete frozen configurable harness runtime`（与任务 5 的共享 Coordinator/持久化变更合并为同一验收提交）。
 
 ### Task 5: Run 配置快照与全链路验收
 
 **Files:**
 - Modify: `apps/server/src/entrypoints/worker.ts`
 - Modify: `packages/application/src/agent/types.ts`
-- Modify: `packages/infrastructure/src/database/repositories/agent-run-store.ts`
-- Create: `db/migrations/00xx_harness_profile_snapshot.ts`（编号以当前迁移末尾为准）
+- Modify: `packages/infrastructure/src/database/agent-run-store.ts`
+- Extend: 现有 `agent_runs.progress_summary_json` 严格运行时 Schema，无新增迁移；现有 29 项迁移及事务回滚纳入回归。
 - Test: `apps/server/test/integration/harness-run.test.ts`
 - Modify: `docs/计划/家庭健康助理-v1-实施计划.md`
 - Create: `docs/计划/家庭健康助理-v1-Agent-Harness验收记录.md`
@@ -122,8 +122,8 @@
 - Consumes: Tasks 1–4；Run 首次调用冻结 `profileVersion` 与 SHA-256。
 - Produces: 重试稳定的配置快照及可追溯元数据。
 
-- [ ] **Step 1: Write failing integration tests.** 配置更新后的重试仍用旧快照；跨成员隔离、幂等、待确认和 Provider 失败不丢消息与回执。
-- [ ] **Step 2: Verify RED.** Run `pnpm test:integration`; Expected: 新快照断言失败。
-- [ ] **Step 3: Implement.** 存储已校验配置快照；Worker 启动时拒绝无效配置，旧 Run 继续使用冻结版本；更新迁移和文档。
-- [ ] **Step 4: Verify GREEN.** Run `pnpm typecheck && pnpm lint && pnpm test && pnpm test:integration && pnpm test:e2e && pnpm build`; Expected: 全部通过。另做迁移前向与回滚/修复验证。
-- [ ] **Step 5: Commit.** `git add` 本任务文件并提交 `feat(agent): freeze harness per run and verify end to end`。完成验收后停止，等待用户确认是否部署。
+- [x] **Step 1: Write failing integration tests.** 配置更新后的重试仍用旧快照；跨成员隔离、幂等、待确认和 Provider 失败不丢消息与回执。
+- [x] **Step 2: Verify RED.** Run `pnpm test:integration`; Expected: 新快照断言失败。
+- [x] **Step 3: Implement.** 存储已校验配置快照；Worker 启动时拒绝无效配置，旧 Run 继续使用冻结版本；扩展已有进度 Schema 并更新文档。
+- [x] **Step 4: Verify GREEN.** Run `pnpm typecheck && pnpm lint && pnpm test && pnpm test:integration && pnpm test:e2e && pnpm build`; Expected: 全部通过。另做迁移前向与回滚/修复验证。
+- [x] **Step 5: Commit.** `git add` 本任务文件并提交 `feat(agent): complete frozen configurable harness runtime`（包含任务 4）。完成验收后停止，等待用户确认是否部署。

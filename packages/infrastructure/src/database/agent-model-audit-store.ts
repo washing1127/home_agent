@@ -7,7 +7,7 @@ export function createAgentModelAuditStore(db: Kysely<DatabaseSchema>): ModelCal
   return {
     async begin(run, providerCallId, turn) {
       const id = v7();
-      await db.insertInto('model_calls').values({ id, household_id: run.householdId, provider_call_id: providerCallId, run_id: run.runId, model_config_version: 'model-turn/v1', context_budget: 262_144, input_tokens: null, output_tokens: null, turn_no: turn, output_type: null, finish_reason: null }).execute();
+      await db.insertInto('model_calls').values({ id, household_id: run.householdId, provider_call_id: providerCallId, run_id: run.runId, model_config_version: run.progress.harness?.profileVersion ?? 'model-turn/v1', context_budget: run.progress.harness?.profile.limits.maxInputTokens ?? 262_144, input_tokens: null, output_tokens: null, turn_no: turn, output_type: null, finish_reason: null }).execute();
       return id;
     },
     async finish(run, id, outputType, reason) {

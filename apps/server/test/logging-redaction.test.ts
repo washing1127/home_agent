@@ -12,3 +12,8 @@ test('recursively whitelists operational fields and redacts secrets, bodies and 
   expect(serialized).not.toContain('hidden-value');
 });
 test('real Pino message arguments cannot bypass redaction',()=>{const writes:string[]=[],spy=vi.spyOn(process.stdout,'write').mockImplementation(((value:unknown)=>{writes.push(String(value));return true;}) as typeof process.stdout.write);try{createOperationalLogger({service:'web',version:'test'}).info('private diagnosis');}finally{spy.mockRestore();}expect(writes.join('')).not.toContain('private diagnosis');});
+
+test('Harness logs retain typed section and budget metadata but not arbitrary text in those fields',()=>{
+  expect(redactLogRecord({contextSection:'retrievedContext',estimatedInputTokens:64000,body:'private diagnosis'})).toEqual({contextSection:'retrievedContext',estimatedInputTokens:64000});
+  expect(JSON.stringify(redactLogRecord({contextSection:'private diagnosis',estimatedInputTokens:'private diagnosis'}))).not.toContain('private diagnosis');
+});

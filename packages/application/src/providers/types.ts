@@ -16,7 +16,7 @@ export type AuditBegin = { callId: string; householdId: string; runId?: string; 
 export type AuditFinish = { status: 'succeeded' | 'failed' | 'cancelled' | 'unknown'; finishedAt: Date; durationMs: number; usage?: Record<string, unknown>; estimatedCost?: string; currency?: string; pricingVersion?: string; httpStatus?: number; errorCategory?: string; cancellationRequested: boolean; responseAuditRef?: string };
 export interface ProviderCallAuditStore { begin(input: AuditBegin): Promise<string>; finish(callId: string, terminal: AuditFinish): Promise<boolean> }
 
-export type ModelRequest = Readonly<{ input: string; operation: 'decide_next_step' | 'compose_final_response' }>;
+export type ModelRequest = Readonly<{ input: string; systemPrompt?: string; operation: 'decide_next_step' | 'compose_final_response' }>;
 export type ModelResponse = Readonly<{ output: string; structured?: Readonly<Record<string, unknown>> }>;
 export type SpeechToTextRequest = Readonly<{ attachmentId: string; mimeType: string; language?: string }>;
 export type SpeechToTextResponse = Readonly<{ transcript: string; language?: string }>;

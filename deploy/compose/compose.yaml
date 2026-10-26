@@ -6,6 +6,7 @@ x-logging: &logging
 
 x-app-environment: &app-environment
   HOME_HEALTH_CONFIG_FILE: /app/config/application.json
+  HOME_HEALTH_HARNESS_FILE: /app/config/harness-profile.json
   HOME_HEALTH_SECRETS_ROOT: /run/secrets
   HOME_HEALTH_ATTACHMENT_ROOT: /app/data/attachments
   HOME_HEALTH_PUBLIC_ROOT: /app/public

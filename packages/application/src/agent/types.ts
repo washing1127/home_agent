@@ -5,6 +5,8 @@ import type { ModelTurnOutput, ModelTurnReferences } from '../../../contracts/sr
 import type { ToolExecutionResult, ToolRequest } from '../../../contracts/src/tools';
 import type { ServiceDependencies, BusinessCommand } from '../ports/context';
 import type { RetrievedContextItem } from '../retrieval/types';
+import type { HarnessSnapshot } from './harness-profile';
+import type { HarnessSectionReport } from './prompt-assembler';
 
 export const RUN_STATES = ['queued', 'preparing_inputs', 'assembling_context', 'calling_model', 'executing_tools', 'validating_actions', 'executing_actions', 'composing_response', 'completed', 'completed_needs_confirmation', 'superseded', 'cancelled', 'failed_retryable', 'failed_terminal'] as const;
 export type RunStatus = typeof RUN_STATES[number];
@@ -20,8 +22,9 @@ export type InputSnapshot = {
   members: ReferenceEntry[];
   confirmations: { id: string; action: ActionType; payload: JsonValue }[];
 };
-export type RunProgress = { harnessToolRequests?: number; modelCallId?: string; toolAttempts?: number; inputSnapshot?: InputSnapshot; objectBindings?: Record<string, string>; confirmationBindings?: Record<string, string>; toolEvidenceBindings?:Record<string,string>; retrievalContext?: RetrievedContextItem[]; retrievalTargetBindings?:Record<string,string>; retrievalEvidenceBindings?:Record<string,string>; retrievalCoverage?:{truncated:boolean;truncationReasons:string[];candidateCount:number;expandedCount:number;includedCount:number}; finalResponse?: FinalResponse; attemptErrors?: { code: string; at: string }[]; receipts: ExecutionReceipt[]; proposals?: ActionProposal[]; fallback_template_used?: boolean; fallback_template_version?: number; final_model_error?: string };
+export type RunProgress = { harness?: HarnessSnapshot; harnessModelTurns?: number; harnessToolRequests?: number; modelCallId?: string; toolAttempts?: number; inputSnapshot?: InputSnapshot; objectBindings?: Record<string, string>; confirmationBindings?: Record<string, string>; toolEvidenceBindings?:Record<string,string>; retrievalContext?: RetrievedContextItem[]; retrievalTargetBindings?:Record<string,string>; retrievalEvidenceBindings?:Record<string,string>; retrievalCoverage?:{truncated:boolean;truncationReasons:string[];candidateCount:number;expandedCount:number;includedCount:number}; finalResponse?: FinalResponse; attemptErrors?: { code: string; at: string }[]; receipts: ExecutionReceipt[]; proposals?: ActionProposal[]; fallback_template_used?: boolean; fallback_template_version?: number; final_model_error?: string };
 export type TrustedRunContext = RunSnapshot & {
+  harnessCoverage?: HarnessSectionReport[];
   signal: AbortSignal;
   deadlineAt: Date;
   memberRefs: Map<string, string>;
@@ -53,6 +56,8 @@ export interface AgentRunStore {
   services(run: RunIdentity): ServiceDependencies;
 }
 export type ModelTurnRequest = {
+  currentMessageRef?: string;
+  attachmentMessageRefs?: string[];
   identity?: { operatorMemberRef: string };
   protocol: 'home-health-agent/model-turn/v1';
   purpose: 'decide_next_step' | 'compose_final_response';

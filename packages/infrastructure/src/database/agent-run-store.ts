@@ -14,6 +14,7 @@ import { createRepositories } from './repositories';
 import type { DatabaseSchema } from './schema';
 import { appendMemberEvent } from './event-store';
 import { supersedeVisibleReply } from './reply-lifecycle';
+import { HarnessSnapshotSchema } from '../../../application/src/agent/harness-profile';
 
 const BindingsSchema = StrictDictionary(SafeIdentifierSchema, UUIDSchema, { maxProperties: 256 });
 const boundedContextJsonSchema=(id:string)=>Type.Recursive(Self=>Type.Union([Type.Null(),Type.Boolean(),Type.Number(),Type.String({maxLength:4_000}),Type.Array(Self,{maxItems:64}),Type.Record(Type.String({minLength:1,maxLength:128}),Self,{maxProperties:64})]),{$id:id});
@@ -45,9 +46,18 @@ const RetrievalCoverageSchema = StrictObject({
   includedCount: Type.Integer({ minimum: 0 }),
 });
 const DailyReminderSchema = StrictObject({ instanceId: UUIDSchema, reminderId: UUIDSchema, content: Type.String({ minLength: 1, maxLength: 2_000 }), scheduledAt: Type.String({ maxLength: 64 }), status: Type.Union([Type.Literal('due'), Type.Literal('overdue'), Type.Literal('upcoming')]) });
-const ProgressSchema = StrictObject({ harnessToolRequests: Type.Optional(Type.Integer({ minimum: 0, maximum: 8 })), modelCallId: Type.Optional(UUIDSchema), toolAttempts: Type.Optional(Type.Integer({ minimum: 0 })), inputSnapshot: Type.Optional(JsonValueRef), dailyReminders: Type.Optional(Type.Array(DailyReminderSchema, { maxItems: 32 })), objectBindings: Type.Optional(BindingsSchema), confirmationBindings: Type.Optional(BindingsSchema),toolEvidenceBindings:Type.Optional(BindingsSchema), retrievalContext: Type.Optional(Type.Array(RetrievedContextItemSchema, { maxItems: 128 })), retrievalTargetBindings: Type.Optional(BindingsSchema), retrievalEvidenceBindings: Type.Optional(BindingsSchema), retrievalCoverage: Type.Optional(RetrievalCoverageSchema), finalResponse: Type.Optional(JsonValueRef), attemptErrors: Type.Optional(Type.Array(StrictObject({ code: Type.String(), at: Type.String() }), { maxItems: 32 })), receipts: Type.Array(ExecutionReceiptSchema, { maxItems: 128 }), proposals: Type.Optional(Type.Array(ActionProposalSchema, { maxItems: 128 })), fallback_template_used: Type.Optional(Type.Boolean()), fallback_template_version: Type.Optional(Type.Integer()), final_model_error: Type.Optional(Type.String({ maxLength: 128 })) });
-const progressOf = (value: unknown): RunProgress => value === null ? { receipts: [] } : parseOrThrow(ProgressSchema, value) as unknown as RunProgress;
+const ProgressSchema = StrictObject({ harness: Type.Optional(HarnessSnapshotSchema), harnessModelTurns: Type.Optional(Type.Integer({ minimum: 0, maximum: 16 })), harnessToolRequests: Type.Optional(Type.Integer({ minimum: 0, maximum: 8 })), modelCallId: Type.Optional(UUIDSchema), toolAttempts: Type.Optional(Type.Integer({ minimum: 0 })), inputSnapshot: Type.Optional(JsonValueRef), dailyReminders: Type.Optional(Type.Array(DailyReminderSchema, { maxItems: 32 })), objectBindings: Type.Optional(BindingsSchema), confirmationBindings: Type.Optional(BindingsSchema),toolEvidenceBindings:Type.Optional(BindingsSchema), retrievalContext: Type.Optional(Type.Array(RetrievedContextItemSchema, { maxItems: 128 })), retrievalTargetBindings: Type.Optional(BindingsSchema), retrievalEvidenceBindings: Type.Optional(BindingsSchema), retrievalCoverage: Type.Optional(RetrievalCoverageSchema), finalResponse: Type.Optional(JsonValueRef), attemptErrors: Type.Optional(Type.Array(StrictObject({ code: Type.String(), at: Type.String() }), { maxItems: 32 })), receipts: Type.Array(ExecutionReceiptSchema, { maxItems: 128 }), proposals: Type.Optional(Type.Array(ActionProposalSchema, { maxItems: 128 })), fallback_template_used: Type.Optional(Type.Boolean()), fallback_template_version: Type.Optional(Type.Integer()), final_model_error: Type.Optional(Type.String({ maxLength: 128 })) });
+const progressOf = (value: unknown): RunProgress => {
+  const progress = value === null ? { receipts: [] } : parseOrThrow(ProgressSchema, value) as unknown as RunProgress;
+  if (progress.harness && (progress.harness.profileVersion !== progress.harness.profile.profileVersion || fingerprint(progress.harness.profile) !== progress.harness.sha256)) throw new SafeError({ code: 'HARNESS_SNAPSHOT_MISMATCH', category: 'configuration', retryable: false, userMessage: '运行配置校验失败，请管理员检查。' });
+  return progress;
+};
 const taskCancelled = () => new SafeError({ code: 'TASK_CANCELLED', category: 'cancelled', retryable: false, userMessage: '后台任务已取消。' });
+function freezeProgress(prior: RunProgress, next: RunProgress): RunProgress {
+  const candidate = next.harness;
+  if ((prior.harness && candidate && fingerprint(prior.harness) !== fingerprint(candidate)) || (candidate && (candidate.profileVersion !== candidate.profile.profileVersion || fingerprint(candidate.profile) !== candidate.sha256))) throw new SafeError({ code: 'HARNESS_SNAPSHOT_MISMATCH', category: 'configuration', retryable: false, userMessage: '不能更换已冻结的运行配置。' });
+  return { ...prior, ...next, ...((prior.harness ?? candidate) ? { harness: prior.harness ?? candidate!, harnessModelTurns: Math.max(prior.harnessModelTurns ?? 0, next.harnessModelTurns ?? 0), harnessToolRequests: Math.max(prior.harnessToolRequests ?? 0, next.harnessToolRequests ?? 0) } : {}) };
+}
 const stale = () => new SafeError({ code: 'RUN_SUPERSEDED', category: 'cancelled', retryable: false, userMessage: '已由新消息取代。' });
 type Executor = Kysely<DatabaseSchema> | Transaction<DatabaseSchema>;
 async function lockRun(tx: Executor, run: RunIdentity, cancellationCleanup = false) {
@@ -193,7 +203,7 @@ export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
       });
     },
     async saveProgress(run, progress) {
-      await db.transaction().execute(async tx => { const locked = await lockRun(tx, run); requireCurrent(locked, run); const prior = progressOf(locked.row.progress_summary_json); const objectBindings = { ...prior.objectBindings, ...progress.objectBindings }, confirmationBindings = { ...prior.confirmationBindings, ...progress.confirmationBindings }; const receipts = [...new Map([...prior.receipts, ...progress.receipts].map(item => [item.receiptRef, item])).values()]; await tx.updateTable('agent_runs').set({ progress_summary_json: json(parseOrThrow(ProgressSchema, { ...progress, receipts, objectBindings, confirmationBindings })) }).where('id', '=', run.runId).execute(); });
+      await db.transaction().execute(async tx => { const locked = await lockRun(tx, run); requireCurrent(locked, run); const prior = progressOf(locked.row.progress_summary_json); const objectBindings = { ...prior.objectBindings, ...progress.objectBindings }, confirmationBindings = { ...prior.confirmationBindings, ...progress.confirmationBindings }; const receipts = [...new Map([...prior.receipts, ...progress.receipts].map(item => [item.receiptRef, item])).values()]; await tx.updateTable('agent_runs').set({ progress_summary_json: json(parseOrThrow(ProgressSchema, freezeProgress(prior, { ...progress, receipts, objectBindings, confirmationBindings }))) }).where('id', '=', run.runId).execute(); });
     },
     async publishValidatedReply(run, response) {
       return db.transaction().execute(async tx => {
@@ -233,7 +243,7 @@ export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
           await tx.insertInto('messages').values({ id, household_id: run.householdId, conversation_id: run.conversationId, sequence_no: locked.conversation.next_sequence, role: 'assistant', operator_member_id: null, content_type: 'text', original_text: response.message.text, reply_to_message_id: locked.row.trigger_message_id, assistant_status: 'complete', assistant_visible: false, submitted_via_session_id: null, client_message_key: null }).execute();
           await tx.updateTable('conversations').set({ next_sequence: (BigInt(locked.conversation.next_sequence) + 1n).toString(), last_message_at: new Date() }).where('id', '=', run.conversationId).execute();
         }
-        await tx.updateTable('agent_runs').set({ progress_summary_json: json(parseOrThrow(ProgressSchema, { ...progressOf(locked.row.progress_summary_json), ...progress, finalResponse: response })) }).where('id', '=', run.runId).execute();
+        await tx.updateTable('agent_runs').set({ progress_summary_json: json(parseOrThrow(ProgressSchema, freezeProgress(progressOf(locked.row.progress_summary_json), { ...progress, finalResponse: response }))) }).where('id', '=', run.runId).execute();
         await change(tx, run, locked.row.status, status, progress.fallback_template_used ? 'fallback_reply_saved' : 'reply_saved'); return id;
       });
     },
