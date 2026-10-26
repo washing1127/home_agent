@@ -58,6 +58,9 @@ test.each([
   '我没有保存新的健康记录；这一餐的热量仍需结合份量估算。',
   '确认份量后可以提高估算准确度。你已经提供了食物名称。',
   'I can help you record meals. You have already described the portion.',
+  '已回顾最近的饮食记录，本轮不新增记录。\n- 午餐：已记录“一碗面”。\n- 早餐：已记录“一碗粥”。',
+  '我是家庭健康助理。你已经记录了午餐，我可以继续帮你查询和解释。',
+  '我之前已经为你记录了午餐，现在只作回顾。',
 ])('read-only explanations preserve their full answer: %s', async text => {
   const store = new FakeAgentStore();
   await new AgentRunCoordinator({ store, harnessProfile: defaultHarnessProfile(), model: { async invoke() {
@@ -65,6 +68,17 @@ test.each([
   } } }).execute(IDS.household, IDS.run);
   expect(store.responses[0]?.message.text).toBe(text);
   expect(store.db.rows('health_events')).toHaveLength(0);
+});
+
+test('an unsupported operation statement cannot erase unrelated explanatory sentences', async () => {
+  const store = new FakeAgentStore();
+  await new AgentRunCoordinator({ store, harnessProfile: defaultHarnessProfile(), model: { async invoke() {
+    return { protocol: 'home-health-agent/model-turn/v1', schemaVersion: 1, kind: 'final_response', message: { text: '我是家庭健康助理。已保存这次午餐。热量只能根据份量粗略估算。', evidenceRefs: [], receiptRefs: [] } };
+  } } }).execute(IDS.household, IDS.run);
+  expect(store.responses[0]?.message.text).toContain('我是家庭健康助理。');
+  expect(store.responses[0]?.message.text).toContain('热量只能根据份量粗略估算。');
+  expect(store.responses[0]?.message.text).not.toContain('已保存这次午餐');
+  expect(store.responses[0]?.message.text).toContain('本轮没有保存或修改健康记录。');
 });
 
 test.each([

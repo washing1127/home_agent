@@ -21,7 +21,7 @@ import { ActionExecutor } from '../actions/executor';
 import { AgentToolRegistry } from '../tools/registry';
 import { ToolExecutor } from '../tools/executor';
 import { protocolError } from './references';
-import { renderReply, groundFinalReply, mentionsOperationStatus } from './reply-renderer';
+import { renderReply, groundFinalReply, renderReadOnlyReply } from './reply-renderer';
 import type { RetrievalService } from '../retrieval/service';
 import { parseHarnessProfile, restoreHarnessSnapshot, snapshotHarnessProfile, type HarnessProfile } from './harness-profile';
 import { allowedToolsForPhase, assertToolRequestsAllowed } from './tool-phase-policy';
@@ -140,8 +140,7 @@ export class AgentRunCoordinator {
               ? groundFinalReply(output.message.text, run.receipts, progress.proposals ?? [], request.members, request.pendingConfirmations)
               : renderReply(output.message.text, fallback?.message.text, request.toolResults, run.receipts);
             if (profile && !run.receipts.length) {
-              const claimsWrite = mentionsOperationStatus(output.message.text) && /记录|记下|记住|登记|录入|保存|存入|修改|删除|撤回|撤销|确认|批准|提醒|闹钟|\b(?:saved|recorded|stored|modified|deleted|confirmed|reminder)\b/iu.test(output.message.text);
-              rendered = claimsWrite ? '本轮没有保存或修改健康记录。' : output.message.text;
+              rendered = renderReadOnlyReply(output.message.text);
               if (run.harnessCoverage?.some(section => section.originalCount > section.retainedCount)) {
                 const warning = '\n\n资料提示：部分历史资料未纳入本次分析，结论可能不完整；可缩小问题范围后再问。';
                 rendered = (rendered.length > 15_800 ? `（正文节选）${rendered.slice(0, 15_800)}` : rendered) + warning;

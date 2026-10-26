@@ -6,22 +6,39 @@ import { ActionProposalSchema } from '../../../contracts/src/actions';
 import type { ModelTurnRequest } from './types';
 
 /** Conservative wording check, not a semantic proof. Execution status always comes from the server. */
-export function mentionsOperationStatus(text: string): boolean {
+export function mentionsOperationStatus(text: string, contextText = text): boolean {
   // Completion must qualify the operation itself. Combining unrelated words across
   // an answer (e.g. “吃了…根据记录…”) destroys valid explanations and follow-ups.
   const operation = '(?:记录|记下|记住|登记|录入|保存|存入|设置|设定|安排|更新|修改|删除|撤回|撤销|取消|确认|批准|暂停|恢复)';
   const qualifier = '(?:(?:为|帮|替)(?:你|您|大家)|成功|妥善|自动|全部|重新|完成了?)*';
   const completed = new RegExp(`(?:已(?:经)?${qualifier}${operation}|${operation}(?:了|好了?|成功|失败|完成|完毕)|(?:提醒|闹钟)已(?:经)?生效)`, 'u');
   return text.normalize('NFKC').toLowerCase().split(/[。！？!?；;，,\n]/u).some(clause => {
+    // In a retrospective list, “午餐：已记录…” describes an existing item.
+    // Explicit actor/current-turn labels remain subject to the normal check.
+    if (/(?:回顾|历史|以往|此前|之前)/u.test(contextText) && /^\s*[-*\d.)、\s]*[^：:]{1,80}[：:]/u.test(clause)
+      && !/(?:我|我们|本轮|现在|此次|操作结果)/u.test(clause.split(/[：:]/u)[0]!)) return false;
     const chinese = clause.replace(/[\p{White_Space}\p{Cf}\p{P}\p{S}]/gu, '')
       // Attributive completed operations refer to existing records, not this turn.
       .replace(new RegExp(`已(?:经)?${operation}(?:了)?的`, 'gu'), '')
+      .replace(new RegExp(`(?:之前|此前|先前|上次|早先|刚才)(?:已(?:经)?|曾(?:经)?)?${qualifier}${operation}(?:了)?`, 'gu'), '')
+      .replace(new RegExp(`^(?:你|您)已(?:经)?${qualifier}${operation}(?:了)?`, 'u'), '')
       .replace(new RegExp(`(?:没有|尚未|并未|未曾|还未|未)${qualifier}${operation}(?:了|成功|完成|好)?`, 'gu'), '');
     if (completed.test(chinese)) return true;
     const english = clause.replace(/[\p{Cf}]/gu, '');
     return /\b(?:i(?: have|'ve)?|we(?: have|'ve)?|has been|have been|is now)\s+(?:already\s+|successfully\s+)?(?:recorded|saved|stored|logged|scheduled|updated|modified|deleted|removed|cancelled|confirmed|approved|withdrawn|activated|paused|resumed)\b/u.test(english)
       || /\b(?:record|reminder|alarm)\s+(?:is\s+)?(?:all set|saved|scheduled|updated|confirmed)\b/u.test(english);
   });
+}
+
+/** Remove only unsupported write statements; an answer is not an atomic status message. */
+export function renderReadOnlyReply(text: string): string {
+  const claimsWrite = (sentence: string) => mentionsOperationStatus(sentence, text)
+    && /记录|记下|记住|登记|录入|保存|存入|修改|删除|撤回|撤销|确认|批准|提醒|闹钟|\b(?:saved|recorded|stored|modified|deleted|confirmed|reminder)\b/iu.test(sentence);
+  const sentences = text.split(/(?<=[。！？!?])\s*|(?<=\.)\s+|\n+/u).filter(sentence => sentence.trim());
+  if (!sentences.some(claimsWrite)) return text;
+  const answer = sentences.filter(sentence => !claimsWrite(sentence)).join('\n').trim();
+  const status = '本轮没有保存或修改健康记录。';
+  return answer ? `${answer}\n\n${status}` : status;
 }
 
 function contradictsReceipts(text: string, receipts: readonly ExecutionReceipt[]): boolean {
