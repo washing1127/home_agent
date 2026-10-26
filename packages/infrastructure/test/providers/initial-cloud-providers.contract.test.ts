@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { expect, test, vi } from 'vitest';
 import { ProviderRegistry, parseHarnessProfile } from '@home-health/application';
+import { ModelTurnOutputSchema, parseOrThrow } from '../../../contracts/src/index';
 import {
   DeepSeekModelProvider,
   DeepSeekVisionProvider,
@@ -22,6 +23,16 @@ const attempt = (signal = new AbortController().signal) => ({
 const secret = { reveal: () => 'test-secret-never-log' };
 const response = (body: unknown, init: ResponseInit = {}) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json', ...init.headers }, ...init });
 const file = (bytes: Uint8Array, mediaType: string) => ({ objectId: 'object-1', mediaType, sizeBytes: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex'), async openStream() { return (async function* () { yield bytes; })(); } });
+
+test.each(['decide_next_step', 'compose_final_response'] as const)('model request %s supplies a schema-valid canonical top-level reply example', async operation => {
+  let system='';
+  const provider=new DeepSeekModelProvider({instanceName:'deepseek-main',model:'deepseek-chat',apiKey:secret,fetch:async(_url,init)=>{system=(JSON.parse(String(init!.body)) as {messages:{content:string}[]}).messages[0]!.content;return response({choices:[{message:{content:'{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"final_response","message":{"text":"虚构回复","evidenceRefs":[],"receiptRefs":[]}}'}}]});}});
+  await provider.decideNextStep({operation,input:'{}'},attempt());
+  const example=system.split('规范输出示例：')[1]?.split('\n')[0];
+  expect(example,'model must receive an unambiguous complete protocol envelope').toBeDefined();
+  const parsed=parseOrThrow(ModelTurnOutputSchema,JSON.parse(example!));
+  expect(parsed.kind).toBe('final_response');expect('message' in parsed).toBe(true);expect('final_response' in parsed).toBe(false);
+});
 
 test('DeepSeek model uses bearer authentication, strict JSON output and reports token usage', async () => {
   const output = '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"final_response","message":{"text":"回复","evidenceRefs":[],"receiptRefs":[]}}';
