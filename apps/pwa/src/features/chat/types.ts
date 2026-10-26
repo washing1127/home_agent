@@ -2,6 +2,7 @@ export type ConnectionState = 'online' | 'reconnecting' | 'offline' | 'session_i
 
 export type MessageDelivery = 'transient' | 'saved' | 'send_failed';
 export type AssistantState = 'streaming' | 'complete' | 'superseded' | 'failed';
+export type AssistantActivity = 'replying' | 'retrying';
 export type ConfirmationStatus = 'pending' | 'approved' | 'modified' | 'rejected' | 'expired' | 'superseded';
 export type TtsStatus = 'preparing' | 'ready' | 'playing' | 'paused' | 'failed';
 export type AttachmentState = 'uploading' | 'stored' | 'failed';

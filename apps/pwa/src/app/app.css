@@ -40,6 +40,26 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .message--user { margin-left: auto; background: #d9f1e4; }
 .message-sender { color: var(--color-text-muted); font-size: 0.82rem; font-weight: 600; }
 .message--superseded { color: #66736b; background: #e9edeb; }
+.message-footer { display: flex; align-items: center; gap: 0.1rem; min-height: 1rem; margin-top: 0.15rem; }
+.message-icon-button { display: inline-grid; place-items: center; width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; background: transparent; color: #60746a; border-radius: 50%; }
+.message-icon-button:hover, .message-icon-button[aria-expanded="true"] { background: #edf3ef; color: #315d4c; }
+.message-icon-button:focus-visible { outline: 2px solid #315d4c; outline-offset: 2px; }
+.message-delivery { display: inline-flex; margin-inline-start: auto; color: #6c8276; }
+.message-delivery svg { width: 15px; height: 15px; }
+.message-delivery--send_failed, .tts-state--failed { color: #b13d32; }
+.tts-actions, .tts-state { display: inline-flex; align-items: center; }
+.tts-state { min-height: 44px; padding: 0 0.65rem; }
+.tts-state--failed { padding: 0; }
+.message p.message-coverage { margin-top: 0.35rem; padding: 0.6rem; border-radius: 8px; background: #f2f5f3; color: #52635b; font-size: 0.85rem; }
+.typing-row { margin-top: 0.8rem; }
+.typing-indicator { display: inline-flex; align-items: center; justify-self: start; gap: 0.6rem; min-height: 44px; padding: 0.45rem 0.8rem; border-radius: 14px; background: #fff; color: #60746a; font-size: 0.85rem; }
+.typing-dots { display: inline-flex; gap: 4px; }
+.typing-dots i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: reply-pulse 1.2s ease-in-out infinite; }
+.typing-dots i:nth-child(2) { animation-delay: 0.15s; }
+.typing-dots i:nth-child(3) { animation-delay: 0.3s; }
+.message-spinner { animation: message-spin 1s linear infinite; }
+@keyframes reply-pulse { 0%, 70%, 100% { opacity: 0.4; transform: translateY(0); } 35% { opacity: 1; transform: translateY(-2px); } }
+@keyframes message-spin { to { transform: rotate(360deg); } }
 .link-button { min-height: 36px; padding: 0; color: #315d4c; background: transparent; text-decoration: underline; }
 .interaction-card, .todo-panel, .attachment { min-width: 0; max-width: 100%; margin-top: 0.65rem; padding: 0.75rem; border: 1px solid #bdd3c8; border-radius: 12px; background: #fbfdfb; }
 .attachment-name { display: block; max-width: 100%; overflow-wrap: anywhere; }

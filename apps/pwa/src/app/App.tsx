@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { UiPreferencesView } from '@home-health/contracts';
 import { ChatComposer } from '../features/chat/ChatComposer';
 import { ChatScreen } from '../features/chat/ChatScreen';
-import type { AttachmentModel, ChatMessage, ConnectionState, PwaUiActions, TodoModel } from '../features/chat/types';
+import type { AssistantActivity, AttachmentModel, ChatMessage, ConnectionState, PwaUiActions, TodoModel } from '../features/chat/types';
 import './app.css';
 import { AppMenu } from '../features/settings/AppMenu';
 import { MemoryEditor } from '../features/confirmations/MemoryEditor';
@@ -18,6 +18,7 @@ export interface PwaUiModel {
   readonly uiPreferences?: UiPreferencesView;
   readonly actionError?: string;
   readonly memoryEditor?: MemoryView;
+  readonly assistantActivity?: AssistantActivity;
 }
 
 export interface AppProps {
@@ -95,7 +96,7 @@ function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly act
       </div>
     </header>
     <PrimaryStatus input={{connection:member.connection,hasUnsentMessage:messages.some(message=>message.delivery==='send_failed'),hasSavedAgentFailure:messages.some(message=>message.delivery==='saved'&&message.assistantState==='failed'),hasSavedAttachmentFailure:Boolean(model.attachments?.some(item=>item.state==='failed'&&item.serverId)),hasUnsavedAttachmentFailure:Boolean(model.attachments?.some(item=>item.state==='failed'&&!item.serverId)),...(model.actionError?{actionError:model.actionError}:{})}}/>
-    <ChatScreen messages={messages} attachments={model.attachments} actions={actions} memberName={member.memberName} memberAvatarUrl={model.uiPreferences?.memberAvatar?.contentUrl} assistantAvatarUrl={model.uiPreferences?.assistantAvatar?.contentUrl} />
+    <ChatScreen messages={messages} attachments={model.attachments} actions={actions} memberName={member.memberName} memberAvatarUrl={model.uiPreferences?.memberAvatar?.contentUrl} assistantAvatarUrl={model.uiPreferences?.assistantAvatar?.contentUrl} activity={member.connection==='online'?model.assistantActivity:undefined} />
     {model.memoryEditor?<dialog open aria-label="修改记忆" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();actions?.onCloseMemoryEditor?.();}}}><div className="menu-heading"><strong>修改记忆</strong><button ref={memoryEditorClose} type="button" className="icon-button" aria-label="关闭记忆编辑" onClick={actions?.onCloseMemoryEditor}>×</button></div><MemoryEditor memoryId={model.memoryEditor.id} version={model.memoryEditor.version} editMode={model.memoryEditor.editMode} summary={model.memoryEditor.summary} fields={model.memoryEditor.fields} onSave={input=>actions?.onSaveMemory?.(input)} onConversation={draft=>{setRequestedDraft(draft);actions?.onCloseMemoryEditor?.();}}/></dialog>:null}
     <ChatComposer disabled={member.connection === 'session_invalid'} requestedDraft={requestedDraft} hasReadyAttachment={model.attachments?.some(item => item.state === 'stored')} onSend={submit} onAddAttachment={actions?.onAddAttachment} />
   </main>;

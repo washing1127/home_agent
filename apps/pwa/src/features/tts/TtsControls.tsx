@@ -1,4 +1,5 @@
 import type { PwaUiActions, TtsModel } from '../chat/types';
+import { ChatIcon, type ChatIconName } from '../chat/ChatIcon';
 
 export interface TtsControlsProps {
   readonly messageId: string;
@@ -7,9 +8,10 @@ export interface TtsControlsProps {
 }
 
 export function TtsControls({ messageId, tts, onTtsAction }: TtsControlsProps) {
-  if (tts.status === 'preparing') return <p className="tts-state" aria-live="polite">正在准备语音</p>;
-  if (tts.status === 'failed') return <div className="tts-state" role="status">暂时无法播放，请稍后重试<button type="button" onClick={() => onTtsAction?.(messageId, 'request')}>重试播放</button></div>;
-  if (tts.status === 'playing') return <div className="inline-actions"><button type="button" onClick={() => onTtsAction?.(messageId, 'pause')}>暂停播放</button><button type="button" onClick={() => onTtsAction?.(messageId, 'stop')}>停止播放</button></div>;
-  if (tts.status === 'paused') return <div className="inline-actions"><button type="button" onClick={() => onTtsAction?.(messageId, 'resume')}>继续播放</button><button type="button" onClick={() => onTtsAction?.(messageId, 'stop')}>停止播放</button></div>;
-  return <button type="button" onClick={() => onTtsAction?.(messageId, 'request')}>播放回复</button>;
+  const control=(label:string,icon:ChatIconName,action:'request'|'pause'|'resume'|'stop')=><button type="button" className="message-icon-button" aria-label={label} title={label} onClick={()=>onTtsAction?.(messageId,action)}><ChatIcon name={icon}/></button>;
+  if (tts.status === 'preparing') return <span className="tts-state" role="status"><ChatIcon name="spinner" className="message-spinner"/><span className="sr-only">正在准备语音</span></span>;
+  if (tts.status === 'failed') return <span className="tts-state tts-state--failed" role="status"><span className="sr-only">暂时无法播放，请稍后重试</span>{control('重试播放','retry','request')}</span>;
+  if (tts.status === 'playing') return <div className="tts-actions">{control('暂停播放','pause','pause')}{control('停止播放','stop','stop')}</div>;
+  if (tts.status === 'paused') return <div className="tts-actions">{control('继续播放','play','resume')}{control('停止播放','stop','stop')}</div>;
+  return control('播放回复','speaker','request');
 }

@@ -29,7 +29,7 @@ test('member can log in with password and send a text message', async ({ page })
   await page.getByRole('button', { name: '发送' }).click();
 
   await expect(page.getByText('今天感觉不错')).toBeVisible();
-  await expect(page.getByText('已保存')).toBeVisible();
+  await expect(page.getByRole('img',{name:'消息已保存'})).toBeVisible();
 });
 
 test('320px extra-large chat never lets bubbles cross avatar columns or create horizontal overflow', async ({ page }) => {

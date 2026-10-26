@@ -10,12 +10,36 @@ test('uses fixed left and right avatar columns while retaining sender names and 
   const assistant = screen.getByTestId('message-row-assistant'), self = screen.getByTestId('message-row-self');
   expect(assistant.getAttribute('data-avatar-column')).toBe('left');
   expect(self.getAttribute('data-avatar-column')).toBe('right');
-  expect(screen.getByText('家庭助手')).toBeDefined();
+  expect(screen.queryByText('家庭助手')).toBeNull();
   expect(screen.queryByText('王阿姨')).toBeNull();
   fireEvent.error(screen.getByAltText('家庭助手头像'));
   fireEvent.error(screen.getByAltText('王阿姨头像'));
   expect(screen.getByText('家')).toBeDefined();
   expect(screen.getByText('王')).toBeDefined();
+});
+
+test('saved messages use a compact accessible icon rather than a visible status line', () => {
+  render(<ChatScreen messages={[{id:'one',role:'user',text:'测试消息',delivery:'saved'}]}/>);
+  expect(screen.queryByText('已保存')).toBeNull();
+  expect(screen.getByRole('img',{name:'消息已保存'})).toBeDefined();
+});
+
+test('system coverage notice is collapsed but can be read without losing the answer', () => {
+  const warning='资料提示：部分历史资料未纳入本次分析，结论可能不完整；可缩小问题范围后再问。';
+  render(<ChatScreen messages={[{id:'one',role:'assistant',text:`正常回复。\n\n${warning}`,delivery:'saved',assistantState:'complete'}]}/>);
+  expect(screen.getByText('正常回复。')).toBeDefined();
+  expect(screen.queryByText(warning)).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'查看资料范围提示'}));
+  expect(screen.getByText(warning)).toBeDefined();
+});
+
+test('replying indicator follows activity and disappears when complete', () => {
+  const {rerender}=render(<ChatScreen messages={[]} activity="replying"/>);
+  expect(screen.getByRole('status').textContent).toContain('正在回复');
+  rerender(<ChatScreen messages={[]} activity="retrying"/>);
+  expect(screen.getByRole('status').textContent).toContain('正在重试');
+  rerender(<ChatScreen messages={[]}/>);
+  expect(screen.queryByRole('status')).toBeNull();
 });
 
 test('superseded reply remains available in a collapsed, inert bubble', () => {

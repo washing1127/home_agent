@@ -5,6 +5,7 @@ import { ApiClient } from '../api/http-client';
 import { createSseClient } from '../api/sse-client';
 import type { AttachmentModel, ChatMessage, ConnectionState } from '../features/chat/types';
 import { App, type PwaUiModel } from './App';
+import {activityForRunStatus,activityForSnapshot} from './reply-activity';
 import { createPwaState } from './state';
 import { cropAvatarImageBlob } from '../features/settings/AvatarEditor';
 import type { MemoryView } from '../api/schemas';
@@ -97,6 +98,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   const [attachments, setAttachments] = useState<readonly AttachmentModel[]>([]);
   const [sessionInvalid, setSessionInvalid] = useState(false);
   const [actionError, setActionError] = useState<string>();
+  const [assistantActivity,setAssistantActivity]=useState<PwaUiModel['assistantActivity']>();
   const [uiPreferences, setUiPreferences] = useState<UiPreferencesView>(defaultUiPreferences);
   const [memoryEditor,setMemoryEditor]=useState<MemoryView>();
   const [identityEpoch,setIdentityEpoch]=useState(0);
@@ -105,6 +107,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   const reachable = useRef(navigator.onLine);
   const loadGeneration = useRef(0);
   const sessionGeneration=useRef(0);
+  const processingVersion=useRef<string | undefined>(undefined);
   const audioByMessage = useRef(new Map<string, HTMLAudioElement>());
   const ttsKeys = useRef(new Map<string, string>());
   const setTts = useCallback((messageId: string, status: NonNullable<ChatMessage['tts']>['status']) => setMessages(current => current.map(message => message.id === messageId ? { ...message, tts: { status } } : message)), []);
@@ -114,6 +117,12 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
     runtimeClient.setCsrfToken(active.csrfToken);
     const [page, state, preferences] = await Promise.allSettled([runtimeClient.getMessages({ limit: 100 }), runtimeClient.getCurrentState(), runtimeClient.getUiPreferences()]);
     if (generation !== loadGeneration.current) return false;
+    if(state.status==='fulfilled'){
+      const version=state.value.conversation.processingVersion;
+      if(processingVersion.current!==undefined&&BigInt(version)<BigInt(processingVersion.current))return false;
+      processingVersion.current=version;
+    }
+    setAssistantActivity(state.status==='fulfilled'?activityForSnapshot(state.value.activeRuns,state.value.conversation.processingVersion):undefined);
     if (state.status === 'fulfilled') pwaState.current.applySnapshot(state.value);
     if (preferences.status === 'fulfilled') setUiPreferences(preferences.value);
     if (page.status === 'fulfilled') {
@@ -167,13 +176,19 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
     return startReconnectPolling(()=>load(session),10_000);
   },[load,session]);
 
-  const model: PwaUiModel = useMemo(() => ({ session: session ? { kind: 'active', memberName: session.memberName, connection } : sessionInvalid ? { kind: 'invalid' } : { kind: 'invite' }, messages, attachments, todos: [], uiPreferences, ...(memoryEditor?{memoryEditor}:{}), ...(actionError ? { actionError } : {}) }), [actionError, attachments, connection, memoryEditor, messages, session, sessionInvalid, uiPreferences]);
+  const model: PwaUiModel = useMemo(() => ({ session: session ? { kind: 'active', memberName: session.memberName, connection } : sessionInvalid ? { kind: 'invalid' } : { kind: 'invite' }, messages, attachments, todos: [], uiPreferences, ...(assistantActivity?{assistantActivity}:{}), ...(memoryEditor?{memoryEditor}:{}), ...(actionError ? { actionError } : {}) }), [actionError, assistantActivity, attachments, connection, memoryEditor, messages, session, sessionInvalid, uiPreferences]);
   return <App key={identityEpoch} model={model} actions={{
-    onLogin: async (username,password) => {const generation=++sessionGeneration.current;setActionError(undefined);setMemoryEditor(undefined);setUiPreferences(defaultUiPreferences());try{const active=await runtimeClient.login(username,password);if(generation!==sessionGeneration.current)return;runtimeClient.setCsrfToken(active.csrfToken);setSessionInvalid(false);setSession(active);setIdentityEpoch(current=>current+1);await load(active);}catch{if(generation===sessionGeneration.current)setActionError('用户名或密码错误。');}},
-    onLogout:async()=>{sessionGeneration.current+=1;loadGeneration.current+=1;localStorage.removeItem('home-health:last-event-id');pwaState.current=createPwaState();for(const audio of audioByMessage.current.values())audio.pause();audioByMessage.current.clear();ttsKeys.current.clear();setSession(undefined);setSessionInvalid(false);setMessages([]);setAttachments([]);setMemoryEditor(undefined);setUiPreferences(defaultUiPreferences());setActionError(undefined);setIdentityEpoch(current=>current+1);await runtimeClient.logout().catch(()=>undefined);},
+    onLogin: async (username,password) => {const generation=++sessionGeneration.current;loadGeneration.current+=1;processingVersion.current=undefined;setAssistantActivity(undefined);setActionError(undefined);setMemoryEditor(undefined);setUiPreferences(defaultUiPreferences());try{const active=await runtimeClient.login(username,password);if(generation!==sessionGeneration.current)return;runtimeClient.setCsrfToken(active.csrfToken);setSessionInvalid(false);setSession(active);setIdentityEpoch(current=>current+1);await load(active);}catch{if(generation===sessionGeneration.current)setActionError('用户名或密码错误。');}},
+    onLogout:async()=>{sessionGeneration.current+=1;loadGeneration.current+=1;processingVersion.current=undefined;localStorage.removeItem('home-health:last-event-id');pwaState.current=createPwaState();for(const audio of audioByMessage.current.values())audio.pause();audioByMessage.current.clear();ttsKeys.current.clear();setSession(undefined);setSessionInvalid(false);setMessages([]);setAttachments([]);setMemoryEditor(undefined);setUiPreferences(defaultUiPreferences());setActionError(undefined);setAssistantActivity(undefined);setIdentityEpoch(current=>current+1);await runtimeClient.logout().catch(()=>undefined);},
     onSend: async (text,clientMessageKey) => {
+      const identity=sessionGeneration.current;
       const attachmentIds = attachments.flatMap(item => item.state === 'stored' && item.serverId ? [item.serverId] : []);
       const result = await runtimeClient.submitMessage({ schemaVersion: 1, clientMessageKey: clientMessageKey??crypto.randomUUID(), ...(text ? { text } : {}), ...(attachmentIds.length ? { attachmentIds } : {}) });
+      if(identity!==sessionGeneration.current)return false;
+      if(processingVersion.current===undefined||BigInt(result.run.processingVersion)>BigInt(processingVersion.current)){
+        processingVersion.current=result.run.processingVersion;
+        setAssistantActivity(activityForRunStatus(result.run.status));
+      }
       setAttachments([]);
       setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, { id: result.message.id, role: 'user', text: result.message.originalText ?? '附件消息', delivery: 'saved' }]);
       return true;

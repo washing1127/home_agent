@@ -12,5 +12,5 @@ test('offline input is retained and clearly marked as unsent', async ({ page, co
   await page.getByRole('button', { name: '发送' }).click();
 
   await expect(page.getByText('这条消息尚未保存，请恢复网络后重试。')).toBeVisible();
-  await expect(page.getByLabel('消息')).toHaveValue('网络恢复后再发送');
+  await expect(page.getByRole('textbox',{name:'消息',exact:true})).toHaveValue('网络恢复后再发送');
 });
