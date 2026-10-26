@@ -53,6 +53,7 @@ export interface AgentRunStore {
   services(run: RunIdentity): ServiceDependencies;
 }
 export type ModelTurnRequest = {
+  identity?: { operatorMemberRef: string };
   protocol: 'home-health-agent/model-turn/v1';
   purpose: 'decide_next_step' | 'compose_final_response';
   messages: { role: 'user' | 'assistant'; text: string; evidenceRef: string; trust: 'untrusted_data' }[];

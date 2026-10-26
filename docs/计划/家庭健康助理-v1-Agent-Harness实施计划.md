@@ -66,11 +66,11 @@
 - Consumes: Task 1 的 `HarnessProfile`。
 - Produces: `assembleHarnessTurn(profile, phase, trustedContext)`，返回两条模型消息及段落预算报告；CLI `harness validate <path>`、`harness preview <path> --fixture <name>`。
 
-- [ ] **Step 1: Write failing tests.** 用虚构身份、当前消息、历史、确认与回执断言顺序、预算、裁剪报告及必需段溢出时拒绝；预览不得调用 Provider 或数据库。
-- [ ] **Step 2: Verify RED.** Run `pnpm exec vitest run packages/application/test/harness-context.test.ts apps/server/test/harness-cli.test.ts`; Expected: 新接口不存在或断言失败。
-- [ ] **Step 3: Implement.** 按 UTF-8 有界估算和实际请求大小双重检查预算；仅裁剪可选段，完整输出虚构预览。
-- [ ] **Step 4: Verify GREEN.** Run 同 Step 2；Expected: PASS。
-- [ ] **Step 5: Commit.** `git add` 本任务文件并提交 `feat(agent): assemble and preview harness context`。
+- [x] **Step 1: Write failing tests.** 用虚构身份、当前消息、历史、确认与回执断言顺序、预算、裁剪报告及必需段溢出时拒绝；预览不得调用 Provider 或数据库。
+- [x] **Step 2: Verify RED.** Run `pnpm exec vitest run packages/application/test/harness-context.test.ts apps/server/test/harness-cli.test.ts`; Expected: 新接口不存在或断言失败。
+- [x] **Step 3: Implement.** 按 UTF-8 有界估算和实际请求大小双重检查预算；仅裁剪可选段，完整输出虚构预览。
+- [x] **Step 4: Verify GREEN.** Run 同 Step 2；Expected: PASS。
+- [x] **Step 5: Commit.** `git add` 本任务文件并提交 `feat(agent): assemble and preview harness context`。
 
 ### Task 3: 阶段工具策略
 

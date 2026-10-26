@@ -43,7 +43,9 @@ export class ContextAssembler {
     if (!run.progress.inputSnapshot) run.progress.inputSnapshot = structuredClone(input);
     if(!run.progress.retrievalContext||contextItems)await this.store.saveProgress(run,run.progress);
     const persistedContext=run.progress.retrievalContext;const coverage=run.progress.retrievalCoverage;
-    return { protocol: MODEL_TURN_PROTOCOL, purpose: 'decide_next_step', messages, members, pendingConfirmations, availableTools, availableActions, priorReceipts: structuredClone(run.receipts), previousRunReceipts: input.previousRunReceipts ?? [], toolResults: [], ...(persistedContext ? { retrievedContext: structuredClone(persistedContext) } : {}),...(coverage?{retrievalCoverage:structuredClone(coverage)}:{}) };
+    const operatorMemberRef = [...run.memberRefs].find(([, id]) => id === run.actor.operatorMemberId)?.[0];
+    if (!operatorMemberRef) throw new Error('HARNESS_OPERATOR_REFERENCE_MISSING');
+    return { protocol: MODEL_TURN_PROTOCOL, purpose: 'decide_next_step', identity: { operatorMemberRef }, messages, members, pendingConfirmations, availableTools, availableActions, priorReceipts: structuredClone(run.receipts), previousRunReceipts: input.previousRunReceipts ?? [], toolResults: [], ...(persistedContext ? { retrievedContext: structuredClone(persistedContext) } : {}),...(coverage?{retrievalCoverage:structuredClone(coverage)}:{}) };
   }
 }
 function toTemporary(value: unknown, run: TrustedRunContext): unknown {

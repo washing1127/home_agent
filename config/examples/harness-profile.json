@@ -16,6 +16,6 @@
       { "name": "toolResults", "maxTokens": 4096 }
     ]
   },
-  "tools": { "decision": ["nutrition.search", "web_page.fetch"], "maxCalls": 4 },
+  "tools": { "decision": [], "maxCalls": 4 },
   "limits": { "maxInputTokens": 32768, "maxTurns": 12 }
 }
