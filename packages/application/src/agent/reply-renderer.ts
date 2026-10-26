@@ -7,14 +7,21 @@ import type { ModelTurnRequest } from './types';
 
 /** Conservative wording check, not a semantic proof. Execution status always comes from the server. */
 export function mentionsOperationStatus(text: string): boolean {
-  const normalized = text.normalize('NFKC').toLowerCase().replace(/[\p{White_Space}\p{Cf}\p{P}\p{S}]/gu, '');
-  const actionable = normalized.replace(/(?:已有|既有|历史已有|已确认)(?:的)?[^。！？]{0,40}(?:记录|数据|历史)/gu, '');
-  const operation = /(记录|记下|登记|录入|保存|存入|设置|设定|提醒|闹钟|安排|更新|修改|删除|撤回|撤销|取消|确认|批准|完成|生效|暂停|恢复)/u;
-  const status = /(已|了|成功|失败|完成|生效|搞定|办好|妥当|安排好|设置好|记录好|登记好|done|saved|scheduled|updated)/u;
-  if (operation.test(actionable) && status.test(actionable)) return true;
-  const englishOperation = /(record|sav(?:e|ed|ing)|stor(?:e|ed|ing)|log(?:ged|ging)?|schedul|remind|alarm|set|updat|modif|delet|remov|cancel|confirm|approv|withdraw|complet|activat|paus|resum)/u;
-  const englishStatus = /(ihave|ive|wehave|weve|hasbeen|havebeen|isnow|already|success|fail|done|allset|completed|recorded|saved|stored|logged|scheduled|updated|modified|deleted|removed|cancelled|confirmed|approved|activated|paused|resumed)/u;
-  return englishOperation.test(normalized) && englishStatus.test(normalized);
+  // Completion must qualify the operation itself. Combining unrelated words across
+  // an answer (e.g. “吃了…根据记录…”) destroys valid explanations and follow-ups.
+  const operation = '(?:记录|记下|记住|登记|录入|保存|存入|设置|设定|安排|更新|修改|删除|撤回|撤销|取消|确认|批准|暂停|恢复)';
+  const qualifier = '(?:(?:为|帮|替)(?:你|您|大家)|成功|妥善|自动|全部|重新|完成了?)*';
+  const completed = new RegExp(`(?:已(?:经)?${qualifier}${operation}|${operation}(?:了|好了?|成功|失败|完成|完毕)|(?:提醒|闹钟)已(?:经)?生效)`, 'u');
+  return text.normalize('NFKC').toLowerCase().split(/[。！？!?；;，,\n]/u).some(clause => {
+    const chinese = clause.replace(/[\p{White_Space}\p{Cf}\p{P}\p{S}]/gu, '')
+      // Attributive completed operations refer to existing records, not this turn.
+      .replace(new RegExp(`已(?:经)?${operation}(?:了)?的`, 'gu'), '')
+      .replace(new RegExp(`(?:没有|尚未|并未|未曾|还未|未)${qualifier}${operation}(?:了|成功|完成|好)?`, 'gu'), '');
+    if (completed.test(chinese)) return true;
+    const english = clause.replace(/[\p{Cf}]/gu, '');
+    return /\b(?:i(?: have|'ve)?|we(?: have|'ve)?|has been|have been|is now)\s+(?:already\s+|successfully\s+)?(?:recorded|saved|stored|logged|scheduled|updated|modified|deleted|removed|cancelled|confirmed|approved|withdrawn|activated|paused|resumed)\b/u.test(english)
+      || /\b(?:record|reminder|alarm)\s+(?:is\s+)?(?:all set|saved|scheduled|updated|confirmed)\b/u.test(english);
+  });
 }
 
 function contradictsReceipts(text: string, receipts: readonly ExecutionReceipt[]): boolean {

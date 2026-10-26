@@ -49,3 +49,32 @@ test('a completed read-only query preserves its answer without write-status boil
   await new AgentRunCoordinator({store,harnessProfile:profile,model:{async invoke(){return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',message:{text:'查询完成，虚构天气为23度。',evidenceRefs:[],receiptRefs:[]}};}}}).execute(IDS.household,IDS.run);
   expect(store.responses[0]?.message.text).toBe('查询完成，虚构天气为23度。');
 });
+
+test.each([
+  '我是家庭健康助理，可以帮你记录饮食、查询历史。了解你的问题后，我会给出建议。',
+  '你中午吃了一碗面。根据这条饮食记录，只能粗略估算热量；份量和用油会影响结果。',
+  '根据你之前记录的午餐，估计约 500–800 千卡。你已经说明是一碗，但尚缺少重量。',
+  '之前已记录的睡眠是七小时；这次查询不会新增记录。',
+  '我没有保存新的健康记录；这一餐的热量仍需结合份量估算。',
+  '确认份量后可以提高估算准确度。你已经提供了食物名称。',
+  'I can help you record meals. You have already described the portion.',
+])('read-only explanations preserve their full answer: %s', async text => {
+  const store = new FakeAgentStore();
+  await new AgentRunCoordinator({ store, harnessProfile: defaultHarnessProfile(), model: { async invoke() {
+    return { protocol: 'home-health-agent/model-turn/v1', schemaVersion: 1, kind: 'final_response', message: { text, evidenceRefs: [], receiptRefs: [] } };
+  } } }).execute(IDS.household, IDS.run);
+  expect(store.responses[0]?.message.text).toBe(text);
+  expect(store.db.rows('health_events')).toHaveLength(0);
+});
+
+test.each([
+  '我已记录这次午餐。', '已经为你保存了新的体重。', '我帮你记下了。',
+  '记录已保存。', '体重修改成功。', 'I have saved your meal.',
+])('unreceipted completed write claims remain blocked: %s', async text => {
+  const store = new FakeAgentStore();
+  await new AgentRunCoordinator({ store, harnessProfile: defaultHarnessProfile(), model: { async invoke() {
+    return { protocol: 'home-health-agent/model-turn/v1', schemaVersion: 1, kind: 'final_response', message: { text, evidenceRefs: [], receiptRefs: [] } };
+  } } }).execute(IDS.household, IDS.run);
+  expect(store.responses[0]?.message.text).toBe('本轮没有保存或修改健康记录。');
+  expect(store.db.rows('health_events')).toHaveLength(0);
+});
