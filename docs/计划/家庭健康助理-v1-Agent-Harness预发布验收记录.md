@@ -47,8 +47,8 @@ PostgreSQL 容器未重建，仍为原启动实例；数据库、附件持久目
 
 新代码可读取旧 Run；旧代码严格 Schema 不能读取新增 Harness 字段。新版本处理 Run 前可回到旧镜像；处理后应采用同代镜像/配置回退或前向修复，不能直接让旧 Worker 消费新格式进度。配置回退操作以操作指南为准，不删除任何业务记录。
 
-## 5. 后续内网直连配置（待管理员启用入口）
+## 5. 后续内网直连配置（已启用并验证）
 
 用户随后授权免 SSH 转发的内网访问。现有登录 Cookie 固定使用 `Secure`，非 localhost 的 HTTP IP 入口不能维持浏览器登录，因此采用 Tailscale Serve 内网 HTTPS。应用已追加精确 HTTPS 来源，旧配置保存为受控目录中的 `application.before-tailnet-20261026.json`；Web 重启健康，使用新来源的虚构错误凭据请求返回 401，确认未被来源检查拒绝。
 
-应用仍监听服务器 `127.0.0.1:3000`。Tailscale Serve 启用请求被宿主机管理员权限拒绝，SSH 账号不能免密 sudo，故尚未启用 HTTPS 入口，也未宣称 Mac 端直连验证通过。待用户执行管理员命令后继续验证。未启用公网 Funnel。
+应用仍监听服务器 `127.0.0.1:3000`。首次启用请求因 SSH 账号不能免密 sudo 被拒绝；用户随后通过 SSH 在服务器执行管理员命令，Tailscale Serve 已后台启用，状态明确为 tailnet only。Mac 绕过本机 HTTP 代理直接请求 HTTPS，证书校验通过，健康接口返回 `status=ok`，页面 HTTP 200。Web 容器健康。访问地址为 `https://home-server.tail83c76d.ts.net/`，设备需保持 Tailscale 在线，无需维持 SSH 转发。未启用公网 Funnel。
