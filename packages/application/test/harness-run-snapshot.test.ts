@@ -37,11 +37,11 @@ test('a configured sixteen-turn budget is honored rather than silently capped at
   expect(calls).toBe(16);
 });
 
-test('query reply explicitly reports omitted context instead of silently claiming full analysis', async () => {
+test('optional context trimming does not append a generic warning to an answer', async () => {
   const store=new FakeAgentStore(),profile=defaultHarnessProfile();
   const model:ModelEngine={async invoke(run){run.harnessCoverage=[{name:'retrievedContext',originalCount:2,retainedCount:1,estimatedTokens:200,reason:'section_budget'}];return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',message:{text:'虚构查询回复。',evidenceRefs:[],receiptRefs:[]}};}};
   await new AgentRunCoordinator({store,model,harnessProfile:profile}).execute(IDS.household,IDS.run);
-  expect(store.responses[0]?.message.text).toContain('部分历史资料未纳入');
+  expect(store.responses[0]?.message.text).toBe('虚构查询回复。');
 });
 
 test('a completed read-only query preserves its answer without write-status boilerplate', async () => {
@@ -91,4 +91,14 @@ test.each([
   } } }).execute(IDS.household, IDS.run);
   expect(store.responses[0]?.message.text).toBe('本轮没有保存或修改健康记录。');
   expect(store.db.rows('health_events')).toHaveLength(0);
+});
+
+test('an evidence-specific limitation remains visible without a generic suffix', async () => {
+  const store=new FakeAgentStore();
+  const text='目前提供的记录缺少午餐份量，因此只能给出较宽的热量估算范围；补充大致重量后可以缩小范围。';
+  await new AgentRunCoordinator({store,harnessProfile:defaultHarnessProfile(),model:{async invoke(run){
+    run.harnessCoverage=[{name:'recentMessages',originalCount:3,retainedCount:1,estimatedTokens:200,reason:'section_budget'}];
+    return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',message:{text,evidenceRefs:[],receiptRefs:[]}};
+  }}}).execute(IDS.household,IDS.run);
+  expect(store.responses[0]?.message.text).toBe(text);
 });

@@ -1,3 +1,4 @@
+import { fixedHarnessInstructions } from '../src/agent/prompt-assembler';
 import { expect, test } from 'vitest';
 import example from '../../../config/examples/harness-profile.json';
 import { parseHarnessProfile } from '../src/agent/harness-profile';
@@ -56,4 +57,13 @@ test('mandatory message, receipts and pending confirmations cannot be silently d
   expect(() => assemble(profile, 'decision', value)).toThrowError(expect.objectContaining({ code: 'HARNESS_REQUIRED_CONTEXT_TOO_LARGE' }));
   const pending = request(); pending.pendingConfirmations = [{ confirmationRef: 'confirmation-1', action: 'health_event.record', status: 'not_effective', payload: { text: '待确认'.repeat(3000) } }];
   expect(() => assemble(profile, 'finalResponse', pending)).toThrowError(expect.objectContaining({ code: 'HARNESS_REQUIRED_CONTEXT_TOO_LARGE' }));
+});
+
+test('both model phases distinguish context trimming from relevant evidence gaps', () => {
+  for(const phase of ['decision','finalResponse'] as const){
+    const prompt=fixedHarnessInstructions(phase);
+    expect(prompt).toContain('裁剪标记本身不代表当前回答缺少关键依据');
+    expect(prompt).toContain('具体说明缺少什么、影响什么');
+    expect(prompt).toContain('不得猜测被省略内容');
+  }
 });

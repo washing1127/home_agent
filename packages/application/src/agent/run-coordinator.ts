@@ -141,10 +141,7 @@ export class AgentRunCoordinator {
               : renderReply(output.message.text, fallback?.message.text, request.toolResults, run.receipts);
             if (profile && !run.receipts.length) {
               rendered = renderReadOnlyReply(output.message.text);
-              if (run.harnessCoverage?.some(section => section.originalCount > section.retainedCount)) {
-                const warning = '\n\n资料提示：部分历史资料未纳入本次分析，结论可能不完整；可缩小问题范围后再问。';
-                rendered = (rendered.length > 15_800 ? `（正文节选）${rendered.slice(0, 15_800)}` : rendered) + warning;
-              }
+
             }
             output = { ...output, message: { ...output.message, text: rendered } };
             if (fallback && rendered === fallback.message.text) run.progress = progress = { ...progress, fallback_template_used: true, fallback_template_version: 1 };
