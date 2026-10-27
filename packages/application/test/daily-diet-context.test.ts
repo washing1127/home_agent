@@ -131,3 +131,13 @@ test('explicitly unknown original dates override an extracted bare daypart',asyn
   expect(resolveDietScopeDate(record('x',{occurredAt:null,originalTimeExpression:'午餐',sourceMessageCreatedAt:'2026-10-26T16:01:00Z',sourceMessageText:text}))).toBeNull();
  }
 });
+
+test('compact receipt replacement requires every current event and member to remain represented',async()=>{
+ const {buildDailyDietContext}=await moduleUnderTest();
+ expect(buildDailyDietContext(request,[record('current')],[]).currentEntriesComplete).toBe(true);
+ expect(buildDailyDietContext(request,[],[]).currentEntriesComplete).toBe(false);
+ expect(buildDailyDietContext({...request,currentEventIds:['current','missing']},[record('current')],[]).currentEntriesComplete).toBe(false);
+ expect(buildDailyDietContext(request,[record('current',{memberCount:2})],[]).currentEntriesComplete).toBe(false);
+ const rows=[record('current'),record('second',{memberId:'bob'})];
+ expect(buildDailyDietContext({...request,currentEventIds:['current','second']},rows,[],{maxGroups:1}).currentEntriesComplete).toBe(false);
+});

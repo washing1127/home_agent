@@ -40,6 +40,7 @@ export const FinalResponseOutputSchema = StrictObject({
   kind: Type.Literal('final_response'),
   schemaVersion: Type.Literal(MODEL_TURN_SCHEMA_VERSION),
   nutritionEstimates: Type.Optional(NutritionEstimatesSchema),
+  nutritionAdvice: Type.Optional(Type.String({maxLength:600})),
   message: StrictObject({
     text: Type.String({ minLength: 1, maxLength: MAX_TEXT_LENGTH }),
     evidenceRefs: Type.Array(SafeIdentifierSchema, { maxItems: MAX_ARRAY_ITEMS, uniqueItems: true }),

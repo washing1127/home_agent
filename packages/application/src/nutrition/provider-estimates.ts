@@ -1,3 +1,4 @@
+import {hasUnresolvedIntake} from './intake-qualifiers';
 import {Type,type Static} from '@sinclair/typebox';
 import {StrictObject,parseOrThrow,type JsonValue} from '../../../contracts/src/common';
 import {NutritionEstimateSchema,type NutritionEstimate} from '../../../contracts/src/nutrition';
@@ -24,15 +25,15 @@ function portion(value:JsonValue|undefined,unit?:JsonValue):{amount:number;unit:
 }
 /** Only food and reported portion fields cross the public food-database boundary. */
 export function foodPortions(details:JsonValue):FoodPortion[]{
- const root=object(details);if(!root)return[];
+ const root=object(details);if(!root||hasUnresolvedIntake(root))return[];
  const source=root.foods??root.food??root;
  const items=Array.isArray(source)?source:[typeof source==='string'?{...root,name:source}:source];
  if(!items.length||items.length>16)return[];
  const result:FoodPortion[]=[];
  for(const raw of items){
-  const item=object(raw);if(!item)return[];
+  const item=object(raw);if(!item||hasUnresolvedIntake(item))return[];
   const name=item.name??item.foodName??item.food_name??item.food;
-  const amount=portion(item.amount??item.quantity??item.portion??item.serving??item.value,item.unit);
+  const amount=portion(item.amount??item.quantity??item.portion??item.serving??item.servings??item.value,item.unit);
   if(typeof name!=='string'||!name.trim()||name.trim().length>30||!amount)return[];
   result.push({foodName:name.trim(),...amount});
  }

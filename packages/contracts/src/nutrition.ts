@@ -14,6 +14,7 @@ export const NutritionEstimatesSchema=Type.Array(NutritionEstimateSchema,{maxIte
 export type NutritionEstimate=Static<typeof NutritionEstimateSchema>;
 
 export const NutritionContextSchema=StrictObject({
+ currentEntriesComplete:Type.Optional(Type.Boolean()),
  groups:Type.Array(StrictObject({
   memberRef:SafeIdentifierSchema,date:Type.Union([Type.String({pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'}),Type.Null()]),
   timezone:Type.String({minLength:1,maxLength:128}),complete:Type.Boolean(),

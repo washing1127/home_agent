@@ -1,7 +1,8 @@
 import type {DailyDietContext} from '../health-insights/daily-diet-context';
 import {parseOrThrow} from '../../../contracts/src/common';
 import {NutritionContextSchema,NutritionEstimatesSchema,type NutritionEstimate} from '../../../contracts/src/nutrition';
-import {renderNutritionReply} from '../nutrition/reply';
+import {renderNutritionReplyResult} from '../nutrition/reply';
+import {renderNutritionAdvice} from '../nutrition/advice';
 import { SafeError } from '../../../contracts/src/errors';
 import type { RunStatus } from './types';
 
@@ -143,9 +144,20 @@ export class AgentRunCoordinator {
       const complete = async (response: FinalResponse): Promise<{ status: RunStatus }> => {
         await loadNutrition();
         if(nutritionExpected){
-          const nutrition=renderNutritionReply(request.nutritionContext,response.nutritionEstimates,request.members,{providerEstimates:request.providerNutritionEstimates??[]});
-          const room=16_000-response.message.text.length-2;
-          response={...response,message:{...response.message,text:response.message.text+(room>=nutrition.length?'\n\n'+nutrition:room>=25?'\n\n营养摘要过长，暂不可用。':'')}};
+          const nutrition=renderNutritionReplyResult(request.nutritionContext,response.nutritionEstimates,request.members,{providerEstimates:request.providerNutritionEstimates??[],...(request.identity?{operatorMemberRef:request.identity.operatorMemberRef}:{}),now:this.dependencies.now?.()??new Date()});
+          const covered=request.nutritionContext?.currentEntriesComplete===true&&nutrition.includesAllCurrentRecords;
+          const otherReceipts=covered?run.receipts.filter(receipt=>{
+            const proposal=(progress.proposals??[]).find(item=>item.proposalKey===receipt.proposalKey&&item.action===receipt.action);
+            const diet=proposal?.action==='health_event.record'?proposal.payload.eventKind==='diet'&&proposal.payload.eventState==='occurred':proposal?.action==='health_event.composite_record'&&proposal.payload.commonEvent.eventKind==='diet';
+            return !(receipt.status==='succeeded'&&diet);
+          }):run.receipts;
+          const other=covered?(otherReceipts.length?groundFinalReply('',otherReceipts,progress.proposals??[],request.members,request.pendingConfirmations):''):response.message.text;
+          let text=[...(covered?[nutrition.text,other]:[other,nutrition.text])].filter(Boolean).join('\n\n');
+          // Preserve every operation outcome if a large nutrition block would crowd it out.
+          if(text.length>16_000){const room=16_000-response.message.text.length-2;text=response.message.text+(room>=nutrition.text.length?'\n\n'+nutrition.text:room>=25?'\n\n营养摘要过长，暂不可用。':'');}
+          const advice=request.nutritionContext?.groups.length?renderNutritionAdvice(response.nutritionAdvice):'';
+          if(advice&&text.length+advice.length+2<=16_000)text+='\n\n'+advice;
+          response={...response,message:{...response.message,text}};
         }
         const output = validateFinalReply(response, run);
         await assertCurrent();

@@ -32,3 +32,12 @@ test('food portion parsing rejects ambiguous units instead of inventing a weight
  expect(foodPortions({food:'米饭',amount:'一些'})).toEqual([]);
  expect(foodPortions({food:'米饭',amount:100})).toEqual([]);
 });
+
+test('unresolved actual-intake qualifiers cannot use the whole serving as the consumed amount',()=>{
+ expect(foodPortions({food:'包子',amount:3,unit:'个',consumedFraction:0.5})).toEqual([]);
+ expect(foodPortions({foods:[{name:'包子',amount:3,unit:'个',actualIntake:'半个'}]})).toEqual([]);
+});
+
+test('nested and Chinese actual intake qualifiers remain unresolved',()=>{
+ for(const value of [{food:'包子',amount:{value:3,unit:'个',consumedFraction:0.5}},{food:'包子',amount:3,unit:'个',实际摄入:'一半'}]){expect(foodPortions(value)).toEqual([]);}
+});

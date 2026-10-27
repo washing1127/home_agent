@@ -4,7 +4,7 @@ import { fingerprint } from '../ports/context';
 export type DailyDietContextInput = { householdId: string; currentEventIds: readonly string[]; memberRefs: Readonly<Record<string, string>> };
 export type DailyDietItem = { eventRef: string; isCurrent: boolean; details: JsonValue; intakeStatus: 'reported' | 'unknown' };
 export type DailyDietGroup = { memberRef: string; date: string | null; timezone: string; complete: boolean; items: DailyDietItem[]; coverageNotes: string[] };
-export type DailyDietContext = { groups: DailyDietGroup[]; coverageNotes: string[] };
+export type DailyDietContext = { currentEntriesComplete?:boolean; groups: DailyDietGroup[]; coverageNotes: string[] };
 /** A persisted event projected once per related member, without assigning shared food to that member. */
 export type DailyDietRecord = {
   eventId: string; householdId: string; memberId: string; memberCount: number;
@@ -120,5 +120,8 @@ export function buildDailyDietContext(input: DailyDietContextInput, currentRows:
     }
     result.groups.push(group);
   }
+  const visible=new Set(result.groups.flatMap(group=>group.items.filter(item=>item.isCurrent&&item.details!==null).map(item=>item.eventRef)));
+  result.currentEntriesComplete=current.length>0&&[...currentIds].every(id=>current.some(row=>row.eventId===id))&&current.every(row=>
+    current.filter(item=>item.eventId===row.eventId).length===row.memberCount&&visible.has(`diet-${fingerprint({eventId:row.eventId,memberId:row.memberId,version:row.currentVersion,personalVersion:row.personalVersion??null}).slice(0,24)}`));
   return result;
 }

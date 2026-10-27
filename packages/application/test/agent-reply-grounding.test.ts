@@ -75,7 +75,26 @@ test('successful meal includes validated nutrition and server-calculated daily t
   return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',nutritionEstimates:context.groups[0]!.items.map(item=>({eventRef:item.eventRef,energyKcal:300,proteinGrams:10,carbohydrateGrams:40,fatGrams:10,assumptions:'虚构标准份量'})),message:{text:'已记录。',evidenceRefs:[],receiptRefs:request.priorReceipts.map(item=>item.receiptRef)}};
  }}});
  expect(await agent.execute(IDS.household,IDS.run)).toMatchObject({status:'completed'});
- expect(store.responses[0]?.message.text).toContain('本次饮食：热量约 300 千卡');
- expect(store.responses[0]?.message.text).toContain('当天已记录饮食累计：热量约 600 千卡');
+ expect(store.responses[0]?.message.text).toContain('热量约300千卡');
+ expect(store.responses[0]?.message.text).toMatch(/(?:今日|2026-10-27)累计热量约600千卡/);
  expect(store.db.rows('health_events')).toHaveLength(1);
+});
+
+test.each([true,false])('compact meals preserve other action statuses and optional advice, coverage=%s',async(currentEntriesComplete)=>{
+ const store=new FakeAgentStore();
+ const context={currentEntriesComplete,coverageNotes:[],groups:[{memberRef:'member-2',date:'2026-10-27',timezone:'Asia/Shanghai',complete:true,coverageNotes:[],items:[{eventRef:'diet-new',isCurrent:true,details:{meal:'早餐',foods:[{name:'虚构包子',amount:3,unit:'个'},{name:'虚构粥',amount:1,unit:'碗'}]},intakeStatus:'reported' as const}]}]};
+ Object.assign(store,{dailyDietContext:async()=>context});
+ const agent=new AgentRunCoordinator({store,now:()=>new Date('2026-10-27T02:00:00Z'),harnessProfile:defaultHarnessProfile(),model:{async invoke(_run,request){
+  if(request.purpose==='decide_next_step'){
+   const diet={...meal(),sourceRefs:[request.messages[0]!.evidenceRef],payload:{...meal().payload,relatedMemberRefs:[request.members[1]!.memberRef]}};
+   return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'action_proposals',proposals:[diet,{...diet,proposalKey:'sleep',payload:{...diet.payload,eventKind:'sleep',details:{duration:8}}},{...diet,proposalKey:'medical',payload:{...diet.payload,eventKind:'medical',details:{diagnosis:'虚构待核实'}}}]};
+  }
+  return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',nutritionEstimates:[{eventRef:'diet-new',energyKcal:600,proteinGrams:18,carbohydrateGrams:95,fatGrams:12,assumptions:'虚构份量'}],nutritionAdvice:'如果这餐蔬菜较少，下一餐可以搭配一些蔬菜。',message:{text:'记录成功，今日累计9999千卡。',evidenceRefs:[],receiptRefs:request.priorReceipts.map(item=>item.receiptRef)}};
+ }}});
+ expect(await agent.execute(IDS.household,IDS.run)).toMatchObject({status:'completed_needs_confirmation'});
+ const text=store.responses[0]!.message.text;
+ expect(text).toContain('今日累计热量约600千卡');expect(text).toContain('虚构包子3个，虚构粥1碗');
+ expect(text).toContain('睡眠');expect(text).toContain('等待确认，尚未生效');
+ expect(text).toContain('\n\n如果这餐蔬菜较少');expect(text).not.toContain('9999');
+ if(currentEntriesComplete)expect(text).not.toContain('食物：');else expect(text).toContain('食物：');
 });
