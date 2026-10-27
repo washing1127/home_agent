@@ -163,7 +163,7 @@ test('DeepSeek model exposes generic JSON invocation for routed summaries', asyn
 
 test('DeepSeek model rejects JSON that does not match the versioned ModelTurn protocol', async () => {
   const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: async () => response({ choices: [{ message: { content: '{}' } }] }) });
-  await expect(provider.decideNextStep({ operation: 'decide_next_step', input: '{}' }, attempt())).resolves.toMatchObject({ ok: false, error: { category: 'invalid_response', retryable: false, switchProviderAllowed: false } });
+  await expect(provider.decideNextStep({ operation: 'decide_next_step', input: '{}' }, attempt())).resolves.toMatchObject({ ok: false, error: { category: 'invalid_response', retryable: true, switchProviderAllowed: false } });
 });
 
 test('DeepSeek maps retryable and terminal HTTP errors without leaking supplier response bodies', async () => {
@@ -284,4 +284,12 @@ test('production media tools inspect, transcode Android audio and render individ
   const page = await tools.preparePdfPage(file(new Uint8Array([1]), 'application/pdf'), 2); expect(page).toMatchObject({ mediaType: 'image/png', sizeBytes: 4 });
   expect(calls.find(value => value.executable === 'ffmpeg')?.args).toEqual(expect.arrayContaining(['-ss', '0.500', '-to', '1.500', '-c:a', 'pcm_s16le']));
   expect(calls.find(value => value.executable === 'pdftoppm')?.args).toEqual(expect.arrayContaining(['-f', '2', '-l', '2', '-singlefile', '-png']));
+});
+
+test.each(['{broken', '{"kind":"final_response"}'])('malformed model output is retryable without accepting partial facts: %s', async content => {
+  const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: async () => response({choices:[{message:{content}}]}) });
+  const result = await provider.decideNextStep({operation:'decide_next_step',input:'{}'},attempt());
+  expect(result).toMatchObject({ok:false,error:{code:'provider_invalid_json',retryable:true,switchProviderAllowed:false}});
+  expect(result).not.toHaveProperty('value');
+  expect(JSON.stringify(result)).not.toContain(content);
 });

@@ -1,3 +1,6 @@
+import {parseOrThrow} from '../../../contracts/src/common';
+import {NutritionContextSchema} from '../../../contracts/src/nutrition';
+import {renderNutritionReply} from '../nutrition/reply';
 import { SafeError } from '../../../contracts/src/errors';
 import type { RunStatus } from './types';
 
@@ -108,7 +111,25 @@ export class AgentRunCoordinator {
       if (run.status === 'executing_tools') await transition('calling_model');
       if (run.receipts.length && run.status !== 'composing_response') await transition('composing_response');
       const maxTurns = Math.min(this.dependencies.maxTurns ?? profile?.limits.maxTurns ?? 12, profile?.limits.maxTurns ?? 16);
+      let nutritionLoaded=false,nutritionExpected=false;
+      const loadNutrition=async()=>{
+        if(nutritionLoaded)return;
+        nutritionLoaded=true;
+        const successful=run.receipts.filter(receipt=>receipt.status==='succeeded');
+        nutritionExpected=(progress.proposals??[]).some(proposal=>successful.some(receipt=>receipt.proposalKey===proposal.proposalKey)&&((proposal.action==='health_event.record'&&proposal.payload.eventKind==='diet'&&proposal.payload.eventState==='occurred')||(proposal.action==='health_event.composite_record'&&proposal.payload.commonEvent.eventKind==='diet')));
+        const ids=successful.flatMap(receipt=>{const ref=receipt.result?.objectRef;const id=ref?run.targetRefs.get(ref):undefined;return id?[id]:[];});
+        if(ids.length&&store.dailyDietContext){
+          try{request.nutritionContext=parseOrThrow(NutritionContextSchema,await store.dailyDietContext(run,[...new Set(ids)]));run.progress=progress={...progress,nutritionContext:request.nutritionContext};await store.saveProgress(run,progress);nutritionExpected ||= request.nutritionContext.groups.length>0;}catch{ /* Nutrition cannot undo committed facts. */ }
+          await assertCurrent();
+        }
+      };
       const complete = async (response: FinalResponse): Promise<{ status: RunStatus }> => {
+        await loadNutrition();
+        if(nutritionExpected){
+          const nutrition=renderNutritionReply(request.nutritionContext,response.nutritionEstimates,request.members);
+          const room=16_000-response.message.text.length-2;
+          response={...response,message:{...response.message,text:response.message.text+(room>=nutrition.length?'\n\n'+nutrition:room>=25?'\n\n营养摘要过长，暂不可用。':'')}};
+        }
         const output = validateFinalReply(response, run);
         await assertCurrent();
         const status = (profile || !progress.fallback_template_used) && run.receipts.some(receipt => receipt.status === 'needs_confirmation') ? 'completed_needs_confirmation' : 'completed';
@@ -118,6 +139,7 @@ export class AgentRunCoordinator {
       for (let turn = (profile ? run.progress.harnessModelTurns ?? 0 : 0) + 1; turn <= maxTurns; turn++) {
         await assertCurrent();
         const composing = run.status === 'composing_response';
+        if(composing)await loadNutrition();
         request = { ...request, purpose: composing ? 'compose_final_response' : 'decide_next_step', priorReceipts: structuredClone(run.receipts), ...(composing ? { availableTools: [], availableActions: [] } : {}) };
         if (profile) {
           request.availableTools = allowedToolsForPhase(profile, composing ? 'finalResponse' : 'decision', request.availableTools);

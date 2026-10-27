@@ -1,3 +1,5 @@
+import {readDailyDietContext} from './daily-diet-context-reader';
+import {NutritionContextSchema} from '../../../contracts/src/nutrition';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import { createHash } from 'node:crypto';
 import { v7 } from 'uuid';
@@ -46,7 +48,7 @@ const RetrievalCoverageSchema = StrictObject({
   includedCount: Type.Integer({ minimum: 0 }),
 });
 const DailyReminderSchema = StrictObject({ instanceId: UUIDSchema, reminderId: UUIDSchema, content: Type.String({ minLength: 1, maxLength: 2_000 }), scheduledAt: Type.String({ maxLength: 64 }), status: Type.Union([Type.Literal('due'), Type.Literal('overdue'), Type.Literal('upcoming')]) });
-const ProgressSchema = StrictObject({ harness: Type.Optional(HarnessSnapshotSchema), harnessModelTurns: Type.Optional(Type.Integer({ minimum: 0, maximum: 16 })), harnessToolRequests: Type.Optional(Type.Integer({ minimum: 0, maximum: 8 })), modelCallId: Type.Optional(UUIDSchema), toolAttempts: Type.Optional(Type.Integer({ minimum: 0 })), inputSnapshot: Type.Optional(JsonValueRef), dailyReminders: Type.Optional(Type.Array(DailyReminderSchema, { maxItems: 32 })), objectBindings: Type.Optional(BindingsSchema), confirmationBindings: Type.Optional(BindingsSchema),toolEvidenceBindings:Type.Optional(BindingsSchema), retrievalContext: Type.Optional(Type.Array(RetrievedContextItemSchema, { maxItems: 128 })), retrievalTargetBindings: Type.Optional(BindingsSchema), retrievalEvidenceBindings: Type.Optional(BindingsSchema), retrievalCoverage: Type.Optional(RetrievalCoverageSchema), finalResponse: Type.Optional(JsonValueRef), attemptErrors: Type.Optional(Type.Array(StrictObject({ code: Type.String(), at: Type.String() }), { maxItems: 32 })), receipts: Type.Array(ExecutionReceiptSchema, { maxItems: 128 }), proposals: Type.Optional(Type.Array(ActionProposalSchema, { maxItems: 128 })), fallback_template_used: Type.Optional(Type.Boolean()), fallback_template_version: Type.Optional(Type.Integer()), final_model_error: Type.Optional(Type.String({ maxLength: 128 })) });
+const ProgressSchema = StrictObject({ nutritionContext: Type.Optional(NutritionContextSchema), harness: Type.Optional(HarnessSnapshotSchema), harnessModelTurns: Type.Optional(Type.Integer({ minimum: 0, maximum: 16 })), harnessToolRequests: Type.Optional(Type.Integer({ minimum: 0, maximum: 8 })), modelCallId: Type.Optional(UUIDSchema), toolAttempts: Type.Optional(Type.Integer({ minimum: 0 })), inputSnapshot: Type.Optional(JsonValueRef), dailyReminders: Type.Optional(Type.Array(DailyReminderSchema, { maxItems: 32 })), objectBindings: Type.Optional(BindingsSchema), confirmationBindings: Type.Optional(BindingsSchema),toolEvidenceBindings:Type.Optional(BindingsSchema), retrievalContext: Type.Optional(Type.Array(RetrievedContextItemSchema, { maxItems: 128 })), retrievalTargetBindings: Type.Optional(BindingsSchema), retrievalEvidenceBindings: Type.Optional(BindingsSchema), retrievalCoverage: Type.Optional(RetrievalCoverageSchema), finalResponse: Type.Optional(JsonValueRef), attemptErrors: Type.Optional(Type.Array(StrictObject({ code: Type.String(), at: Type.String() }), { maxItems: 32 })), receipts: Type.Array(ExecutionReceiptSchema, { maxItems: 128 }), proposals: Type.Optional(Type.Array(ActionProposalSchema, { maxItems: 128 })), fallback_template_used: Type.Optional(Type.Boolean()), fallback_template_version: Type.Optional(Type.Integer()), final_model_error: Type.Optional(Type.String({ maxLength: 128 })) });
 const progressOf = (value: unknown): RunProgress => {
   const progress = value === null ? { receipts: [] } : parseOrThrow(ProgressSchema, value) as unknown as RunProgress;
   if (progress.harness && (progress.harness.profileVersion !== progress.harness.profile.profileVersion || fingerprint(progress.harness.profile) !== progress.harness.sha256)) throw new SafeError({ code: 'HARNESS_SNAPSHOT_MISMATCH', category: 'configuration', retryable: false, userMessage: '运行配置校验失败，请管理员检查。' });
@@ -88,6 +90,7 @@ async function change(tx: Transaction<DatabaseSchema>, run: RunIdentity, from: R
 }
 export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
   const store: AgentRunStore = {
+    async dailyDietContext(run,currentEventIds){await store.assertCurrent(run);return readDailyDietContext(db,{householdId:run.householdId,currentEventIds,memberRefs:Object.fromEntries(run.memberRefs)});},
     async recordModelOutput(run, output, turn) {
       await db.transaction().execute(async tx => {
         const locked = await lockRun(tx, run); requireCurrent(locked, run);
@@ -172,6 +175,15 @@ export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
         const locked = await lockRun(tx, run, status === 'cancelled');
         if (isTerminal(locked.row.status)) { if (locked.row.status === status || locked.row.status === 'superseded') return locked.row.status; assertRunTransition(locked.row.status, status); }
         if (!isTerminal(status)) requireCurrent(locked, run);
+        // A terminal error before publication still needs a durable, non-factual reply.
+        // The conversation/run locks and terminal guard make this idempotent and fence old runs.
+        if (status === 'failed_terminal' && locked.conversation.processing_version === run.processingVersion && locked.row.processing_version === run.processingVersion) {
+          const published = await tx.selectFrom('reply_streams').select('id').where('household_id', '=', run.householdId).where('run_id', '=', run.runId).executeTakeFirst();
+          if (!published) {
+            await tx.insertInto('messages').values({ id: v7(), household_id: run.householdId, conversation_id: run.conversationId, sequence_no: locked.conversation.next_sequence, role: 'assistant', operator_member_id: null, content_type: 'text', original_text: '消息已保存，但本次处理未完成。请稍后查看或继续询问。', reply_to_message_id: locked.row.trigger_message_id, assistant_status: 'failed', assistant_visible: true, submitted_via_session_id: null, client_message_key: null }).execute();
+            await tx.updateTable('conversations').set({ next_sequence: (BigInt(locked.conversation.next_sequence) + 1n).toString(), last_message_at: new Date() }).where('household_id', '=', run.householdId).where('id', '=', run.conversationId).execute();
+          }
+        }
         await change(tx, run, locked.row.status, status, reason); return status;
       });
     },

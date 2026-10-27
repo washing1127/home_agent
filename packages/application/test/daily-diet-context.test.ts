@@ -1,0 +1,108 @@
+import { expect, test } from 'vitest';
+import type { DailyDietRecord } from '../src/health-insights/daily-diet-context';
+
+async function moduleUnderTest() {
+  const path = '../src/health-insights/daily-diet-context';
+  const result = await import(path).catch(() => undefined) as typeof import('../src/health-insights/daily-diet-context') | undefined;
+  expect(result, 'daily diet context must be implemented').toBeDefined();
+  return result!;
+}
+const record = (eventId: string, changes: Partial<DailyDietRecord> = {}): DailyDietRecord => ({
+  eventId, householdId: 'home', memberId: 'alice', memberCount: 1, eventKind: 'diet', eventState: 'occurred', confirmationStatus: 'effective', superseded: false,
+  occurredAt: '2026-10-26T23:30:00Z', originalTimeExpression: '今天早餐', sourceMessageCreatedAt: '2026-10-26T23:31:00Z', timezone: 'Asia/Shanghai',
+  details: { food: '虚构粥', amount: '一碗' }, personalDetails: null, personalStatus: null, currentVersion: 1, ...changes,
+});
+const request = { householdId: 'home', currentEventIds: ['current'], memberRefs: { 'member-1': 'alice', 'member-2': 'bob' } };
+
+test('daily scope uses stored instants and original message dates rather than the current clock', async () => {
+  const { resolveDietScopeDate } = await moduleUnderTest();
+  expect(resolveDietScopeDate(record('a'))).toBe('2026-10-27');
+  expect(resolveDietScopeDate(record('a', { occurredAt: null, originalTimeExpression: '昨天午餐' }))).toBe('2026-10-26');
+  expect(resolveDietScopeDate(record('a', { occurredAt: null, originalTimeExpression: '前天' }))).toBe('2026-10-25');
+  expect(resolveDietScopeDate(record('a', { occurredAt: null, originalTimeExpression: '午餐' }))).toBeNull();
+  expect(resolveDietScopeDate(record('a', { occurredAt: null, originalTimeExpression: '今天或昨天' }))).toBeNull();
+  expect(resolveDietScopeDate(record('a', { timezone: 'Invalid/Timezone' }))).toBeNull();
+});
+
+test('only the same household, subject and local day contribute and current entries are deduplicated', async () => {
+  const { buildDailyDietContext } = await moduleUnderTest();
+  const current = record('current');
+  const value = buildDailyDietContext(request, [current], [current, record('breakfast'), record('other', { memberId: 'bob' }), record('foreign', { householdId: 'foreign' }), record('before', { occurredAt: '2026-10-26T15:59:59Z' }), record('after', { occurredAt: '2026-10-27T16:00:00Z' }), record('plan', { eventState: 'planned' }), record('pending', { confirmationStatus: 'pending_confirmation' }), record('withdrawn', { confirmationStatus: 'withdrawn' }), record('replaced', { superseded: true })]);
+  expect(value.groups).toHaveLength(1);
+  expect(value.groups[0]).toMatchObject({ memberRef: 'member-1', date: '2026-10-27', timezone: 'Asia/Shanghai', complete: true });
+  expect(value.groups[0]!.items).toHaveLength(2);
+  expect(value.groups[0]!.items.filter(item => item.isCurrent)).toHaveLength(1);
+});
+
+test('shared meals use only personal intake and distinct references for each member', async () => {
+  const { buildDailyDietContext } = await moduleUnderTest();
+  const alice = record('current', { memberCount: 2, details: { food: '整锅虚构粥', amount: '十碗' }, personalDetails: { food: '虚构粥', amount: '半碗' }, personalStatus: 'effective' });
+  const bob = record('current', { memberCount: 2, memberId: 'bob', details: { food: '整锅虚构粥', amount: '十碗' } });
+  const value = buildDailyDietContext(request, [alice, bob], [alice, bob]);
+  expect(value.groups).toHaveLength(2);
+  expect(value.groups[0]!.items[0]).toMatchObject({ details: { food: '虚构粥', amount: '半碗' }, intakeStatus: 'reported' });
+  expect(value.groups[1]).toMatchObject({ complete: false, items: [{ details: null, intakeStatus: 'unknown', isCurrent: true }] });
+  expect(value.groups[0]!.items[0]!.eventRef).not.toBe(value.groups[1]!.items[0]!.eventRef);
+  expect(JSON.stringify(value)).not.toContain('十碗');
+});
+
+test('unknown current dates still permit a meal estimate but cannot claim a daily total', async () => {
+  const { buildDailyDietContext } = await moduleUnderTest();
+  const current = record('current', { occurredAt: null, originalTimeExpression: '午餐', details: { food: '虚构粥' } });
+  const value = buildDailyDietContext(request, [current], [record('other-day')]);
+  expect(value.groups[0]).toMatchObject({ date: null, complete: false, items: [{ isCurrent: true, intakeStatus: 'unknown' }] });
+  expect(value.groups[0]!.items).toHaveLength(1);
+  expect(value.groups[0]!.coverageNotes.length).toBeGreaterThan(0);
+});
+
+test('record limits preserve current meals and explicitly mark incomplete coverage', async () => {
+  const { buildDailyDietContext } = await moduleUnderTest();
+  const current = record('current');
+  const value = buildDailyDietContext(request, [current], [record('first'), record('second'), current], { maxItemsPerGroup: 2 });
+  expect(value.groups[0]).toMatchObject({ complete: false });
+  expect(value.groups[0]!.items).toHaveLength(2);
+  expect(value.groups[0]!.items.some(item => item.isCurrent)).toBe(true);
+  expect(value.groups[0]!.coverageNotes.join('')).toContain('上限');
+});
+
+test('unknown historical dates and missing personal servings are not silently presented as complete', async () => {
+  const { buildDailyDietContext } = await moduleUnderTest();
+  const value = buildDailyDietContext(request, [record('current')], [record('unknown', { occurredAt: null, originalTimeExpression: '某天' })]);
+  expect(value.groups[0]).toMatchObject({ complete: false });
+  expect(value.groups[0]!.items).toHaveLength(1);
+  expect(value.groups[0]!.coverageNotes.join('')).toContain('日期');
+});
+
+test('the same day follows daylight saving boundaries in the event timezone', async () => {
+  const { buildDailyDietContext } = await moduleUnderTest();
+  const current = record('current', { timezone: 'America/New_York', occurredAt: '2026-11-01T05:30:00Z' });
+  const value = buildDailyDietContext(request, [current], [record('repeat-hour', { occurredAt: '2026-11-01T06:30:00Z' }), record('last-minute', { occurredAt: '2026-11-02T04:59:59Z' }), record('next-day', { occurredAt: '2026-11-02T05:00:00Z' })]);
+  expect(value.groups[0]).toMatchObject({ date: '2026-11-01', timezone: 'America/New_York', complete: true });
+  expect(value.groups[0]!.items).toHaveLength(3);
+});
+
+test.each([{ value: 4, unit: '个', food: '虚构食物' }, { food: '虚构食物', amount: { value: 150, unit: '克' } }, { food: '虚构食物', quantity: { value: 2, unit: '份' } }])('structured quantities count as reported portions: %j', async details => {
+  const { buildDailyDietContext } = await moduleUnderTest();
+  const value = buildDailyDietContext(request, [record('current', { details })], []);
+  expect(value.groups[0]).toMatchObject({ complete: true, items: [{ intakeStatus: 'reported' }] });
+});
+
+test('a known portion for one food does not claim all foods have known portions', async () => {
+  const { buildDailyDietContext } = await moduleUnderTest();
+  const value = buildDailyDietContext(request, [record('current', { details: { foods: [{ name: '虚构主食', amount: '一碗' }, { name: '虚构配菜' }] } })], []);
+  expect(value.groups[0]).toMatchObject({ complete: false, items: [{ intakeStatus: 'unknown' }] });
+});
+
+test('all current meals reserve capacity before history from another member can fill the total limit', async () => {
+  const { buildDailyDietContext } = await moduleUnderTest();
+  const current = [record('current'), record('bob-a', { memberId: 'bob' }), record('bob-b', { memberId: 'bob' })];
+  const value = buildDailyDietContext({ ...request, currentEventIds: ['current', 'bob-a', 'bob-b'] }, current, [record('history-a'), record('history-b')], { maxTotalItems: 3 });
+  expect(value.groups.flatMap(group => group.items).filter(item => item.isCurrent)).toHaveLength(3);
+  expect(value.groups[0]!.complete).toBe(false);
+});
+
+test('a range spanning multiple local days cannot be assigned entirely to the starting day', async () => {
+  const { resolveDietScopeDate } = await moduleUnderTest();
+  expect(resolveDietScopeDate(record('range', { timePrecision: 'range', occurredAt: '2026-10-26T12:00:00Z', occurredEndAt: '2026-10-27T04:00:00Z' }))).toBeNull();
+  expect(resolveDietScopeDate(record('range', { timePrecision: 'range', occurredAt: '2026-10-26T12:00:00Z', occurredEndAt: '2026-10-26T15:00:00Z' }))).toBe('2026-10-26');
+});

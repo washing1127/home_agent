@@ -295,3 +295,39 @@ test('R5 提案审计提交后检查点前崩溃，重试复用提案并保留�
   await coordinator.execute(identity.householdId, first.run.id);
   expect((await database.repositories.healthEvents.listIncludingHistory(identity.householdId)).items).toHaveLength(1);
 });
+
+test('非法模型输出耗尽重试后只发布一次失败提示且保留用户消息', async () => {
+  const identity = await setup(), submitted = await createReliableMessageIngress(database.messageStore).submit(identity, {schemaVersion:1,clientMessageKey:'invalid-json',text:'虚构问题'});
+  const { SafeError } = await import('@home-health/contracts');
+  let calls=0;
+  const coordinator=new AgentRunCoordinator({store:database.agentRuns,model:{async invoke(){calls++;throw new SafeError({code:'provider_invalid_json',category:'provider',retryable:true,userMessage:'模型响应无效。'});}}});
+  for(let attempt=1;attempt<=3;attempt++){
+    expect(await coordinator.execute(identity.householdId,submitted.run.id,{finalAttempt:attempt===3})).toEqual({status:attempt===3?'failed_terminal':'failed_retryable'});
+    if(attempt<3)expect((await database.repositories.messages.listIncludingHistory(identity.householdId)).items.filter(m=>m.role==='assistant')).toHaveLength(0);
+  }
+  await coordinator.execute(identity.householdId,submitted.run.id,{finalAttempt:true});
+  expect(calls).toBe(3);
+  const messages=(await database.repositories.messages.listIncludingHistory(identity.householdId)).items;
+  expect(messages.filter(m=>m.role==='user')).toEqual([expect.objectContaining({originalText:'虚构问题'})]);
+  expect(messages.filter(m=>m.role==='assistant')).toEqual([expect.objectContaining({replyToMessageId:submitted.message.id,assistantStatus:'failed',assistantVisible:true,originalText:expect.stringContaining('消息已保存')})]);
+  expect((await database.repositories.healthEvents.listIncludingHistory(identity.householdId)).items).toHaveLength(0);
+  const other=await createFictionalHousehold(database);
+  expect((await database.repositories.messages.listIncludingHistory(other.household.id)).items).toHaveLength(0);
+});
+
+test('非法输出重试恢复后无失败气泡且已有记录在最终模型失败时不重复', async () => {
+  const { SafeError } = await import('@home-health/contracts');
+  const identity=await setup(), submitted=await createReliableMessageIngress(database.messageStore).submit(identity,{schemaVersion:1,clientMessageKey:'recover-json',text:'记录虚构状态'});
+  let decisions=0;
+  const coordinator=new AgentRunCoordinator({store:database.agentRuns,model:{async invoke(_run,request){
+    if(request.purpose==='compose_final_response'||++decisions===1)throw new SafeError({code:'provider_invalid_json',category:'provider',retryable:true,userMessage:'模型响应无效。'});
+    return {protocol:MODEL_TURN_PROTOCOL,schemaVersion:1,kind:'action_proposals',proposals:[{proposalKey:'record',action:'health_event.record',actionVersion:1,sourceRefs:[request.messages[0]!.evidenceRef],payload:{relatedMemberRefs:[request.members[0]!.memberRef],eventKind:'daily_health',occurredAt:{originalExpression:'今天',precision:'day'},eventState:'occurred',statementKind:'family_report',detailsSchemaVersion:1,details:{text:'虚构状态'}}}]};
+  }}});
+  expect(await coordinator.execute(identity.householdId,submitted.run.id)).toEqual({status:'failed_retryable'});
+  expect(await coordinator.execute(identity.householdId,submitted.run.id)).toEqual({status:'completed'});
+  await coordinator.execute(identity.householdId,submitted.run.id);
+  expect((await database.repositories.healthEvents.listIncludingHistory(identity.householdId)).items).toHaveLength(1);
+  expect((await database.repositories.actionExecutions.listIncludingHistory(identity.householdId)).items).toHaveLength(1);
+  const replies=(await database.repositories.messages.listIncludingHistory(identity.householdId)).items.filter(m=>m.role==='assistant');
+  expect(replies).toHaveLength(1);expect(replies[0]?.assistantStatus).toBe('complete');
+});

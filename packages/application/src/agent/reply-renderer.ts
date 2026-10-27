@@ -63,6 +63,7 @@ export function renderReply(text: string, receiptText: string | undefined, tools
 }
 
 const labels: Record<string, string> = {
+  breakfast:'早餐',lunch:'午餐',dinner:'晚餐',snack:'加餐',
   sleep: '睡眠', measurement: '身体测量', diet: '饮食', exercise: '运动', symptom: '症状', daily_health: '日常健康', medical: '医疗', plan: '计划',
   weight: '体重', height: '身高', temperature: '体温', blood_pressure: '血压', systolic: '收缩压', diastolic: '舒张压',
   value: '数值', unit: '单位', amount: '份量', food: '食物', foods: '食物', meal: '餐次', duration: '时长', hours: '小时',

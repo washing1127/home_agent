@@ -29,9 +29,17 @@ const replyEvents = async (householdId: string, memberId: string) => {
   if (result.kind !== 'events') throw new Error('unexpected resync');
   return result.events.filter(event => event.eventType.startsWith('reply_'));
 };
-const expectNoPublishedReply = async (householdId: string, memberId: string) => {
+const expectOnlySafeFailure = async (householdId: string, memberId: string, triggerMessageId: string) => {
   expect(await replyEvents(householdId, memberId)).toEqual([]);
-  expect((await context!.query("SELECT id FROM messages WHERE role='assistant' AND household_id=$1", [householdId])).rows).toEqual([]);
+  expect((await context!.query('SELECT id FROM reply_streams WHERE household_id=$1', [householdId])).rows).toEqual([]);
+  // Reject every byte of the invalid model output while retaining a single safe failure notice.
+  expect((await context!.query("SELECT original_text,assistant_status,assistant_visible,reply_to_message_id FROM messages WHERE role='assistant' AND household_id=$1", [householdId])).rows).toEqual([{
+    original_text: '消息已保存，但本次处理未完成。请稍后查看或继续询问。',
+    assistant_status: 'failed', assistant_visible: true, reply_to_message_id: triggerMessageId,
+  }]);
+  expect((await db().queries.messages({ householdId, memberId }, { limit: 10 })).items.filter(item => item.role === 'assistant')).toEqual([
+    expect.objectContaining({ assistantState: 'failed', content: { kind: 'text', text: '消息已保存，但本次处理未完成。请稍后查看或继续询问。' } }),
+  ]);
 };
 
 test('validated rendered final response persists stable started chunk completed lifecycle without a socket', async () => {
@@ -61,7 +69,7 @@ test('malformed final response publishes no reply lifecycle', async () => {
   const malformed = await fixture('malformed');
   const bad = new AgentRunCoordinator({ store: db().agentRuns, model: { async invoke() { return { ...valid(), unknown: true }; } }, maxTurns: 1 });
   await bad.execute(malformed.household.id, malformed.submitted.run.id, { finalAttempt: true });
-  await expectNoPublishedReply(malformed.household.id, malformed.operator.id);
+  await expectOnlySafeFailure(malformed.household.id, malformed.operator.id, malformed.submitted.message.id);
 });
 
 test.each([
@@ -71,7 +79,7 @@ test.each([
   const f = await fixture(key);
   const coordinator = new AgentRunCoordinator({ store: db().agentRuns, model: { async invoke() { return output; } }, maxTurns: 1 });
   await coordinator.execute(f.household.id, f.submitted.run.id, { finalAttempt: true });
-  await expectNoPublishedReply(f.household.id, f.operator.id);
+  await expectOnlySafeFailure(f.household.id, f.operator.id, f.submitted.message.id);
 });
 
 test('non-final output while composing publishes no reply lifecycle', async () => {
@@ -80,14 +88,14 @@ test('non-final output while composing publishes no reply lifecycle', async () =
   for (const status of ['preparing_inputs', 'assembling_context', 'calling_model', 'composing_response'] as const) { await db().agentRuns.transition(run, status, 'test'); run = { ...run, status }; }
   const coordinator = new AgentRunCoordinator({ store: db().agentRuns, model: { async invoke() { return { protocol: MODEL_TURN_PROTOCOL, kind: 'tool_requests' as const, schemaVersion: 1 as const, requests: [{ requestKey: 'request-1', tool: 'health.timeline.query', toolVersion: 1, arguments: {}, reasonCode: 'test' }] }; } }, maxTurns: 1 });
   await coordinator.execute(f.household.id, f.submitted.run.id, { finalAttempt: true });
-  await expectNoPublishedReply(f.household.id, f.operator.id);
+  await expectOnlySafeFailure(f.household.id, f.operator.id, f.submitted.message.id);
 });
 
 test('rendered response overflow is rejected before publication', async () => {
   const f = await fixture('overflow');
   const coordinator = new AgentRunCoordinator({ store: db().agentRuns, model: { async invoke() { return valid('甲'.repeat(15_990)); } }, maxTurns: 1 });
   await coordinator.execute(f.household.id, f.submitted.run.id, { finalAttempt: true });
-  await expectNoPublishedReply(f.household.id, f.operator.id);
+  await expectOnlySafeFailure(f.household.id, f.operator.id, f.submitted.message.id);
 });
 
 test('publishing is idempotent and a newer message supersedes the visible draft exactly once', async () => {

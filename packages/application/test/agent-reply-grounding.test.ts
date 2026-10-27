@@ -35,6 +35,7 @@ test.each(['old_summary', 'provider_failure'] as const)('coordinator grounds com
   expect(await agent.execute(IDS.household, IDS.run)).toMatchObject({ status: 'completed' });
   expect(store.responses[0]!.message.text).toContain('虚构粥'); expect(store.responses[0]!.message.text).not.toContain('70公斤');
   expect(store.db.rows('health_events')).toHaveLength(1); expect(decisions).toBe(1);
+  expect(store.responses[0]!.message.text).toContain('营养估算暂不可用');
 });
 
 test('many receipts retain every result within the final message contract', async () => {
@@ -62,4 +63,19 @@ test('confirmation modification includes the final candidate value and member', 
   const change:ActionProposal={proposalKey:'confirm',action:'confirmation.resolve',actionVersion:1,sourceRefs:['source'],payload:{confirmationRef:'confirmation-1',decision:'modify',modifiedPayload:candidate}};
   const text=ground('已确认',[{receiptRef:'receipt-confirm',proposalKey:'confirm',action:'confirmation.resolve',status:'succeeded'}],[change],[{memberRef:'member-2',label:'虚构乙'}],[{confirmationRef:'confirmation-1',action:'health_event.record',status:'not_effective',payload:{...candidate,details:{type:'weight',value:70,unit:'kg'}}}]);
   expect(text).toContain('虚构乙');expect(text).toContain('71');expect(text).not.toContain('70');expect(text).toContain('体重');
+});
+
+test('successful meal includes validated nutrition and server-calculated daily total', async()=>{
+ const store=new FakeAgentStore();
+ const context={coverageNotes:[],groups:[{memberRef:'member-2',date:'2026-10-27',timezone:'Asia/Shanghai',complete:true,coverageNotes:[],items:[{eventRef:'diet-old',isCurrent:false,details:{food:'虚构早餐'},intakeStatus:'reported' as const},{eventRef:'diet-new',isCurrent:true,details:{food:'虚构午餐'},intakeStatus:'reported' as const}]}]};
+ Object.assign(store,{dailyDietContext:async()=>context});
+ const agent=new AgentRunCoordinator({store,harnessProfile:defaultHarnessProfile(),model:{async invoke(_run,request){
+  if(request.purpose==='decide_next_step')return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'action_proposals',proposals:[{...meal(),sourceRefs:[request.messages[0]!.evidenceRef],payload:{...meal().payload,relatedMemberRefs:[request.members[1]!.memberRef]}}]};
+  expect(request.nutritionContext).toEqual(context);
+  return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',nutritionEstimates:context.groups[0]!.items.map(item=>({eventRef:item.eventRef,energyKcal:300,proteinGrams:10,carbohydrateGrams:40,fatGrams:10,assumptions:'虚构标准份量'})),message:{text:'已记录。',evidenceRefs:[],receiptRefs:request.priorReceipts.map(item=>item.receiptRef)}};
+ }}});
+ expect(await agent.execute(IDS.household,IDS.run)).toMatchObject({status:'completed'});
+ expect(store.responses[0]?.message.text).toContain('本次饮食：热量约 300 千卡');
+ expect(store.responses[0]?.message.text).toContain('当天已记录饮食累计：热量约 600 千卡');
+ expect(store.db.rows('health_events')).toHaveLength(1);
 });

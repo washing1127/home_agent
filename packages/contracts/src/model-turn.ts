@@ -1,4 +1,5 @@
 import { Type, type Static } from '@sinclair/typebox';
+import {NutritionEstimatesSchema} from './nutrition';
 
 import {
   MAX_ARRAY_ITEMS,
@@ -38,6 +39,7 @@ export const FinalResponseOutputSchema = StrictObject({
   protocol: Type.Literal(MODEL_TURN_PROTOCOL),
   kind: Type.Literal('final_response'),
   schemaVersion: Type.Literal(MODEL_TURN_SCHEMA_VERSION),
+  nutritionEstimates: Type.Optional(NutritionEstimatesSchema),
   message: StrictObject({
     text: Type.String({ minLength: 1, maxLength: MAX_TEXT_LENGTH }),
     evidenceRefs: Type.Array(SafeIdentifierSchema, { maxItems: MAX_ARRAY_ITEMS, uniqueItems: true }),

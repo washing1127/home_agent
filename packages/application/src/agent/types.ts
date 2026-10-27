@@ -1,3 +1,4 @@
+import type {DailyDietContext} from '../health-insights/daily-diet-context';
 import type { ActorContext } from '../../../domain/src';
 import type { ActionProposal, ActionType, ExecutionReceipt } from '../../../contracts/src/actions';
 import type { JsonValue } from '../../../contracts/src/common';
@@ -22,7 +23,7 @@ export type InputSnapshot = {
   members: ReferenceEntry[];
   confirmations: { id: string; action: ActionType; payload: JsonValue }[];
 };
-export type RunProgress = { harness?: HarnessSnapshot; harnessModelTurns?: number; harnessToolRequests?: number; modelCallId?: string; toolAttempts?: number; inputSnapshot?: InputSnapshot; objectBindings?: Record<string, string>; confirmationBindings?: Record<string, string>; toolEvidenceBindings?:Record<string,string>; retrievalContext?: RetrievedContextItem[]; retrievalTargetBindings?:Record<string,string>; retrievalEvidenceBindings?:Record<string,string>; retrievalCoverage?:{truncated:boolean;truncationReasons:string[];candidateCount:number;expandedCount:number;includedCount:number}; finalResponse?: FinalResponse; attemptErrors?: { code: string; at: string }[]; receipts: ExecutionReceipt[]; proposals?: ActionProposal[]; fallback_template_used?: boolean; fallback_template_version?: number; final_model_error?: string };
+export type RunProgress = { nutritionContext?:DailyDietContext; harness?: HarnessSnapshot; harnessModelTurns?: number; harnessToolRequests?: number; modelCallId?: string; toolAttempts?: number; inputSnapshot?: InputSnapshot; objectBindings?: Record<string, string>; confirmationBindings?: Record<string, string>; toolEvidenceBindings?:Record<string,string>; retrievalContext?: RetrievedContextItem[]; retrievalTargetBindings?:Record<string,string>; retrievalEvidenceBindings?:Record<string,string>; retrievalCoverage?:{truncated:boolean;truncationReasons:string[];candidateCount:number;expandedCount:number;includedCount:number}; finalResponse?: FinalResponse; attemptErrors?: { code: string; at: string }[]; receipts: ExecutionReceipt[]; proposals?: ActionProposal[]; fallback_template_used?: boolean; fallback_template_version?: number; final_model_error?: string };
 export type TrustedRunContext = RunSnapshot & {
   harnessCoverage?: HarnessSectionReport[];
   signal: AbortSignal;
@@ -39,6 +40,7 @@ export type TrustedRunContext = RunSnapshot & {
   assertCurrent(): Promise<void>;
 };
 export interface AgentRunStore {
+  dailyDietContext?(run:TrustedRunContext,currentEventIds:readonly string[]):Promise<DailyDietContext>;
   recordModelOutput?(run: TrustedRunContext, output: unknown, turn: number): Promise<void>;
   rejectActions?(run: RunIdentity, code: string): Promise<void>;
   actionStarted?(run: TrustedRunContext, command: BusinessCommand): Promise<string>;
@@ -56,6 +58,7 @@ export interface AgentRunStore {
   services(run: RunIdentity): ServiceDependencies;
 }
 export type ModelTurnRequest = {
+  nutritionContext?:DailyDietContext;
   currentMessageRef?: string;
   attachmentMessageRefs?: string[];
   identity?: { operatorMemberRef: string };
