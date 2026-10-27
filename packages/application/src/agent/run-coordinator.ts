@@ -1,5 +1,6 @@
+import type {DailyDietContext} from '../health-insights/daily-diet-context';
 import {parseOrThrow} from '../../../contracts/src/common';
-import {NutritionContextSchema} from '../../../contracts/src/nutrition';
+import {NutritionContextSchema,NutritionEstimatesSchema,type NutritionEstimate} from '../../../contracts/src/nutrition';
 import {renderNutritionReply} from '../nutrition/reply';
 import { SafeError } from '../../../contracts/src/errors';
 import type { RunStatus } from './types';
@@ -47,7 +48,7 @@ function validateFinalReply(output: unknown, run: TrustedRunContext): FinalRespo
 export class AgentRunCoordinator {
   readonly #active = new Map<string, AbortController>();
   readonly #executing = new Map<string, Promise<{ status: RunStatus }>>();
-  constructor(private readonly dependencies: { store: AgentRunStore; model: ModelEngine; tools?: AgentToolRegistry; retrieval?: RetrievalService; harnessProfile?: HarnessProfile; now?: () => Date; maxTurns?: number; timeoutMs?: number; pollIntervalMs?: number }) {}
+  constructor(private readonly dependencies: { store: AgentRunStore; model: ModelEngine; nutrition?: (run:TrustedRunContext,context:DailyDietContext)=>Promise<NutritionEstimate[]>; tools?: AgentToolRegistry; retrieval?: RetrievalService; harnessProfile?: HarnessProfile; now?: () => Date; maxTurns?: number; timeoutMs?: number; pollIntervalMs?: number }) {}
   execute(householdId: string, runId: string, options: { signal?: AbortSignal; stream?: ReplyStream; checkpoint?: () => Promise<void>; finalAttempt?: boolean; lease?: import('./types').TaskLease } = {}): Promise<{ status: RunStatus }> {
     const key = `${householdId}:${runId}`, pending = this.#executing.get(key);
     if (pending) return pending;
@@ -118,15 +119,31 @@ export class AgentRunCoordinator {
         const successful=run.receipts.filter(receipt=>receipt.status==='succeeded');
         nutritionExpected=(progress.proposals??[]).some(proposal=>successful.some(receipt=>receipt.proposalKey===proposal.proposalKey)&&((proposal.action==='health_event.record'&&proposal.payload.eventKind==='diet'&&proposal.payload.eventState==='occurred')||(proposal.action==='health_event.composite_record'&&proposal.payload.commonEvent.eventKind==='diet')));
         const ids=successful.flatMap(receipt=>{const ref=receipt.result?.objectRef;const id=ref?run.targetRefs.get(ref):undefined;return id?[id]:[];});
+        const previousNutritionContext=progress.nutritionContext;
         if(ids.length&&store.dailyDietContext){
-          try{request.nutritionContext=parseOrThrow(NutritionContextSchema,await store.dailyDietContext(run,[...new Set(ids)]));run.progress=progress={...progress,nutritionContext:request.nutritionContext};await store.saveProgress(run,progress);nutritionExpected ||= request.nutritionContext.groups.length>0;}catch{ /* Nutrition cannot undo committed facts. */ }
+          try{
+            request.nutritionContext=parseOrThrow(NutritionContextSchema,await store.dailyDietContext(run,[...new Set(ids)]));
+            run.progress=progress={...progress,nutritionContext:request.nutritionContext};
+            if(JSON.stringify(previousNutritionContext)!==JSON.stringify(request.nutritionContext))delete progress.providerNutritionEstimates;
+            await store.saveProgress(run,progress);
+            nutritionExpected ||= request.nutritionContext.groups.length>0;
+          }catch{ /* Nutrition cannot undo committed facts. */ }
           await assertCurrent();
+          if(request.nutritionContext&&this.dependencies.nutrition){
+            try{
+              const reusable=JSON.stringify(previousNutritionContext)===JSON.stringify(request.nutritionContext)?progress.providerNutritionEstimates:undefined;
+              request.providerNutritionEstimates=parseOrThrow(NutritionEstimatesSchema,reusable??await this.dependencies.nutrition(run,request.nutritionContext));
+              run.progress=progress={...progress,providerNutritionEstimates:request.providerNutritionEstimates};
+              await store.saveProgress(run,progress);
+            }catch{ /* Provider failure leaves model estimation available. */ }
+            await assertCurrent();
+          }
         }
       };
       const complete = async (response: FinalResponse): Promise<{ status: RunStatus }> => {
         await loadNutrition();
         if(nutritionExpected){
-          const nutrition=renderNutritionReply(request.nutritionContext,response.nutritionEstimates,request.members);
+          const nutrition=renderNutritionReply(request.nutritionContext,response.nutritionEstimates,request.members,{providerEstimates:request.providerNutritionEstimates??[]});
           const room=16_000-response.message.text.length-2;
           response={...response,message:{...response.message,text:response.message.text+(room>=nutrition.length?'\n\n'+nutrition:room>=25?'\n\n营养摘要过长，暂不可用。':'')}};
         }

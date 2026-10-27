@@ -32,3 +32,25 @@ test('unknown personal intake cannot acquire model-invented quantities',()=>{
  const unknown={groups:[{...context.groups[0]!,items:[{eventRef:'meal-b',isCurrent:true,intakeStatus:'unknown' as const}]}]};
  expect(renderNutritionReply(unknown,[b],[])).toContain('估算暂不可用');
 });
+
+test('trusted provider estimates override model numbers and source labels are server owned',()=>{
+ const text=renderNutritionReply(context,[a,{...b,energyKcal:999}],[],{providerEstimates:[b]});
+ expect(text).toContain('本次饮食：热量约 200 千卡');
+ expect(text).toContain('薄荷食物数据与模型粗估混合');
+ expect(text).not.toContain('999');
+});
+test('provider estimates survive missing model output and all-provider totals are labelled',()=>{
+ const text=renderNutritionReply(context,undefined,[],{providerEstimates:[a,b]});
+ expect(text).toContain('薄荷食物数据（份量估算）');
+ expect(text).toContain('热量约 500 千卡');
+});
+
+test('invalid model references cannot suppress independently valid provider estimates',()=>{
+ const providerEstimates=[{...a,energyKcal:100},{...b,energyKcal:200}];
+ for(const invalid of [[a,a,b],[{...a,eventRef:'foreign'}]]){
+  const text=renderNutritionReply(context,invalid,[],{providerEstimates});
+  expect(text).toContain('当天已记录饮食累计：热量约 300 千卡');
+  expect(text).toContain('薄荷食物数据');
+  expect(text).not.toContain('暂不可用');
+ }
+});

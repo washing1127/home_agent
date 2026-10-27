@@ -103,3 +103,22 @@ describe('ApiClient', () => {
     }
   });
 });
+
+test('confirmation retries preserve the caller action key in both API operations',async()=>{
+ const fetch=vi.fn<FetchLike>(async()=>{throw new Error('simulated lost response');});
+ const client=new ApiClient({fetch});
+ for(let i=0;i<2;i++)await expect(client.resolveConfirmation('c','same-approve-key','approve')).rejects.toBeDefined();
+ for(let i=0;i<2;i++)await expect(client.modifyConfirmation('c','same-modify-key',{value:70})).rejects.toBeDefined();
+ const bodies=fetch.mock.calls.map(([,init])=>JSON.parse(String(init?.body)));
+ expect(bodies[0]).toEqual(bodies[1]);expect(bodies[2]).toEqual(bodies[3]);
+ expect(bodies[0]).toMatchObject({clientActionKey:'same-approve-key'});
+ expect(bodies[2]).toMatchObject({clientActionKey:'same-modify-key',fields:{value:70}});
+});
+
+test('reads a validated authoritative run when active-only state omits it',async()=>{
+ const id='018f0f65-5c14-7d0e-8000-000000000004';
+ const run={id,triggerMessageId:'018f0f65-5c14-7d0e-8000-000000000002',status:'completed',processingVersion:'2',userMessageKey:'analyzing',entityVersion:'4'};
+ const fetch=vi.fn<FetchLike>(async()=>new Response(JSON.stringify(success(run)),{status:200}));
+ const client=new ApiClient({fetch});expect(await client.getRun(id)).toEqual(run);
+ expect(fetch.mock.calls[0]?.[0]).toBe(`/api/v1/agent-runs/${id}`);
+});

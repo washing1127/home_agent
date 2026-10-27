@@ -1,0 +1,11 @@
+# Optional: include after compose.yaml and compose.production.yaml only when
+# the application configuration enables the Boohee nutrition route.
+services:
+  worker:
+    secrets:
+      - source: boohee_api_key
+        target: boohee_api_key
+
+secrets:
+  boohee_api_key:
+    file: "${HOME_HEALTH_BOOHEE_SECRET_FILE:?set HOME_HEALTH_BOOHEE_SECRET_FILE to the controlled Boohee API key file}"

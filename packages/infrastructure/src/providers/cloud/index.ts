@@ -170,5 +170,7 @@ export class DeepSeekDocumentPageProvider {
 }
 
 export { createInitialCloudProviderRegistrations } from './registrations';
+export { BooheeFoodDatabaseProvider } from './boohee';
+export type { BooheeFoodDatabaseOptions, BooheeFoodDatabaseRequest, BooheeMealAnalysisResult } from './boohee';
 export { standardWebPushSend, webPushTopic } from './web-push-transport';
 export { CliAttachmentMediaTools, type MediaCommandRunner } from './media-tools';

@@ -65,7 +65,7 @@ async function handle(context: CommandContext) {
     if (payload.statementKind === 'self_report' && payload.relatedMemberRefs.some((id) => id !== actor.operatorMemberId)) reject('STATEMENT_SUBJECT_MISMATCH');
     if (p.action === 'health_event.composite_record') assertCompositeMembers(payload.relatedMemberRefs, p.payload.memberDetails.map((detail) => detail.memberRef));
     await assertNotSuppressed(context, eventSuppressionScope(eventValues(payload, actor.timezone, additionalDetails), payload.relatedMemberRefs, p.sourceRefs));
-    const pending = requiresConfirmation({ kind: payload.eventKind, content: payload.details }) || (p.action === 'health_event.composite_record' && p.payload.memberDetails.some((detail) => requiresConfirmation({ kind: payload.eventKind, content: detail.details })));
+    const pending = requiresConfirmation({ kind: payload.eventKind, content: payload.details, statementKind: payload.statementKind }) || (p.action === 'health_event.composite_record' && p.payload.memberDetails.some((detail) => requiresConfirmation({ kind: payload.eventKind, content: detail.details, statementKind: payload.statementKind })));
     const event = await r.healthEvents.create(home, { ...eventValues(payload, actor.timezone, additionalDetails), recordedByMemberId: actor.operatorMemberId, confirmationStatus: pending ? 'pending_confirmation' : 'effective', currentRevisionNo: 1 });
     for (const memberId of payload.relatedMemberRefs) await r.healthEventMembers.create(home, { healthEventId: event.id, memberId, relationKind: payload.relatedMemberRefs.length === 1 ? 'subject' : 'participant' });
     if (p.action === 'health_event.composite_record') for (const detail of p.payload.memberDetails) {
@@ -104,7 +104,7 @@ async function handle(context: CommandContext) {
   if (event.statementKind === 'self_report' && newMembers.some((memberId) => memberId !== event.recordedByMemberId)) reject('STATEMENT_SUBJECT_MISMATCH');
   const payload = parseOrThrow(ACTION_PAYLOAD_SCHEMAS['health_event.record'], { relatedMemberRefs: newMembers, eventKind: event.eventKind, occurredAt: change.occurredAt ?? { originalExpression: event.originalTimeExpression ?? '未知时间', precision: event.timePrecision, timezone: event.timezone, ...(event.occurredStartAt ? { start: event.occurredStartAt.toISOString() } : {}), ...(event.occurredEndAt ? { end: event.occurredEndAt.toISOString() } : {}) }, eventState: change.eventState ?? event.eventState, statementKind: event.statementKind, detailsSchemaVersion: 1, details: change.details ?? event.eventDataJson });
   const wasCritical = (await all(r.confirmationRequests, home)).some((request) => request.objectType === 'health_event' && request.candidateObjectId === event.id && request.reason === 'critical_fact');
-  const pending = wasCritical || requiresConfirmation({ kind: event.eventKind, content: payload.details }) || requiresConfirmation({ kind: event.eventKind, content: event.eventDataJson });
+  const pending = wasCritical || requiresConfirmation({ kind: event.eventKind, content: payload.details, statementKind: event.statementKind }) || requiresConfirmation({ kind: event.eventKind, content: event.eventDataJson, statementKind: event.statementKind });
   const retainedDetails=(await all(r.healthEventMemberDetails,home)).filter(row=>row.healthEventId===event.id&&newMembers.includes(row.memberId));
   const values = eventValues(payload, actor.timezone,retainedDetails.map(row=>row.detailJson));
   await suppressEvent(context, event, p.payload.correctionReason);

@@ -239,10 +239,10 @@ test('Web Push transport failure after send begins is result_unknown and cannot 
   await expect(provider.send({ recipientId: 'subscription-1', templateId: 'reminder_due_v1', variables: {} }, attempt())).resolves.toMatchObject({ ok: false, error: { category: 'result_unknown', retryable: false, switchProviderAllowed: false } });
 });
 
-test('initial cloud registrations cover model, vision, PDF pages, ASR, TTS and standard Web Push', () => {
+test('initial cloud registrations cover model, vision, PDF pages, ASR, TTS, standard Web Push and nutrition', () => {
   const registrations = createInitialCloudProviderRegistrations();
   expect(registrations.map(value => `${value.providerType}:${value.adapterName}`)).toEqual([
-    'model:deepseek', 'vision:deepseek-vision', 'document:deepseek-pdf-pages', 'speech_to_text:siliconflow-asr', 'text_to_speech:siliconflow-tts', 'notification:standard-web-push',
+    'model:deepseek', 'vision:deepseek-vision', 'document:deepseek-pdf-pages', 'speech_to_text:siliconflow-asr', 'text_to_speech:siliconflow-tts', 'notification:standard-web-push', 'nutrition:boohee-food-database',
   ]);
   expect(registrations.every(value => value.requiredSecretSlots.length > 0)).toBe(true);
 });

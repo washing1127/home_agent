@@ -13,6 +13,35 @@ const composite = {
 };
 
 describe('HealthEventService', () => {
+  it('明确体重代录直接生效，来源写入失败可重试且重放不会重复或污染另一成员', async () => {
+    const { db, service } = setup();
+    const payload = { ...eventPayload, eventKind: 'measurement' as const, details: { metric: 'weight', value: 20, unit: 'kg' } };
+    const input = command({ action: 'health_event.record', payload });
+    db.failOnCreate('health_event_sources');
+    expect((await service.execute(ACTOR, input)).status).toBe('failed_retryable');
+    expect(db.rows('health_events')).toHaveLength(0);
+    const first = await service.execute(ACTOR, input);
+    expect(first.status).toBe('succeeded');
+    expect(await service.execute(ACTOR, input)).toEqual(first);
+    expect(db.rows('health_events')).toEqual([expect.objectContaining({confirmationStatus:'effective',recordedByMemberId:IDS.actor})]);
+    expect(db.rows('health_event_members')).toEqual([expect.objectContaining({memberId:IDS.child})]);
+    expect(db.rows('health_event_sources')).toHaveLength(1);
+    expect(db.rows('confirmation_requests')).toHaveLength(0);
+    const foreign = await service.execute(ACTOR, command({action:'health_event.record',payload:{...payload,relatedMemberRefs:[IDS.foreignMember]}},'foreign-measurement'));
+    expect(foreign.status).toBe('rejected');
+    expect(db.rows('health_events')).toHaveLength(1);
+    const selfMismatch = await service.execute(ACTOR, command({action:'health_event.record',payload:{...payload,statementKind:'self_report'}},'wrong-self-measurement'));
+    expect(selfMismatch.status).toBe('rejected');
+    expect(db.rows('health_events')).toHaveLength(1);
+  });
+
+  it('体检报告提取的明确体重保留确认，而日常测量无需确认', async () => {
+    const { db, service } = setup();
+    const result = await service.execute(ACTOR, command({ action: 'health_event.record', payload: { ...eventPayload, eventKind: 'measurement', statementKind: 'document_extract', details: { metric: 'weight', value: 62, unit: 'kg' } } }));
+    expect(result.status).toBe('needs_confirmation');
+    expect(db.rows('health_events')[0]?.confirmationStatus).toBe('pending_confirmation');
+  });
+
   it('代儿童记录保留真实操作者，主体与来源独立保存', async () => {
     const { db, service } = setup();
     const result = await service.execute(ACTOR, command({ action: 'health_event.record', payload: eventPayload }));

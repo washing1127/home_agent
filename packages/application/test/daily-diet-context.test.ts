@@ -19,7 +19,7 @@ test('daily scope uses stored instants and original message dates rather than th
   expect(resolveDietScopeDate(record('a'))).toBe('2026-10-27');
   expect(resolveDietScopeDate(record('a', { occurredAt: null, originalTimeExpression: '昨天午餐' }))).toBe('2026-10-26');
   expect(resolveDietScopeDate(record('a', { occurredAt: null, originalTimeExpression: '前天' }))).toBe('2026-10-25');
-  expect(resolveDietScopeDate(record('a', { occurredAt: null, originalTimeExpression: '午餐' }))).toBeNull();
+  expect(resolveDietScopeDate(record('a', { occurredAt: null, originalTimeExpression: '午餐' }))).toBe('2026-10-27');
   expect(resolveDietScopeDate(record('a', { occurredAt: null, originalTimeExpression: '今天或昨天' }))).toBeNull();
   expect(resolveDietScopeDate(record('a', { timezone: 'Invalid/Timezone' }))).toBeNull();
 });
@@ -48,7 +48,7 @@ test('shared meals use only personal intake and distinct references for each mem
 
 test('unknown current dates still permit a meal estimate but cannot claim a daily total', async () => {
   const { buildDailyDietContext } = await moduleUnderTest();
-  const current = record('current', { occurredAt: null, originalTimeExpression: '午餐', details: { food: '虚构粥' } });
+  const current = record('current', { occurredAt: null, originalTimeExpression: '某天午餐', details: { food: '虚构粥' } });
   const value = buildDailyDietContext(request, [current], [record('other-day')]);
   expect(value.groups[0]).toMatchObject({ date: null, complete: false, items: [{ isCurrent: true, intakeStatus: 'unknown' }] });
   expect(value.groups[0]!.items).toHaveLength(1);
@@ -105,4 +105,29 @@ test('a range spanning multiple local days cannot be assigned entirely to the st
   const { resolveDietScopeDate } = await moduleUnderTest();
   expect(resolveDietScopeDate(record('range', { timePrecision: 'range', occurredAt: '2026-10-26T12:00:00Z', occurredEndAt: '2026-10-27T04:00:00Z' }))).toBeNull();
   expect(resolveDietScopeDate(record('range', { timePrecision: 'range', occurredAt: '2026-10-26T12:00:00Z', occurredEndAt: '2026-10-26T15:00:00Z' }))).toBe('2026-10-26');
+});
+
+test('bare dayparts use the original message local date unless its text says otherwise',async()=>{
+ const {resolveDietScopeDate}=await moduleUnderTest();
+ for(const expression of ['中午','早上','晚餐','晚上18:30']){
+  expect(resolveDietScopeDate(record('x',{occurredAt:null,originalTimeExpression:expression,sourceMessageCreatedAt:'2026-10-26T16:01:00Z',sourceMessageText:'中午吃了一碗饭'}))).toBe('2026-10-27');
+ }
+ for(const text of ['昨天中午吃了饭','前几天中午吃了饭','上周午餐吃了饭','10月20日中午吃了饭']){
+  expect(resolveDietScopeDate(record('x',{occurredAt:null,originalTimeExpression:'中午',sourceMessageText:text}))).toBeNull();
+ }
+ expect(resolveDietScopeDate(record('x',{occurredAt:null,originalTimeExpression:'中午',sourceMessageCreatedAt:null}))).toBeNull();
+});
+
+test('decimal food amounts are not mistaken for historical date qualifiers',async()=>{
+ const {resolveDietScopeDate}=await moduleUnderTest();
+ for(const text of ['中午吃了0.5碗米饭','中午吃了1.5份菜，下午体重75.3公斤']){
+  expect(resolveDietScopeDate(record('x',{occurredAt:null,originalTimeExpression:'中午',sourceMessageCreatedAt:'2026-10-26T16:01:00Z',sourceMessageText:text}))).toBe('2026-10-27');
+ }
+});
+
+test('explicitly unknown original dates override an extracted bare daypart',async()=>{
+ const {resolveDietScopeDate}=await moduleUnderTest();
+ for(const text of ['午餐吃了饭，日期记不清了','不知道哪天的午餐吃了饭','午餐日期不详']){
+  expect(resolveDietScopeDate(record('x',{occurredAt:null,originalTimeExpression:'午餐',sourceMessageCreatedAt:'2026-10-26T16:01:00Z',sourceMessageText:text}))).toBeNull();
+ }
 });

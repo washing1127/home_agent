@@ -72,3 +72,43 @@ test('logout clears member-scoped state and ignores a previous member avatar res
   await act(async()=>{resolveOldAvatar(preferences('late-a',3));await Promise.resolve();await Promise.resolve();});
   expect(capture.props?.model.uiPreferences?.memberAvatar?.contentUrl).toBe('/b.webp');
 });
+
+test('activity survives failed and empty refreshes but ends on authoritative terminal progress',async()=>{
+ let mode='working';
+ const getRun=vi.fn(async()=>({id:'r',processingVersion:'1',entityVersion:'2',status:'calling_model'}));
+ const client={setCsrfToken:vi.fn(),getSession:async()=>session('甲','a'),getMessages:async()=>({items:[],hasMore:false}),getUiPreferences:async()=>preferences('a',1),isReachable:async()=>true,getRun,getCurrentState:vi.fn(async()=>{if(mode==='failed')throw new Error('network');return{conversation:{id:'c',processingVersion:'1',eventWatermark:'0',latestSequenceNo:'0'},activeRuns:mode==='working'?[{id:'r',processingVersion:'1',entityVersion:'1',status:'queued'}]:[],attachments:[],confirmations:[]};})} as unknown as ApiClient;
+ render(<AppRuntime client={client}/>);await waitFor(()=>expect(capture.props?.model.assistantActivity).toBe('replying'));
+ mode='failed';await act(async()=>capture.onEvent!({eventId:'1',eventType:'agent_run_progress',entityVersion:'2',payload:{runId:'r',status:'calling_model'}}));
+ expect(capture.props?.model.assistantActivity).toBe('replying');
+ mode='empty';await act(async()=>capture.onEvent!({eventId:'2',eventType:'agent_run_progress',entityVersion:'3',payload:{runId:'r',status:'composing_response'}}));
+ await waitFor(()=>expect(getRun).toHaveBeenCalled());expect(capture.props?.model.assistantActivity).toBe('replying');
+ await act(async()=>capture.onEvent!({eventId:'3',eventType:'agent_run_progress',entityVersion:'4',payload:{runId:'r',status:'completed'}}));
+ expect(capture.props?.model.assistantActivity).toBeUndefined();
+});
+
+test('confirmation submissions share a key and pending request, retry after failure, and isolate logout',async()=>{
+ let finish!:(value:unknown)=>void;const pending=new Promise(resolve=>{finish=resolve;});
+ const resolveConfirmation=vi.fn().mockRejectedValueOnce(new Error('lost response')).mockImplementationOnce(()=>pending).mockResolvedValue({});
+ const client={setCsrfToken:vi.fn(),getSession:async()=>session('甲','a'),getMessages:async()=>({items:[],hasMore:false}),getCurrentState:async()=>{throw new Error('offline');},getUiPreferences:async()=>preferences('a',1),isReachable:async()=>true,resolveConfirmation,logout:async()=>undefined,login:async()=>session('乙','b')} as unknown as ApiClient;
+ render(<AppRuntime client={client}/>);await waitFor(()=>expect(capture.props?.model.session.kind).toBe('active'));
+ await act(async()=>{await capture.props!.actions.onConfirm!('c','approve');});
+ let retry:unknown;
+ act(()=>{retry=capture.props!.actions.onConfirm!('c','approve');void capture.props!.actions.onConfirm!('c','approve');void capture.props!.actions.onConfirm!('c','reject');});
+ await waitFor(()=>expect(resolveConfirmation).toHaveBeenCalledTimes(2));
+ expect(resolveConfirmation.mock.calls[0]![1]).toBe(resolveConfirmation.mock.calls[1]![1]);
+ await act(async()=>{await capture.props!.actions.onLogout!();await capture.props!.actions.onLogin!('b','pw');finish({});await retry;});
+ expect(capture.props?.model.actionError).toBeUndefined();
+ await act(async()=>{await capture.props!.actions.onConfirm!('c','approve');});
+ expect(resolveConfirmation).toHaveBeenCalledTimes(3);
+ expect(resolveConfirmation.mock.calls[2]![1]).not.toBe(resolveConfirmation.mock.calls[0]![1]);
+});
+
+test('modify retries use the same key only for unchanged fields',async()=>{
+ const modifyConfirmation=vi.fn().mockRejectedValue(new Error('network'));
+ const client={setCsrfToken:vi.fn(),getSession:async()=>session('甲','a'),getMessages:async()=>({items:[],hasMore:false}),getCurrentState:async()=>{throw new Error('offline');},getUiPreferences:async()=>preferences('a',1),isReachable:async()=>true,modifyConfirmation} as unknown as ApiClient;
+ render(<AppRuntime client={client}/>);await waitFor(()=>expect(capture.props?.model.session.kind).toBe('active'));
+ for(const value of ['70','70','71'])await act(async()=>{await capture.props!.actions.onModifyConfirmation!('c',{value});});
+ expect(modifyConfirmation).toHaveBeenCalledTimes(3);
+ expect(modifyConfirmation.mock.calls[0]![1]).toBe(modifyConfirmation.mock.calls[1]![1]);
+ expect(modifyConfirmation.mock.calls[2]![1]).not.toBe(modifyConfirmation.mock.calls[1]![1]);
+});

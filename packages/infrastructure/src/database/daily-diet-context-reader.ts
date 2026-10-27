@@ -9,7 +9,7 @@ const NullableString = Type.Union([Type.String(), Type.Null()]);
 const RecordSchema = StrictObject({
   eventId: UUIDSchema, householdId: UUIDSchema, memberId: UUIDSchema, memberCount: Type.Integer({ minimum: 1 }),
   eventKind: Type.String(), eventState: Type.String(), confirmationStatus: Type.String(), superseded: Type.Boolean(),
-  occurredAt: NullableString, originalTimeExpression: NullableString, sourceMessageCreatedAt: NullableString, timezone: Type.String(),
+  occurredAt: NullableString, originalTimeExpression: NullableString, sourceMessageCreatedAt: NullableString, sourceMessageText:NullableString, timezone: Type.String(),
   occurredEndAt: NullableString, timePrecision: Type.String(),
   details: JsonValueRef, personalDetails: JsonValueRef, personalStatus: NullableString, currentVersion: Type.Integer({ minimum: 1 }),
   personalVersion: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]), detailsTruncated: Type.Boolean(),
@@ -22,7 +22,7 @@ async function rowsFor(tx: Executor, householdId: string, where: RawBuilder<unkn
     SELECT e.id AS "eventId", e.household_id AS "householdId", hm.member_id AS "memberId",
       (SELECT count(*)::integer FROM health_event_members all_members WHERE all_members.household_id=e.household_id AND all_members.health_event_id=e.id) AS "memberCount",
       e.event_kind AS "eventKind", e.event_state AS "eventState", e.confirmation_status AS "confirmationStatus", (e.superseded_by_event_id IS NOT NULL) AS superseded,
-      coalesce(md.occurred_start_at,e.occurred_start_at) AS "occurredAt", e.original_time_expression AS "originalTimeExpression", source.message_created_at AS "sourceMessageCreatedAt", e.timezone,
+      coalesce(md.occurred_start_at,e.occurred_start_at) AS "occurredAt", e.original_time_expression AS "originalTimeExpression", source.message_created_at AS "sourceMessageCreatedAt", source.message_text AS "sourceMessageText", e.timezone,
       coalesce(md.occurred_end_at,e.occurred_end_at) AS "occurredEndAt", coalesce(md.time_precision,e.time_precision) AS "timePrecision",
       CASE WHEN octet_length(e.event_data_json::text)<=8000 THEN e.event_data_json ELSE 'null'::jsonb END AS details,
       CASE WHEN octet_length(md.detail_json::text)<=8000 THEN md.detail_json ELSE 'null'::jsonb END AS "personalDetails",
@@ -32,13 +32,14 @@ async function rowsFor(tx: Executor, householdId: string, where: RawBuilder<unkn
     JOIN health_event_members hm ON hm.household_id=e.household_id AND hm.health_event_id=e.id
     LEFT JOIN health_event_member_details md ON md.household_id=e.household_id AND md.health_event_id=e.id AND md.member_id=hm.member_id
     LEFT JOIN LATERAL (
-      SELECT max(m.created_at) AS message_created_at
+      SELECT m.created_at AS message_created_at, m.original_text AS message_text
       FROM health_event_sources hs
       JOIN source_items si ON si.household_id=hs.household_id AND si.id=hs.source_item_id
       LEFT JOIN attachment_derivatives d ON d.household_id=si.household_id AND d.id=si.attachment_derivative_id
       LEFT JOIN attachments a ON a.household_id=si.household_id AND a.id=coalesce(si.attachment_id,d.attachment_id)
       JOIN messages m ON m.household_id=si.household_id AND m.id=coalesce(si.message_id,a.message_id) AND m.role='user'
       WHERE hs.household_id=e.household_id AND hs.health_event_id=e.id AND hs.usage_role='original_statement'
+      ORDER BY m.created_at DESC, m.id DESC LIMIT 1
     ) source ON true
     WHERE e.household_id=${householdId} AND (${where})
     ORDER BY coalesce(md.occurred_start_at,e.occurred_start_at,source.message_created_at) DESC NULLS LAST,e.id,hm.member_id

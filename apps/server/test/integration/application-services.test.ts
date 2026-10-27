@@ -58,9 +58,9 @@ test('确认 HTTP 修改只替换服务端允许的测量字段并直接生效',
   expect((await database.repositories.sourceItems.listIncludingHistory(actor.householdId)).items.filter(item => item.sourceKind === 'user_confirmation')).toHaveLength(1);
   expect((await database.repositories.agentRuns.listIncludingHistory(actor.householdId)).items).toHaveLength(0);
 });
-test('确认 HTTP 按测量类型校验数值并保留候选单位', async () => {
+test('确认 HTTP 按测量类型校验文档提取候选数值并保留单位', async () => {
   const { actor, command, dependencies, subject, session } = await setup();
-  const pending = await createHealthEventService(dependencies).execute(actor, command({ action: 'health_event.record', payload: { relatedMemberRefs: [subject.id], eventKind: 'measurement', occurredAt: time, eventState: 'occurred', statementKind: 'family_report', detailsSchemaVersion: 1, details: { metric: 'temperature', value: 38.5, unit: 'C' } } }));
+  const pending = await createHealthEventService(dependencies).execute(actor, command({ action: 'health_event.record', payload: { relatedMemberRefs: [subject.id], eventKind: 'measurement', occurredAt: time, eventState: 'occurred', statementKind: 'document_extract', detailsSchemaVersion: 1, details: { metric: 'temperature', value: 38.5, unit: 'C' } } }));
   const confirmationId = pending.confirmation!.confirmationRef;
   await expect(database.confirmationHttp.resolve({ ...actor, sessionId: session.id }, confirmationId, { clientActionKey: 'temperature-impossible', decision: 'modify', fields: { value: 3 } })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
   const result = await database.confirmationHttp.resolve({ ...actor, sessionId: session.id }, confirmationId, { clientActionKey: 'temperature-valid', decision: 'modify', fields: { value: 37.2 } });

@@ -9,7 +9,7 @@ export type DailyDietContext = { groups: DailyDietGroup[]; coverageNotes: string
 export type DailyDietRecord = {
   eventId: string; householdId: string; memberId: string; memberCount: number;
   eventKind: string; eventState: string; confirmationStatus: string; superseded: boolean;
-  occurredAt: string | null; originalTimeExpression: string | null; sourceMessageCreatedAt: string | null; timezone: string;
+  occurredAt: string | null; originalTimeExpression: string | null; sourceMessageCreatedAt: string | null; sourceMessageText?: string | null; timezone: string;
   occurredEndAt?: string | null; timePrecision?: string;
   details: JsonValue; personalDetails: JsonValue; personalStatus: string | null; currentVersion: number;
   personalVersion?: number | null;
@@ -29,13 +29,21 @@ function localDate(instant: string, timezone: string): string | null {
 }
 
 /** Resolve a scope only; never changes the stored health-event time or consults the wall clock. */
-export function resolveDietScopeDate(input: Pick<DailyDietRecord, 'occurredAt' | 'occurredEndAt' | 'timePrecision' | 'originalTimeExpression' | 'sourceMessageCreatedAt' | 'timezone'>): string | null {
+export function resolveDietScopeDate(input: Pick<DailyDietRecord, 'occurredAt' | 'occurredEndAt' | 'timePrecision' | 'originalTimeExpression' | 'sourceMessageCreatedAt' | 'sourceMessageText' | 'timezone'>): string | null {
   if (input.occurredAt) {
     const start = localDate(input.occurredAt, input.timezone);
     if (input.timePrecision === 'range' && (!input.occurredEndAt || localDate(input.occurredEndAt, input.timezone) !== start)) return null;
     return start;
   }
   const expression = input.originalTimeExpression?.replace(/\s+/gu, '') ?? '';
+  const bare = /^(?:早上|上午|中午|下午|晚上|夜间|凌晨|早餐|午餐|晚餐|夜宵|加餐|早饭|午饭|晚饭)(?:\d{1,2}(?::\d{2}|：\d{2}|点(?:\d{1,2}分)?))?$/u.test(expression);
+  if(bare){
+    const source=input.sourceMessageText??'';
+    // An extractor may have omitted a day qualifier; do not override explicit history.
+    if(/哪天|哪一天|什么时候|日期.{0,6}(?:不详|不明|不确定|记不清|忘|不记得)/u.test(source))return null;
+    if(/昨天|昨日|前天|大前天|明天|后天|上周|上星期|上个月|去年|前几天|之前|那天|某天|周[一二三四五六日天]|星期[一二三四五六日天]|\d{1,4}[年月日]|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/]\d{1,2}/u.test(source))return null;
+    return input.sourceMessageCreatedAt?localDate(input.sourceMessageCreatedAt,input.timezone):null;
+  }
   const match = /^(今天|今日|昨天|昨日|前天)(?:的)?(?:(?:早上|上午|中午|下午|晚上|夜间|凌晨|早餐|午餐|晚餐|夜宵|加餐|早饭|午饭|晚饭|早|午|晚))?(?:\d{1,2}(?::\d{2}|：\d{2}|点(?:\d{1,2}分)?))?$/u.exec(expression);
   if (!match || !input.sourceMessageCreatedAt) return null;
   const anchor = localDate(input.sourceMessageCreatedAt, input.timezone);

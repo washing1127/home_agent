@@ -70,7 +70,7 @@ export interface PwaUiActions {
   readonly onAddAttachment?: (file?: File) => void;
   readonly onRetryAttachment?: (attachmentId: string) => void;
   readonly onRemoveAttachment?: (attachmentId: string) => void;
-  readonly onConfirm?: (confirmationId: string, decision: 'approve' | 'reject') => void;
+  readonly onConfirm?: (confirmationId: string, decision: 'approve' | 'reject') => boolean | void | Promise<boolean | void>;
   readonly onModifyConfirmation?: (confirmationId: string, fields: { value: string }) => boolean | Promise<boolean>;
   readonly onTodoAction?: (todoId: string, action: 'complete' | 'snooze') => void;
   readonly onTtsAction?: (messageId: string, action: 'request' | 'pause' | 'resume' | 'stop') => void;

@@ -5,7 +5,7 @@ import { ApiClient } from '../api/http-client';
 import { createSseClient } from '../api/sse-client';
 import type { AttachmentModel, ChatMessage, ConnectionState } from '../features/chat/types';
 import { App, type PwaUiModel } from './App';
-import {activityForRunStatus,activityForSnapshot} from './reply-activity';
+import {createReplyActivityTracker} from './reply-activity';
 import { createPwaState } from './state';
 import { cropAvatarImageBlob } from '../features/settings/AvatarEditor';
 import type { MemoryView } from '../api/schemas';
@@ -108,6 +108,10 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   const loadGeneration = useRef(0);
   const sessionGeneration=useRef(0);
   const processingVersion=useRef<string | undefined>(undefined);
+  const replyActivity=useRef(createReplyActivityTracker());
+  const confirmationKeys=useRef(new Map<string,string>());
+  const confirmationRequests=useRef(new Map<string,{operation:string;promise:Promise<boolean>}>());
+  const confirmedOperations=useRef(new Set<string>());
   const audioByMessage = useRef(new Map<string, HTMLAudioElement>());
   const ttsKeys = useRef(new Map<string, string>());
   const setTts = useCallback((messageId: string, status: NonNullable<ChatMessage['tts']>['status']) => setMessages(current => current.map(message => message.id === messageId ? { ...message, tts: { status } } : message)), []);
@@ -122,7 +126,17 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
       if(processingVersion.current!==undefined&&BigInt(version)<BigInt(processingVersion.current))return false;
       processingVersion.current=version;
     }
-    setAssistantActivity(state.status==='fulfilled'?activityForSnapshot(state.value.activeRuns,state.value.conversation.processingVersion):undefined);
+    if(state.status==='fulfilled'){
+      setAssistantActivity(replyActivity.current.snapshot(state.value.activeRuns,state.value.conversation.processingVersion));
+      const pending=replyActivity.current.pendingRunId();
+      if(pending&&!state.value.activeRuns.some(run=>run.id===pending)){
+        // Active-only snapshots omit completed runs; verify the tracked run instead of blinking off.
+        void runtimeClient.getRun(pending).then(run=>{
+          if(generation!==loadGeneration.current)return;
+          replyActivity.current.accept(run);setAssistantActivity(replyActivity.current.value());
+        }).catch(()=>undefined);
+      }
+    }
     if (state.status === 'fulfilled') pwaState.current.applySnapshot(state.value);
     if (preferences.status === 'fulfilled') setUiPreferences(preferences.value);
     if (page.status === 'fulfilled') {
@@ -152,7 +166,10 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   useEffect(() => {
     if (!session) return;
     const storedCursor = localStorage.getItem('home-health:last-event-id') ?? undefined;
-    const sse = createSseClient({ ...(storedCursor ? { lastEventId: storedCursor } : {}), onCursor: value => localStorage.setItem('home-health:last-event-id', value), onEvent: event => { const result = pwaState.current.applyEvent(event); if (result.applied) void load(session); }, onResyncRequired: payload => { void load(session).then(ok => { if (ok) localStorage.setItem('home-health:last-event-id', payload.watermark); else setConnection('reconnecting'); }); }, onSessionRevoked: () => { setConnection('session_invalid'); setSessionInvalid(true); }, onProtocolError: () => setConnection('reconnecting'), onTransportError:()=>setConnection('reconnecting'),onOpen:()=>setConnection(navigator.onLine?'online':'offline') });
+    const sse = createSseClient({ ...(storedCursor ? { lastEventId: storedCursor } : {}), onCursor: value => localStorage.setItem('home-health:last-event-id', value), onEvent: event => { const result = pwaState.current.applyEvent(event); if (result.applied) {
+      if(event.eventType==='agent_run_progress')setAssistantActivity(replyActivity.current.progress(event.payload.runId,event.payload.status,event.entityVersion));
+      void load(session);
+    } }, onResyncRequired: payload => { void load(session).then(ok => { if (ok) localStorage.setItem('home-health:last-event-id', payload.watermark); else setConnection('reconnecting'); }); }, onSessionRevoked: () => { setConnection('session_invalid'); setSessionInvalid(true); }, onProtocolError: () => setConnection('reconnecting'), onTransportError:()=>setConnection('reconnecting'),onOpen:()=>setConnection(navigator.onLine?'online':'offline') });
     sse.start(); return () => sse.stop();
   }, [load, session, sseGeneration]);
 
@@ -176,10 +193,33 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
     return startReconnectPolling(()=>load(session),10_000);
   },[load,session]);
 
+  const submitConfirmation=(id:string,decision:'approve'|'reject'|'modify',fields?:{value:number}):Promise<boolean>=>{
+    const operation=JSON.stringify([id,decision,fields??null]);
+    const inFlight=confirmationRequests.current.get(id);
+    if(inFlight)return inFlight.operation===operation?inFlight.promise:Promise.resolve(false);
+    if(confirmedOperations.current.has(operation))return Promise.resolve(true);
+    const identity=sessionGeneration.current;
+    const key=confirmationKeys.current.get(operation)??crypto.randomUUID();
+    confirmationKeys.current.set(operation,key);setActionError(undefined);
+    const promise=Promise.resolve().then(async()=>{
+      try{
+        if(identity!==sessionGeneration.current)return false;
+        if(decision==='modify')await runtimeClient.modifyConfirmation(id,key,fields!);
+        else await runtimeClient.resolveConfirmation(id,key,decision);
+        if(identity!==sessionGeneration.current)return false;
+        confirmedOperations.current.add(operation);
+        setMessages(current=>current.map(message=>message.confirmation?.id===id?{...message,confirmation:{...message.confirmation,status:decision==='reject'?'rejected':decision==='modify'?'modified':'approved'}}:message));
+        if(session)await load(session);
+        return true;
+      }catch{if(identity===sessionGeneration.current)setActionError('确认操作未完成，请重试。');return false;}
+      finally{if(identity===sessionGeneration.current)confirmationRequests.current.delete(id);}
+    });
+    confirmationRequests.current.set(id,{operation,promise});return promise;
+  };
   const model: PwaUiModel = useMemo(() => ({ session: session ? { kind: 'active', memberName: session.memberName, connection } : sessionInvalid ? { kind: 'invalid' } : { kind: 'invite' }, messages, attachments, todos: [], uiPreferences, ...(assistantActivity?{assistantActivity}:{}), ...(memoryEditor?{memoryEditor}:{}), ...(actionError ? { actionError } : {}) }), [actionError, assistantActivity, attachments, connection, memoryEditor, messages, session, sessionInvalid, uiPreferences]);
   return <App key={identityEpoch} model={model} actions={{
-    onLogin: async (username,password) => {const generation=++sessionGeneration.current;loadGeneration.current+=1;processingVersion.current=undefined;setAssistantActivity(undefined);setActionError(undefined);setMemoryEditor(undefined);setUiPreferences(defaultUiPreferences());try{const active=await runtimeClient.login(username,password);if(generation!==sessionGeneration.current)return;runtimeClient.setCsrfToken(active.csrfToken);setSessionInvalid(false);setSession(active);setIdentityEpoch(current=>current+1);await load(active);}catch{if(generation===sessionGeneration.current)setActionError('用户名或密码错误。');}},
-    onLogout:async()=>{sessionGeneration.current+=1;loadGeneration.current+=1;processingVersion.current=undefined;localStorage.removeItem('home-health:last-event-id');pwaState.current=createPwaState();for(const audio of audioByMessage.current.values())audio.pause();audioByMessage.current.clear();ttsKeys.current.clear();setSession(undefined);setSessionInvalid(false);setMessages([]);setAttachments([]);setMemoryEditor(undefined);setUiPreferences(defaultUiPreferences());setActionError(undefined);setAssistantActivity(undefined);setIdentityEpoch(current=>current+1);await runtimeClient.logout().catch(()=>undefined);},
+    onLogin: async (username,password) => {const generation=++sessionGeneration.current;loadGeneration.current+=1;processingVersion.current=undefined;replyActivity.current.reset();confirmationKeys.current.clear();confirmationRequests.current.clear();confirmedOperations.current.clear();setAssistantActivity(undefined);setActionError(undefined);setMemoryEditor(undefined);setUiPreferences(defaultUiPreferences());try{const active=await runtimeClient.login(username,password);if(generation!==sessionGeneration.current)return;runtimeClient.setCsrfToken(active.csrfToken);setSessionInvalid(false);setSession(active);setIdentityEpoch(current=>current+1);await load(active);}catch{if(generation===sessionGeneration.current)setActionError('用户名或密码错误。');}},
+    onLogout:async()=>{sessionGeneration.current+=1;loadGeneration.current+=1;processingVersion.current=undefined;replyActivity.current.reset();confirmationKeys.current.clear();confirmationRequests.current.clear();confirmedOperations.current.clear();localStorage.removeItem('home-health:last-event-id');pwaState.current=createPwaState();for(const audio of audioByMessage.current.values())audio.pause();audioByMessage.current.clear();ttsKeys.current.clear();setSession(undefined);setSessionInvalid(false);setMessages([]);setAttachments([]);setMemoryEditor(undefined);setUiPreferences(defaultUiPreferences());setActionError(undefined);setAssistantActivity(undefined);setIdentityEpoch(current=>current+1);await runtimeClient.logout().catch(()=>undefined);},
     onSend: async (text,clientMessageKey) => {
       const identity=sessionGeneration.current;
       const attachmentIds = attachments.flatMap(item => item.state === 'stored' && item.serverId ? [item.serverId] : []);
@@ -187,7 +227,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
       if(identity!==sessionGeneration.current)return false;
       if(processingVersion.current===undefined||BigInt(result.run.processingVersion)>BigInt(processingVersion.current)){
         processingVersion.current=result.run.processingVersion;
-        setAssistantActivity(activityForRunStatus(result.run.status));
+        replyActivity.current.accept(result.run);setAssistantActivity(replyActivity.current.value());
       }
       setAttachments([]);
       setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, { id: result.message.id, role: 'user', text: result.message.originalText ?? '附件消息', delivery: 'saved' }]);
@@ -209,8 +249,8 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
     onRemoveAttachment: id => setAttachments(current => current.filter(item => item.id !== id)),
     onFontScaleChange: value => { const generation=sessionGeneration.current;setActionError(undefined); void runtimeClient.updateUiPreferences({ schemaVersion: 1, fontScale: value, expectedVersion: uiPreferences.version }).then(result=>{if(generation===sessionGeneration.current)setUiPreferences(result);}).catch(() => {if(generation===sessionGeneration.current)setActionError('字体大小未能保存，请重试。');}); },
     onAvatarChange: (target,file) => { const generation=sessionGeneration.current;setActionError(undefined); void cropAvatarImageBlob(file).then(blob => commitAvatarUpload(uiPreferences, runtimeClient.uploadAvatar(target, blob, uiPreferences.version))).then(result=>{if(generation===sessionGeneration.current)setUiPreferences(result);}).catch(() => {if(generation===sessionGeneration.current)setActionError('头像上传失败，已保留原头像。');}); },
-    onConfirm: (id, decision) => { setActionError(undefined); void runtimeClient.resolveConfirmation(id, crypto.randomUUID(), decision).then(() => session && load(session)).catch(() => setActionError('确认操作未完成，请重试。')); },
-    onModifyConfirmation:async(id,fields)=>{setActionError(undefined);const value=Number(fields.value);if(!Number.isFinite(value))return false;try{await runtimeClient.modifyConfirmation(id,crypto.randomUUID(),{value});if(session)await load(session);return true;}catch{return false;}},
+    onConfirm: (id,decision)=>submitConfirmation(id,decision),
+    onModifyConfirmation:(id,fields)=>{const value=Number(fields.value);if(!fields.value.trim()||!Number.isFinite(value))return false;return submitConfirmation(id,'modify',{value});},
     onEditMemory:id=>{const generation=sessionGeneration.current;setActionError(undefined);void runtimeClient.getMemory(id).then(result=>{if(generation===sessionGeneration.current)setMemoryEditor(result);}).catch(()=>{if(generation===sessionGeneration.current)setActionError('记忆暂时无法打开，请重试。');});},
     onCloseMemoryEditor:()=>setMemoryEditor(undefined),
     onSaveMemory:input=>{setActionError(undefined);void commitMemoryUpdate(runtimeClient.updateMemory(input.memoryId,{schemaVersion:1,expectedVersion:input.expectedVersion,fields:input.fields,reason:input.reason,clientActionKey:crypto.randomUUID()}),()=>runtimeClient.getMemory(input.memoryId)).then(result=>{setMemoryEditor(result.view);if(result.conflicted)setActionError('这条记忆已经变化，已刷新为最新版本，请重新确认。');else{setMemoryEditor(undefined);if(session)void load(session);}}).catch(()=>setActionError('记忆修改未能保存，请重试。'));},

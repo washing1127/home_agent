@@ -40,17 +40,17 @@ test('daily reads include every same-day member meal exactly once and exclude ot
   expect(value.groups[0]!.items.filter(item => item.isCurrent)).toHaveLength(1);
 });
 
-test('relative meal dates use the persisted source-message date and do not rewrite the event', async () => {
+test.each([['昨天午餐','虚构昨天午餐','2026-10-26'],['午餐','午餐吃了虚构米饭一碗','2026-10-27']] as const)('%s uses the persisted local source-message date without rewriting the event', async (expression,sourceText,expectedDate) => {
   const read = await reader(), family = await createFictionalHousehold(database);
-  const current = await meal(family, family.subject.id, { at: null, expression: '昨天午餐' });
+  const current = await meal(family, family.subject.id, { at: null, expression });
   const conversationId = fixtureId(), messageId = fixtureId(), sourceId = fixtureId();
   await context.query('INSERT INTO conversations(id,household_id,owner_member_id) VALUES ($1,$2,$3)', [conversationId, family.household.id, family.operator.id]);
-  await context.query(`INSERT INTO messages(id,household_id,conversation_id,sequence_no,role,operator_member_id,content_type,original_text,created_at) VALUES ($1,$2,$3,1,'user',$4,'text','虚构昨天午餐','2026-10-26T16:05:00Z')`, [messageId, family.household.id, conversationId, family.operator.id]);
+  await context.query(`INSERT INTO messages(id,household_id,conversation_id,sequence_no,role,operator_member_id,content_type,original_text,created_at) VALUES ($1,$2,$3,1,'user',$4,'text',$5,'2026-10-26T16:05:00Z')`, [messageId, family.household.id, conversationId, family.operator.id,sourceText]);
   await context.query(`INSERT INTO source_items(id,household_id,source_kind,message_id) VALUES ($1,$2,'message',$3)`, [sourceId, family.household.id, messageId]);
   await context.query(`INSERT INTO health_event_sources(id,household_id,health_event_id,source_item_id,usage_role) VALUES ($1,$2,$3,$4,'original_statement')`, [fixtureId(), family.household.id, current, sourceId]);
-  await meal(family, family.subject.id, { at: '2026-10-26T05:00:00Z' });
+  await meal(family, family.subject.id, { at: `${expectedDate}T05:00:00Z` });
   const value = await read(sqlDatabase, { householdId: family.household.id, currentEventIds: [current], memberRefs: { child: family.subject.id } });
-  expect(value.groups[0]).toMatchObject({ date: '2026-10-26', complete: true });
+  expect(value.groups[0]).toMatchObject({ date: expectedDate, complete: true });
   expect(value.groups[0]!.items).toHaveLength(2);
   expect((await context.query('SELECT occurred_start_at FROM health_events WHERE id=$1', [current])).rows[0]!.occurred_start_at).toBeNull();
 });
@@ -75,7 +75,12 @@ test('history read bounds retain the current meal and report incomplete coverage
 });
 
 test('non-diet receipt targets do not create misleading diet omissions and unknown dates stay undated', async () => {
-  const read = await reader(), family = await createFictionalHousehold(database), current = await meal(family, family.subject.id, { at: null, expression: '午餐' }), measurement = await meal(family, family.subject.id, { kind: 'measurement' });
+  const read = await reader(), family = await createFictionalHousehold(database), current = await meal(family, family.subject.id, { at: null, expression: '某天午餐' }), measurement = await meal(family, family.subject.id, { kind: 'measurement' });
+  const conversationId=fixtureId(),messageId=fixtureId(),sourceId=fixtureId();
+  await context.query('INSERT INTO conversations(id,household_id,owner_member_id) VALUES ($1,$2,$3)',[conversationId,family.household.id,family.operator.id]);
+  await context.query(`INSERT INTO messages(id,household_id,conversation_id,sequence_no,role,operator_member_id,content_type,original_text,created_at) VALUES ($1,$2,$3,1,'user',$4,'text','某天午餐，日期记不清了','2026-10-26T16:05:00Z')`,[messageId,family.household.id,conversationId,family.operator.id]);
+  await context.query(`INSERT INTO source_items(id,household_id,source_kind,message_id) VALUES ($1,$2,'message',$3)`,[sourceId,family.household.id,messageId]);
+  await context.query(`INSERT INTO health_event_sources(id,household_id,health_event_id,source_item_id,usage_role) VALUES ($1,$2,$3,$4,'original_statement')`,[fixtureId(),family.household.id,current,sourceId]);
   const value = await read(sqlDatabase, { householdId: family.household.id, currentEventIds: [current, measurement], memberRefs: { child: family.subject.id } });
   expect(value.coverageNotes).toEqual([]);
   expect(value.groups[0]).toMatchObject({ date: null, complete: false, items: [{ isCurrent: true }] });

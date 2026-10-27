@@ -5,6 +5,7 @@ import {expect,test,vi} from 'vitest';
 import {parseApplicationConfig} from '../src';
 import {buildServer} from '../src';
 import {createProductionWorkerOptions,developmentWorkerOptions, loadConfiguredWorkerFeatures, stopWorkerRuntime} from '../src/entrypoints/worker';
+import {runContext} from '../../../packages/application/test/support/agent';
 
 test('worker stop aborts an active handler immediately and remains bounded',async()=>{const shutdown=new AbortController(),stopQueue=vi.fn(async()=>{}),closeDatabase=vi.fn(async()=>{});let aborted=false;const active=new Promise<void>(resolve=>shutdown.signal.addEventListener('abort',()=>{aborted=true;resolve();},{once:true}));const started=Date.now();await stopWorkerRuntime({stopConsumers:[async()=>{await new Promise(resolve=>setTimeout(resolve,10));}],shutdown,active:new Set([active]),stopQueue,closeDatabase},50);expect(aborted).toBe(true);expect(Date.now()-started).toBeLessThan(200);expect(stopQueue).toHaveBeenCalledOnce();expect(closeDatabase).toHaveBeenCalledOnce();});
 
@@ -18,6 +19,7 @@ test('production provider module may configure TTS without exporting notificatio
 test('development worker enables fake agent, attachment and playable TTS consumers for local end-to-end acceptance',async()=>{
  const options=developmentWorkerOptions('/tmp/home-health-development-attachments');
  expect(options.agent).toBeDefined();
+ expect(options.agent?.nutrition).toBeUndefined();
  expect(options.attachment).toBeDefined();
  expect(options.tts).toBeDefined();
  const processor=await options.attachment!.createProcessor({attachmentProcessing:{}} as never);
@@ -38,6 +40,32 @@ test('reviewed production config assembles agent, attachment, summary and TTS co
  expect(options.summary).toBeDefined();
  expect(options.tts?.provider).toMatchObject({synthesize:expect.any(Function)});
  await expect(options.agent!.createRouter(database)).resolves.toBeDefined();
+ expect(options.agent?.nutrition).toBeUndefined();
+});
+
+test('production Worker routes optional nutrition through Boohee with its own file secret and audited calls',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'home-health-boohee-options-'));
+ await Promise.all([writeFile(join(root,'deepseek_api_key'),'fictional-deepseek-key\n'),writeFile(join(root,'siliconflow_api_key'),'fictional-siliconflow-key\n'),writeFile(join(root,'boohee_api_key'),'fictional-boohee-key\n')]);
+ const config=parseApplicationConfig(await readFile('deploy/config/application.example.json','utf8'));
+ config.providers.push({instanceName:'boohee-main',providerType:'nutrition',adapterName:'boohee-food-database',enabled:true,serviceOrModel:'food-search-detail-v1',secretRefs:{apiKey:'provider.boohee.api_key'},capabilities:{supportsAbort:true,supportsProviderIdempotency:false,supportsResultLookup:false,reportsUsage:false,reportsCost:false,supportsMealAnalysis:true},limits:{maxCacheEntries:256,cacheTtlMs:86_400_000}});
+ config.routes.nutrition={preferred:'boohee-main',fallbacks:[],retry:{maxAttemptsPerProvider:1,baseDelayMs:0,maxDelayMs:0},circuit:{failureThreshold:3,cooldownMs:1000,probeLimit:1}};
+ const begin=vi.fn(async()=> '018f0f4d-7b35-7cc0-9d39-01b718eef001'),finish=vi.fn(async()=>true);
+ const database={providerCallAudit:{begin,finish},attachmentProcessing:{},summaries:{}} as never;
+ const fetcher=vi.fn(async(url:string|URL|Request,init?:RequestInit)=>{
+  const parsed=new URL(String(url));expect(parsed.origin+parsed.pathname).toBe('https://api.boohee.com/open-apis/v1/food/search');
+  expect(new Headers(init?.headers).get('x-api-key')).toBe('fictional-boohee-key');
+  expect(init?.method).toBe('GET');expect(init?.body).toBeUndefined();expect(parsed.searchParams.get('keyword')).toBe('虚构米饭');expect(String(url)).not.toContain('不得发送');
+  return new Response(JSON.stringify({code:0,message:'ok',data:{foods:[{code:'fictional-rice',name:'虚构米饭',calories:116,protein:2.6,fat:0.3,carbohydrate:25.7}]}}),{status:200});
+ });
+ vi.stubGlobal('fetch',fetcher);
+ try{
+  const options=await createProductionWorkerOptions(config,database,{secretsRoot:root,attachmentRoot:'/tmp/fictional-production-attachments'});
+  expect(options.agent?.nutrition).toEqual(expect.any(Function));
+  const run={...runContext(),deadlineAt:new Date(Date.now()+60_000)};
+  const result=await options.agent!.nutrition!(run,{coverageNotes:[],groups:[{memberRef:'member-1',date:'2026-10-27',timezone:'Asia/Shanghai',complete:true,coverageNotes:[],items:[{eventRef:'diet-1',isCurrent:true,intakeStatus:'reported',details:{food:'虚构米饭',amount:200,unit:'克',diagnosis:'不得发送'}}]}]});
+  expect(result).toMatchObject([{eventRef:'diet-1',energyKcal:232,proteinGrams:5.2,carbohydrateGrams:51.4,fatGrams:0.6}]);
+  expect(begin).toHaveBeenCalledOnce();expect(finish).toHaveBeenCalledOnce();expect(fetcher).toHaveBeenCalledOnce();
+ }finally{vi.unstubAllGlobals();}
 });
 
 test('reverse proxy headers are trusted only from configured proxy addresses',async()=>{

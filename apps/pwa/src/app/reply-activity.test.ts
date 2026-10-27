@@ -6,3 +6,28 @@ test('retry is distinct and an older conversation version cannot keep the indica
  expect(activityForRunStatus('failed_retryable')).toBe('retrying');
  expect(activityForSnapshot([{processingVersion:'1',status:'calling_model'},{processingVersion:'2',status:'completed'}],'2')).toBeUndefined();
 });
+
+test('missing snapshots preserve activity until a newer explicit terminal status, without stale revival', async()=>{
+ const {createReplyActivityTracker}=await import('./reply-activity');
+ const tracker=createReplyActivityTracker();
+ tracker.accept({id:'r',processingVersion:'2',entityVersion:'1',status:'queued'});
+ expect(tracker.snapshot([],'2')).toBe('replying');
+ expect(tracker.pendingRunId()).toBe('r');
+ tracker.progress('r','completed','3');
+ expect(tracker.value()).toBeUndefined();
+ tracker.snapshot([{id:'r',processingVersion:'2',entityVersion:'2',status:'calling_model'}],'2');
+ expect(tracker.value()).toBeUndefined();
+ tracker.accept({id:'new',processingVersion:'3',entityVersion:'1',status:'queued'});
+ tracker.progress('r','completed','4');
+ expect(tracker.value()).toBe('replying');
+ tracker.reset();expect(tracker.value()).toBeUndefined();
+});
+
+test('an authoritative run read ends missing activity, and a newer conversation supersedes old activity',async()=>{
+ const {createReplyActivityTracker}=await import('./reply-activity');const tracker=createReplyActivityTracker();
+ tracker.accept({id:'r',processingVersion:'1',status:'queued'});
+ tracker.snapshot([],'1');tracker.accept({id:'r',processingVersion:'1',status:'failed_terminal',entityVersion:'5'});
+ expect(tracker.value()).toBeUndefined();expect(tracker.pendingRunId()).toBeUndefined();
+ tracker.accept({id:'n',processingVersion:'2',status:'calling_model',entityVersion:'2'});
+ expect(tracker.snapshot([],'3')).toBeUndefined();
+});

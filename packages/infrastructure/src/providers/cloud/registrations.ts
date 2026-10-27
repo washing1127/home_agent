@@ -1,5 +1,6 @@
 import { Type } from '@sinclair/typebox';
 import type { ProviderRegistration } from '@home-health/application';
+import { BooheeFoodDatabaseProvider, type BooheeFoodDatabaseOptions } from './boohee';
 import {
   DeepSeekDocumentPageProvider,
   DeepSeekModelProvider,
@@ -28,7 +29,21 @@ export function createInitialCloudProviderRegistrations(dependencies: InitialClo
   const asr: ProviderRegistration = { providerType: 'speech_to_text', adapterName: 'siliconflow-asr', adapterVersion: '1', requiredSecretSlots: ['credential'], capabilitiesSchema: capability({ supportsSegmentTimestamps: Type.Boolean(), supportsSpeakerDiarization: Type.Boolean(), supportsDialectHints: Type.Boolean() }), limitsSchema: limits({ maxAudioBytes: Type.Integer({ minimum: 1 }), maxAudioSeconds: Type.Integer({ minimum: 1 }) }), create: ({ config, secrets }) => new SiliconFlowSpeechToTextProvider({ instanceName: config.instanceName, model: config.serviceOrModel, apiKey: secrets.credential!, ...(config.endpoint ? { endpoint: config.endpoint } : {}), ...(dependencies.fetch ? { fetch: dependencies.fetch } : {}), ...readAudioLimit(config.limits) }) };
   const tts: ProviderRegistration = { providerType: 'text_to_speech', adapterName: 'siliconflow-tts', adapterVersion: '1', requiredSecretSlots: ['credential'], capabilitiesSchema: capability({ supportsAudioStreaming: Type.Boolean() }), limitsSchema: limits({ maxCharacters: Type.Integer({ minimum: 1 }), maxAudioBytes: Type.Integer({ minimum: 1 }) }), create: ({ config, secrets }) => new SiliconFlowTextToSpeechSynthesizer({ instanceName: config.instanceName, model: config.serviceOrModel, apiKey: secrets.credential!, ...(config.endpoint ? { endpoint: config.endpoint } : {}), ...(dependencies.fetch ? { fetch: dependencies.fetch } : {}), ...readCharacterLimit(config.limits), ...readTtsAudioLimit(config.limits) }) };
   const notification: ProviderRegistration = { providerType: 'notification', adapterName: 'standard-web-push', adapterVersion: '1', requiredSecretSlots: ['publicKey', 'privateKey'], capabilitiesSchema: capability({ supportsWebPush: Type.Boolean(), supportsDeliveryLookup: Type.Boolean() }), limitsSchema: limits({ maxPayloadBytes: Type.Integer({ minimum: 1 }) }), create: ({ config, secrets }) => { if (!dependencies.webPush) throw new Error('Web Push dependencies are unavailable'); return new WebPushNotificationProvider({ instanceName: config.instanceName, vapidSubject: dependencies.webPush.vapidSubject, publicKey: secrets.publicKey!, privateKey: secrets.privateKey!, resolveSubscription: dependencies.webPush.resolveSubscription, send: dependencies.webPush.send }); } };
-  return [model, vision, document, asr, tts, notification];
+  const nutrition: ProviderRegistration = {
+    providerType: 'nutrition', adapterName: 'boohee-food-database', adapterVersion: '1', requiredSecretSlots: ['apiKey'],
+    capabilitiesSchema: Type.Object({ supportsAbort: Type.Literal(true), supportsProviderIdempotency: Type.Literal(false), supportsResultLookup: Type.Literal(false), reportsUsage: Type.Literal(false), reportsCost: Type.Literal(false), supportsMealAnalysis: Type.Literal(true) }, { additionalProperties: false }),
+    limitsSchema: Type.Object({
+      maxResponseBytes: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_048_576 })),
+      timeoutMs: Type.Optional(Type.Integer({ minimum: 1, maximum: 30_000 })),
+      cacheTtlMs: Type.Optional(Type.Integer({ minimum: 1, maximum: 86_400_000 })),
+      maxCacheEntries: Type.Optional(Type.Integer({ minimum: 1, maximum: 512 })),
+    }, { additionalProperties: false }),
+    create: ({ config, secrets }) => {
+      if ((config.endpoint !== undefined && config.endpoint !== 'https://api.boohee.com') || config.serviceOrModel !== 'food-search-detail-v1') throw new Error('Unsupported Boohee service configuration.');
+      return new BooheeFoodDatabaseProvider({ instanceName: config.instanceName, apiKey: secrets.apiKey!, ...(dependencies.fetch ? { fetch: dependencies.fetch } : {}), ...readBooheeLimits(config.limits) });
+    },
+  };
+  return [model, vision, document, asr, tts, notification, nutrition];
 }
 
 function readNumber(value: unknown, key: string) { const raw = value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined; return typeof raw === 'number' ? raw : undefined; }
@@ -37,3 +52,11 @@ function readAudioLimit(value: unknown) { const maxAudioBytes = readNumber(value
 function readCharacterLimit(value: unknown) { const maxCharacters = readNumber(value, 'maxCharacters'); return maxCharacters === undefined ? {} : { maxCharacters }; }
 function readTtsAudioLimit(value: unknown) { const maxAudioBytes = readNumber(value, 'maxAudioBytes'); return maxAudioBytes === undefined ? {} : { maxAudioBytes }; }
 function readOutputLimit(value: unknown) { const maxOutputTokens = readNumber(value, 'maxOutputTokens'); return maxOutputTokens === undefined ? {} : { maxOutputTokens }; }
+function readBooheeLimits(value: unknown): Pick<BooheeFoodDatabaseOptions, 'maxResponseBytes' | 'timeoutMs' | 'cacheTtlMs' | 'maxCacheEntries'> {
+  const result: { maxResponseBytes?: number; timeoutMs?: number; cacheTtlMs?: number; maxCacheEntries?: number } = {};
+  for (const key of ['maxResponseBytes', 'timeoutMs', 'cacheTtlMs', 'maxCacheEntries'] as const) {
+    const number = readNumber(value, key);
+    if (number !== undefined) result[key] = number;
+  }
+  return result;
+}

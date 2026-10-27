@@ -2,6 +2,50 @@ import { describe, expect, it } from 'vitest';
 import { assertCompositeMembers, requiresConfirmation } from '../src';
 
 describe('关键健康事实确认规则', () => {
+  it.each([
+    { metric: 'weight', value: 62, unit: 'kg' },
+    { fieldType: 'height', value: 170, unit: 'cm' },
+    { measurement: 'temperature', value: 38.5, unit: 'C' },
+    { metric: 'blood_pressure', systolic: 120, diastolic: 80, unit: 'mmHg' },
+    { metric: 'blood_glucose', value: 5.6, unit: 'mmol/L' },
+    { fieldType: 'measurement', metric: 'weight', value: 70, unit: 'kg' },
+  ])('明确的常规测量可直接记录：$metric $fieldType $measurement', content => {
+    expect(requiresConfirmation({ kind: 'measurement', content, statementKind: 'family_report' })).toBe(false);
+  });
+
+  it('明确体重仅在自报来源清楚时免确认，critical 永远覆盖免确认规则', () => {
+    const content = { fieldType: 'weight', value: 62, unit: 'kg' };
+    expect(requiresConfirmation({ kind: 'health_fact', content, sensitivity: 'ordinary', statementKind:'self_report' })).toBe(false);
+    expect(requiresConfirmation({ kind: 'health_fact', content, sensitivity: 'ordinary' })).toBe(true);
+    expect(requiresConfirmation({ kind: 'health_fact', content, sensitivity: 'critical', statementKind:'self_report' })).toBe(true);
+    expect(requiresConfirmation({ kind: 'measurement', content: { ...content, sensitivity: 'critical' }, statementKind:'self_report' })).toBe(true);
+  });
+
+  it.each([
+    { metric: 'weight', value: 62 }, { value: 62, unit: 'kg' },
+    { metric: 'weight', value: 62, unit: 'cm' }, { metric: 'weight', value: -1, unit: 'kg' },
+    { metric: 'weight', value: 1000, unit: 'kg' }, { metric: 'weight', value: '62', unit: 'kg' },
+    { metric: 'unknown_metric', value: 62, unit: 'kg' },
+    { metric: 'weight', fieldType: 'height', value: 62, unit: 'kg' },
+    { metric: 'blood_pressure', systolic: 120, unit: 'mmHg' },
+    { metric: 'blood_pressure', systolic: 70, diastolic: 90, unit: 'mmHg' },
+    { metric: 'blood_glucose', value: 5.6, unit: 'mg' },
+    { metric: 'temperature', value: 100, unit: 'C' },
+    { metric: 'weight', value: 62, unit: 'kg', extra: { medicationName: '虚构药品' } },
+    { metric: 'weight', value: 62, unit: 'kg', diagnosis: '虚构诊断' },
+    { fieldType: 'examination_result', metric: 'weight', value: 62, unit: 'kg' },
+  ])('类型、单位、数值不明或带临床关键事实时仍须确认', content => {
+    expect(requiresConfirmation({ kind: 'measurement', content })).toBe(true);
+  });
+
+  it.each(['document_extract', 'external_data'])('从%s提取的测量继续确认', statementKind => {
+    expect(requiresConfirmation({ kind: 'measurement', content: { metric: 'weight', value: 62, unit: 'kg' }, statementKind })).toBe(true);
+  });
+
+  it.each(['medical', 'diagnosis', 'examination_result', 'unknown_fact'])('明确测量不能解除外层%s分类的确认要求', kind => {
+    expect(requiresConfirmation({kind,content:{metric:'weight',value:62,unit:'kg'}})).toBe(true);
+  });
+
   it('普通饮食陈述可以直接生效', () => {
     expect(requiresConfirmation({ kind: 'health_fact', content: { fieldType: 'diet', text: '午餐吃了半碗米饭' }, sensitivity: 'ordinary' })).toBe(false);
   });

@@ -11,6 +11,12 @@ function setup() {
 const critical = { ...memoryPayload, content: { fieldType: 'allergy', substance: '花生' } };
 
 describe('MemoryService 与 ConfirmationService', () => {
+  it('通用测量记忆无法区分报告与自报时，即使明确体重且标为ordinary仍确认',async()=>{
+    const {db,memory}=setup();
+    const result=await memory.execute(ACTOR,command({action:'memory.propose',payload:{...memoryPayload,content:{fieldType:'weight',value:62,unit:'kg'},sensitivity:'ordinary'}}));
+    expect(result.status).toBe('needs_confirmation');
+    expect(db.rows('memory_versions')[0]?.confirmationStatus).toBe('pending_confirmation');
+  });
   it('普通事实立即生效并保存来源，关键事实即使被模型标普通也只成为候选', async () => {
     const { db, memory } = setup();
     expect((await memory.execute(ACTOR, command({ action: 'memory.propose', payload: memoryPayload }))).status).toBe('succeeded');
