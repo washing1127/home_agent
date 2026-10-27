@@ -24,6 +24,7 @@ test('maps server confirmation cards into authoritative UI state', () => {
     attachments: [], deliveryState: 'saved', assistantState: 'complete',
     cards: [{ kind: 'confirmation', confirmation: { id: '018f47bb-3c22-7c21-8f34-1234567890ac', entityVersion: '3', status: 'confirmed', summary: '青霉素过敏', about: '王阿姨', editFields: [] } }],
   });
+  expect(model.createdAt).toBe('2026-09-20T10:00:00.000Z');
   expect(model.confirmation).toEqual({ id: '018f47bb-3c22-7c21-8f34-1234567890ac', summary: '青霉素过敏', about: '王阿姨', editFields: [], status: 'approved' });
 });
 

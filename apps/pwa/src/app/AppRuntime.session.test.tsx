@@ -18,7 +18,7 @@ afterEach(()=>{cleanup();capture.props=undefined;capture.onEvent=undefined;});
 test('a delayed submit acknowledgement cannot overwrite a completed snapshot',async()=>{
  let finishSend!:(value:unknown)=>void,completed=false;
  const pending=new Promise(resolve=>{finishSend=resolve;});
- const client={setCsrfToken:vi.fn(),getSession:vi.fn(async()=>session('成员甲','a')),getMessages:vi.fn(async()=>({items:completed?[{id:'reply',role:'assistant',content:{kind:'text',text:'回复已经完成'},attachments:[],assistantState:'complete'}]:[],hasMore:false})),getCurrentState:vi.fn(async()=>({conversation:{id:'c',processingVersion:completed?'2':'1',eventWatermark:'0',latestSequenceNo:'0'},activeRuns:[],attachments:[],confirmations:[]})),getUiPreferences:vi.fn(async()=>preferences('a',1)),isReachable:vi.fn(async()=>true),submitMessage:vi.fn(()=>pending)} as unknown as ApiClient;
+ const client={setCsrfToken:vi.fn(),getSession:vi.fn(async()=>session('成员甲','a')),getMessages:vi.fn(async()=>({items:completed?[{id:'reply',runId:'r',role:'assistant',content:{kind:'text',text:'回复已经完成'},attachments:[],assistantState:'complete'}]:[],hasMore:false})),getCurrentState:vi.fn(async()=>({conversation:{id:'c',processingVersion:completed?'2':'1',eventWatermark:'0',latestSequenceNo:'0'},activeRuns:[],attachments:[],confirmations:[]})),getUiPreferences:vi.fn(async()=>preferences('a',1)),isReachable:vi.fn(async()=>true),submitMessage:vi.fn(()=>pending)} as unknown as ApiClient;
  render(<AppRuntime client={client}/>);
  await waitFor(()=>expect(capture.props?.model.uiPreferences?.memberAvatar?.contentUrl).toBe('/a.webp'));
  await waitFor(()=>expect(capture.onEvent).toBeTypeOf('function'));
@@ -26,7 +26,7 @@ test('a delayed submit acknowledgement cannot overwrite a completed snapshot',as
  completed=true;
  act(()=>capture.onEvent!({eventId:'1',eventType:'agent_run_progress',entityVersion:'2',payload:{runId:'r',status:'completed'}}));
  await waitFor(()=>expect(capture.props?.model.messages[0]?.text).toBe('回复已经完成'));
- await act(async()=>{finishSend({message:{id:'sent',originalText:'虚构问题'},run:{status:'queued',processingVersion:'2'}});await sending;});
+ await act(async()=>{finishSend({message:{id:'sent',originalText:'虚构问题'},run:{id:'r',status:'queued',processingVersion:'2'}});await sending;});
  expect(capture.props?.model.assistantActivity).toBeUndefined();
 });
 
@@ -82,7 +82,7 @@ test('activity survives failed and empty refreshes but ends on authoritative ter
  expect(capture.props?.model.assistantActivity).toBe('replying');
  mode='empty';await act(async()=>capture.onEvent!({eventId:'2',eventType:'agent_run_progress',entityVersion:'3',payload:{runId:'r',status:'composing_response'}}));
  await waitFor(()=>expect(getRun).toHaveBeenCalled());expect(capture.props?.model.assistantActivity).toBe('replying');
- await act(async()=>capture.onEvent!({eventId:'3',eventType:'agent_run_progress',entityVersion:'4',payload:{runId:'r',status:'completed'}}));
+ await act(async()=>capture.onEvent!({eventId:'3',eventType:'agent_run_progress',entityVersion:'4',payload:{runId:'r',status:'failed_terminal'}}));
  expect(capture.props?.model.assistantActivity).toBeUndefined();
 });
 
@@ -111,4 +111,40 @@ test('modify retries use the same key only for unchanged fields',async()=>{
  expect(modifyConfirmation).toHaveBeenCalledTimes(3);
  expect(modifyConfirmation.mock.calls[0]![1]).toBe(modifyConfirmation.mock.calls[1]![1]);
  expect(modifyConfirmation.mock.calls[2]![1]).not.toBe(modifyConfirmation.mock.calls[1]![1]);
+});
+
+
+test('terminal progress waits for its reply in the message page without a blank activity frame',async()=>{
+ let finishPage!:(value:unknown)=>void;
+ let pending=false;
+ const client={setCsrfToken:vi.fn(),getSession:async()=>session('甲','a'),getMessages:()=>pending?new Promise(resolve=>{finishPage=resolve;}):Promise.resolve({items:[],hasMore:false}),getUiPreferences:async()=>preferences('a',1),isReachable:async()=>true,getCurrentState:async()=>({conversation:{id:'c',processingVersion:'1',eventWatermark:'0',latestSequenceNo:'0'},activeRuns:pending?[]:[{id:'r',processingVersion:'1',entityVersion:'1',status:'queued'}],attachments:[],confirmations:[]})} as unknown as ApiClient;
+ render(<AppRuntime client={client}/>);await waitFor(()=>expect(capture.props?.model.assistantActivity).toBe('replying'));
+ pending=true;
+ act(()=>capture.onEvent!({eventId:'1',eventType:'agent_run_progress',entityVersion:'2',payload:{runId:'r',status:'completed'}}));
+ expect(capture.props?.model.assistantActivity).toBe('replying');
+ await act(async()=>{finishPage({items:[{id:'reply',runId:'r',role:'assistant',createdAt:'2026-10-27T03:00:00Z',content:{kind:'text',text:'完成回复'},attachments:[],assistantState:'complete'}],hasMore:false});});
+ expect(capture.props?.model.messages[0]?.text).toBe('完成回复');
+ expect(capture.props?.model.assistantActivity).toBeUndefined();
+});
+
+test('posting and an empty same-version snapshot hand off to the acknowledged run without losing activity',async()=>{
+ let acknowledge!:(value:unknown)=>void;const pending=new Promise(resolve=>{acknowledge=resolve;});
+ let version='1';
+ const client={setCsrfToken:vi.fn(),getSession:async()=>session('甲','a'),getMessages:async()=>({items:[],hasMore:false}),getUiPreferences:async()=>preferences('a',1),isReachable:async()=>true,submitMessage:()=>pending,getCurrentState:async()=>({conversation:{id:'c',processingVersion:version,eventWatermark:'0',latestSequenceNo:'0'},activeRuns:[],attachments:[],confirmations:[]})} as unknown as ApiClient;
+ render(<AppRuntime client={client}/>);await waitFor(()=>expect(capture.props?.model.uiPreferences?.memberAvatar?.contentUrl).toBe('/a.webp'));
+ let sending:unknown;
+ act(()=>{sending=capture.props!.actions.onSend!('虚构消息','send-key');});
+ expect(capture.props?.model.assistantActivity).toBe('replying');
+ version='2';
+ await act(async()=>capture.onEvent!({eventId:'1',eventType:'message_saved',entityVersion:'1',payload:{messageId:'sent'}}));
+ expect(capture.props?.model.assistantActivity).toBe('replying');
+ await act(async()=>{acknowledge({message:{id:'sent',originalText:'虚构消息'},run:{id:'r',status:'queued',processingVersion:'2'}});await sending;});
+ expect(capture.props?.model.assistantActivity).toBe('replying');
+});
+
+test('a rejected message submission clears its pending activity without a phantom task',async()=>{
+ const client={setCsrfToken:vi.fn(),getSession:async()=>session('甲','a'),getMessages:async()=>({items:[],hasMore:false}),getUiPreferences:async()=>preferences('a',1),isReachable:async()=>true,submitMessage:async()=>{throw new Error('network');},getCurrentState:async()=>({conversation:{id:'c',processingVersion:'1',eventWatermark:'0',latestSequenceNo:'0'},activeRuns:[],attachments:[],confirmations:[]})} as unknown as ApiClient;
+ render(<AppRuntime client={client}/>);await waitFor(()=>expect(capture.props?.model.uiPreferences?.memberAvatar?.contentUrl).toBe('/a.webp'));
+ await act(async()=>{await expect(capture.props!.actions.onSend!('虚构失败')).rejects.toThrow('network');});
+ expect(capture.props?.model.assistantActivity).toBeUndefined();
 });

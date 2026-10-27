@@ -26,7 +26,7 @@ export function ChatScreen({ messages, attachments = [], actions, memberName='�
   useEffect(()=>{if(activity)end.current?.scrollIntoView?.({block:'end',behavior:'smooth'});},[activity]);
   return <section className="chat-screen" aria-label="聊天内容">
     <div className="message-list" aria-live="off">{messages.map((message) => {const own=message.role==='user';const sender=own?{id:'self',displayName:memberName,avatarUrl:memberAvatarUrl,fallbackText:memberName.slice(0,1)||'我',kind:'member' as const}:{id:'assistant',displayName:'家庭助手',avatarUrl:assistantAvatarUrl,fallbackText:'家',kind:message.role==='system'?'system' as const:'assistant' as const};return <MessageRow key={message.id} message={message} sender={sender} isOwn={own} actions={actions}/>;})}</div>
-    {activity?<div className="message-row message-row--other typing-row"><Avatar sender={{id:'assistant',displayName:'家庭助手',avatarUrl:assistantAvatarUrl,fallbackText:'家',kind:'assistant'}}/><div className="typing-indicator" role="status"><span className="typing-dots" aria-hidden="true"><i/><i/><i/></span><span>{activity==='retrying'?'正在重试…':'正在回复…'}</span></div><span/></div>:null}
+    {activity?<div className="message-row message-row--other typing-row"><Avatar sender={{id:'assistant',displayName:'家庭助手',avatarUrl:assistantAvatarUrl,fallbackText:'家',kind:'assistant'}}/><div className="typing-indicator" role="status"><span className="typing-dots" aria-hidden="true"><i/><i/><i/></span><span>{activity==='reconnecting'?'正在重连…':activity==='retrying'?'正在重试…':'正在回复…'}</span></div><span/></div>:null}
     <AttachmentList attachments={attachments} actions={actions} />
     <div ref={end} className="chat-end" aria-hidden="true" />
   </section>;

@@ -41,3 +41,7 @@ test('unresolved actual-intake qualifiers cannot use the whole serving as the co
 test('nested and Chinese actual intake qualifiers remain unresolved',()=>{
  for(const value of [{food:'包子',amount:{value:3,unit:'个',consumedFraction:0.5}},{food:'包子',amount:3,unit:'个',实际摄入:'一半'}]){expect(foodPortions(value)).toEqual([]);}
 });
+
+test('provider reads the same list and Chinese portion aliases as compact receipts',()=>{
+ for(const key of ['items','foods','食物'])expect(foodPortions({[key]:[{food:'虚构米饭',amount:2,unit:'碗'},{名称:'虚构配菜',份量:80,单位:'克'}]})).toEqual([{foodName:'虚构米饭',amount:2,unit:'碗'},{foodName:'虚构配菜',amount:80,unit:'克'}]);
+});

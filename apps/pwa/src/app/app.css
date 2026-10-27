@@ -38,6 +38,7 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .message { max-width: 100%; min-width: 0; padding: 0.8rem; overflow-wrap: anywhere; border-radius: 14px; background: #fff; box-shadow: 0 1px 2px #16251d1a; }
 .message p { margin: 0 0 0.35rem; white-space: pre-wrap; }
 .message--user { margin-left: auto; background: #d9f1e4; }
+.message-time { display: inline-block; color: #6b6b6b; font-size: 0.75rem; font-variant-numeric: tabular-nums; line-height: 1.4; margin-inline-start: auto; }
 .message-sender { color: var(--color-text-muted); font-size: 0.82rem; font-weight: 600; }
 .message--superseded { color: #66736b; background: #e9edeb; }
 .message-footer { display: flex; align-items: center; gap: 0.1rem; min-height: 1rem; margin-top: 0.15rem; }
@@ -45,6 +46,7 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .message-icon-button:hover, .message-icon-button[aria-expanded="true"] { background: #edf3ef; color: #315d4c; }
 .message-icon-button:focus-visible { outline: 2px solid #315d4c; outline-offset: 2px; }
 .message-delivery { display: inline-flex; margin-inline-start: auto; color: #6c8276; }
+.message-time + .message-delivery { margin-inline-start: 0.4rem; }
 .message-delivery svg { width: 15px; height: 15px; }
 .message-delivery--send_failed, .tts-state--failed { color: #b13d32; }
 .tts-actions, .tts-state { display: inline-flex; align-items: center; }

@@ -1,3 +1,4 @@
+import {dietFoodItems,dietFoodName,dietFoodAmount,dietFoodUnit} from './food-fields';
 import {hasUnresolvedIntake} from './intake-qualifiers';
 import {Type,type Static} from '@sinclair/typebox';
 import {StrictObject,parseOrThrow,type JsonValue} from '../../../contracts/src/common';
@@ -9,9 +10,9 @@ import type {ProviderAttemptContext,ProviderResult} from '../providers/types';
 
 export const MealNutrientsSchema=Type.Omit(NutritionEstimateSchema,['eventRef']);
 type Nutrients=Static<typeof MealNutrientsSchema>;
-const object=(value:JsonValue):Record<string,JsonValue>|undefined=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value:undefined;
+const object=(value:unknown):Record<string,unknown>|undefined=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:undefined;
 export type FoodPortion={foodName:string;amount:number;unit:string};
-function portion(value:JsonValue|undefined,unit?:JsonValue):{amount:number;unit:string}|undefined{
+function portion(value:unknown,unit?:unknown):{amount:number;unit:string}|undefined{
  if(typeof value==='number'&&Number.isFinite(value)&&value>0&&typeof unit==='string'&&unit.trim()&&unit.length<=20&&!/些|少许|适量|左右|大约|不详|未知/u.test(unit))return{amount:value,unit:unit.trim()};
  if(typeof value==='string'&&value.trim()&&value.length<=80){
   const text=value.replace(/\s+/gu,'');
@@ -26,14 +27,13 @@ function portion(value:JsonValue|undefined,unit?:JsonValue):{amount:number;unit:
 /** Only food and reported portion fields cross the public food-database boundary. */
 export function foodPortions(details:JsonValue):FoodPortion[]{
  const root=object(details);if(!root||hasUnresolvedIntake(root))return[];
- const source=root.foods??root.food??root;
- const items=Array.isArray(source)?source:[typeof source==='string'?{...root,name:source}:source];
+ const items=dietFoodItems(root);
  if(!items.length||items.length>16)return[];
  const result:FoodPortion[]=[];
  for(const raw of items){
   const item=object(raw);if(!item||hasUnresolvedIntake(item))return[];
-  const name=item.name??item.foodName??item.food_name??item.food;
-  const amount=portion(item.amount??item.quantity??item.portion??item.serving??item.servings??item.value,item.unit);
+  const name=dietFoodName(item);
+  const amount=portion(dietFoodAmount(item),dietFoodUnit(item));
   if(typeof name!=='string'||!name.trim()||name.trim().length>30||!amount)return[];
   result.push({foodName:name.trim(),...amount});
  }

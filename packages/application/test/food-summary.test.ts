@@ -25,3 +25,9 @@ test('serving counts are shown and unhandled actual-intake qualifiers cannot rep
 test('nested and Chinese actual intake qualifiers remain unresolved',()=>{
  for(const value of [{food:'包子',amount:{value:3,unit:'个',consumedFraction:0.5}},{food:'包子',amount:3,unit:'个',实际摄入:'一半'}]){expect(summarizeDietDetailsResult(value).complete).toBe(false);}
 });
+
+test('meal list aliases and Chinese field names preserve every food and portion',()=>{
+ for(const key of ['items','foods','食物']){
+  expect(summarizeDietDetailsResult({meal:'午餐',[key]:[{food:'虚构米饭',amount:2,unit:'碗'},{名称:'虚构配菜',份量:80,单位:'克'}]})).toEqual({text:'午餐，虚构米饭2碗，虚构配菜80克',complete:true});
+ }
+});

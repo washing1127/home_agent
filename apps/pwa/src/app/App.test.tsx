@@ -24,7 +24,7 @@ test('chat is the mobile-first home screen with compact assistant title and adja
   expect(screen.getByRole('textbox', { name: '消息' })).toBeDefined();
 });
 
-test.each(['offline','reconnecting'] as const)('does not claim the assistant is replying while %s',connection=>{
+test.each(['offline','session_invalid'] as const)('does not claim the assistant is replying while %s',connection=>{
  render(<MemoryRouter><App model={{...chatModel,assistantActivity:'replying',session:{kind:'active',memberName:'王阿姨',connection}}}/></MemoryRouter>);
  expect(screen.queryByText('正在回复…')).toBeNull();
 });
@@ -126,4 +126,17 @@ test('v1 never exposes or invokes browser notification enrollment', () => {
   render(<MemoryRouter><App model={legacyModel} actions={{ onEnableNotifications } as never} /></MemoryRouter>);
   expect(screen.queryByRole('button', { name: '开启通知' })).toBeNull();
   expect(onEnableNotifications).not.toHaveBeenCalled();
+});
+
+
+test('keeps the same activity row while transport reconnects, then removes it at completion',()=>{
+ const model={...chatModel,assistantActivity:'replying' as const};
+ const {rerender}=render(<MemoryRouter><App model={model}/></MemoryRouter>);
+ const indicator=screen.getByText('正在回复…').closest('.typing-row');
+ rerender(<MemoryRouter><App model={{...model,session:{kind:'active',memberName:'王阿姨',connection:'reconnecting'}}}/></MemoryRouter>);
+ expect(screen.getByText('正在重连…').closest('.typing-row')).toBe(indicator);
+ rerender(<MemoryRouter><App model={model}/></MemoryRouter>);
+ expect(screen.getByText('正在回复…').closest('.typing-row')).toBe(indicator);
+ rerender(<MemoryRouter><App model={chatModel}/></MemoryRouter>);
+ expect(document.querySelector('.typing-row')).toBeNull();
 });

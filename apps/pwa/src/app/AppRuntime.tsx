@@ -37,6 +37,7 @@ export const messageModel = (message: Static<typeof MessageViewSchema>): ChatMes
  return ({
   id: message.id,
   role,
+  createdAt:message.createdAt,
   text: message.content.kind === 'text' ? message.content.text : message.content.kind === 'system_event' ? '系统状态已更新' : attachmentText,
   delivery: 'saved',
   ...(message.assistantState ? { assistantState: message.assistantState as NonNullable<ChatMessage['assistantState']> } : {}),
@@ -126,6 +127,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
       if(processingVersion.current!==undefined&&BigInt(version)<BigInt(processingVersion.current))return false;
       processingVersion.current=version;
     }
+    if(page.status==='fulfilled')replyActivity.current.visibleReplies(page.value.items.flatMap(item=>item.runId&&item.role==='assistant'&&item.assistantState==='complete'?[item.runId]:[]));
     if(state.status==='fulfilled'){
       setAssistantActivity(replyActivity.current.snapshot(state.value.activeRuns,state.value.conversation.processingVersion));
       const pending=replyActivity.current.pendingRunId();
@@ -140,6 +142,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
     if (state.status === 'fulfilled') pwaState.current.applySnapshot(state.value);
     if (preferences.status === 'fulfilled') setUiPreferences(preferences.value);
     if (page.status === 'fulfilled') {
+      setAssistantActivity(replyActivity.current.value());
       const confirmations = new Map(pwaState.current.view().confirmations.map(item => [item.id, item]));
       setMessages(messageModels(page.value.items).map(mapped => {
         const latest = mapped.confirmation ? confirmations.get(mapped.confirmation.id) : undefined;
@@ -222,16 +225,20 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
     onLogout:async()=>{sessionGeneration.current+=1;loadGeneration.current+=1;processingVersion.current=undefined;replyActivity.current.reset();confirmationKeys.current.clear();confirmationRequests.current.clear();confirmedOperations.current.clear();localStorage.removeItem('home-health:last-event-id');pwaState.current=createPwaState();for(const audio of audioByMessage.current.values())audio.pause();audioByMessage.current.clear();ttsKeys.current.clear();setSession(undefined);setSessionInvalid(false);setMessages([]);setAttachments([]);setMemoryEditor(undefined);setUiPreferences(defaultUiPreferences());setActionError(undefined);setAssistantActivity(undefined);setIdentityEpoch(current=>current+1);await runtimeClient.logout().catch(()=>undefined);},
     onSend: async (text,clientMessageKey) => {
       const identity=sessionGeneration.current;
+      const sendKey=clientMessageKey??crypto.randomUUID();
+      replyActivity.current.beginSend(sendKey);setAssistantActivity(replyActivity.current.value());
+      try {
       const attachmentIds = attachments.flatMap(item => item.state === 'stored' && item.serverId ? [item.serverId] : []);
-      const result = await runtimeClient.submitMessage({ schemaVersion: 1, clientMessageKey: clientMessageKey??crypto.randomUUID(), ...(text ? { text } : {}), ...(attachmentIds.length ? { attachmentIds } : {}) });
+      const result = await runtimeClient.submitMessage({ schemaVersion: 1, clientMessageKey: sendKey, ...(text ? { text } : {}), ...(attachmentIds.length ? { attachmentIds } : {}) });
       if(identity!==sessionGeneration.current)return false;
-      if(processingVersion.current===undefined||BigInt(result.run.processingVersion)>BigInt(processingVersion.current)){
+      if(processingVersion.current===undefined||BigInt(result.run.processingVersion)>=BigInt(processingVersion.current)){
         processingVersion.current=result.run.processingVersion;
         replyActivity.current.accept(result.run);setAssistantActivity(replyActivity.current.value());
       }
       setAttachments([]);
       setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, { id: result.message.id, role: 'user', text: result.message.originalText ?? '附件消息', delivery: 'saved' }]);
       return true;
+      } finally {if(identity===sessionGeneration.current){replyActivity.current.endSend(sendKey);setAssistantActivity(replyActivity.current.value());}}
     },
     onAddAttachment: file => {
       if (!file) return;

@@ -42,6 +42,9 @@ test('320px extra-large chat never lets bubbles cross avatar columns or create h
   ], hasMore: false }) }));
   await page.goto('/');
   await expect(page.locator('.message-row')).toHaveCount(2);
+  await expect(page.locator('time.message-time')).toHaveCount(2);
+  await expect(page.locator('time.message-time').first()).toHaveText('2026-09-20 08:00');
+  await expect(page.locator('time.message-time').first()).toHaveCSS('color','rgb(107, 107, 107)');
   const layout = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, rows: [...document.querySelectorAll('.message-row')].map(row => { const avatar=row.querySelector('.avatar')!.getBoundingClientRect(), bubble=row.querySelector('.message')!.getBoundingClientRect(), own=row.classList.contains('message-row--own'); return own ? bubble.right <= avatar.left : bubble.left >= avatar.right; }) }));
   expect(layout.overflow).toBe(0);
   expect(layout.rows).toEqual([true, true]);

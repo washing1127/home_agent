@@ -13,7 +13,13 @@ type ActivityRun={id:string;processingVersion:string;status:string;entityVersion
 /** Absence from the active-only list is not a terminal status. */
 export function createReplyActivityTracker(){
  let current:ActivityRun|undefined;
- const value=()=>current?activityForRunStatus(current.status):undefined;
+ const sending=new Set<string>(),visible=new Set<string>();
+ const value=():AssistantActivity|undefined=>{
+  if(sending.size)return 'replying';
+  if(!current||visible.has(current.id))return undefined;
+  if(current.status==='completed'||current.status==='completed_needs_confirmation')return 'replying';
+  return activityForRunStatus(current.status);
+ };
  const accept=(next:ActivityRun)=>{
   if(current){
    if(BigInt(next.processingVersion)<BigInt(current.processingVersion))return;
@@ -21,7 +27,10 @@ export function createReplyActivityTracker(){
   }
   current=next;
  };
- return {accept,value,reset:()=>{current=undefined;},pendingRunId:()=>value()?current?.id:undefined,
+ return {accept,value,
+  beginSend:(key:string)=>{sending.add(key);},endSend:(key:string)=>{sending.delete(key);},
+  visibleReplies:(ids:readonly string[])=>{for(const id of ids)visible.add(id);},
+  reset:()=>{current=undefined;sending.clear();visible.clear();},pendingRunId:()=>current&&!visible.has(current.id)&&activityForRunStatus(current.status)?current.id:undefined,
   snapshot(runs:readonly ActivityRun[],version:string){
    if(current&&BigInt(version)>BigInt(current.processingVersion))current=undefined;
    for(const run of runs)if(run.processingVersion===version)accept(run);

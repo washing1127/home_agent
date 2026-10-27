@@ -91,3 +91,17 @@ test('scrolls to the newest assistant reply even when the user previously scroll
   rerender(<ChatScreen messages={[{id:'user-message',role:'user',text:'问题',delivery:'saved'},{id:'assistant-message',role:'assistant',text:'回复',delivery:'saved',assistantState:'complete'}]}/>);
   expect(scrollIntoView).toHaveBeenCalledWith({block:'end',behavior:'smooth'});
 });
+
+
+test('shows server date and time in a semantic muted timestamp for each message, including superseded replies',()=>{
+ render(<ChatScreen messages={[
+  {id:'user',role:'user',text:'虚构消息',delivery:'saved',createdAt:'2026-10-27T03:04:00.000Z'},
+  {id:'assistant',role:'assistant',text:'虚构回复',delivery:'saved',assistantState:'superseded',createdAt:'2026-10-28T05:06:00.000Z'},
+  {id:'unknown',role:'system',text:'没有服务端时间',delivery:'saved'},
+ ]}/>);
+ const dates=document.querySelectorAll('time.message-time');
+ expect(dates).toHaveLength(2);
+ expect(dates[0]?.getAttribute('datetime')).toBe('2026-10-27T03:04:00.000Z');
+ expect(dates[0]?.textContent).toMatch(/2026-10-27 \d{2}:04/);
+ expect(dates[1]?.textContent).toMatch(/2026-10-28 \d{2}:06/);
+});

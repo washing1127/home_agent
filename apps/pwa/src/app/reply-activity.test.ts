@@ -14,6 +14,8 @@ test('missing snapshots preserve activity until a newer explicit terminal status
  expect(tracker.snapshot([],'2')).toBe('replying');
  expect(tracker.pendingRunId()).toBe('r');
  tracker.progress('r','completed','3');
+ expect(tracker.value()).toBe('replying');
+ tracker.visibleReplies(['r']);
  expect(tracker.value()).toBeUndefined();
  tracker.snapshot([{id:'r',processingVersion:'2',entityVersion:'2',status:'calling_model'}],'2');
  expect(tracker.value()).toBeUndefined();
@@ -30,4 +32,17 @@ test('an authoritative run read ends missing activity, and a newer conversation 
  expect(tracker.value()).toBeUndefined();expect(tracker.pendingRunId()).toBeUndefined();
  tracker.accept({id:'n',processingVersion:'2',status:'calling_model',entityVersion:'2'});
  expect(tracker.snapshot([],'3')).toBeUndefined();
+});
+
+test('send, acknowledgement and final reply visibility form one continuous activity',async()=>{
+ const {createReplyActivityTracker}=await import('./reply-activity');const tracker=createReplyActivityTracker();
+ tracker.beginSend('s');expect(tracker.value()).toBe('replying');
+ tracker.snapshot([],'2');expect(tracker.value()).toBe('replying');
+ tracker.accept({id:'r',processingVersion:'2',status:'queued'});tracker.endSend('s');
+ expect(tracker.value()).toBe('replying');
+ tracker.progress('r','completed','3');expect(tracker.value()).toBe('replying');
+ tracker.snapshot([],'2');expect(tracker.value()).toBe('replying');
+ tracker.visibleReplies(['r']);expect(tracker.value()).toBeUndefined();
+ tracker.accept({id:'r',processingVersion:'2',status:'queued'});expect(tracker.value()).toBeUndefined();
+ tracker.beginSend('failed');tracker.endSend('failed');expect(tracker.value()).toBeUndefined();
 });
