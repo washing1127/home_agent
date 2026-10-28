@@ -14,9 +14,11 @@ test.each(['model','boohee','boohee-final-failure'] as const)('real persisted %s
  const identity={householdId:household.id,operatorMemberId:operator.id,sessionId:session.id};
  for(let meal=1;meal<=2;meal++){
   const sent=await createReliableMessageIngress(database.messageStore).submit(identity,{schemaVersion:1,clientMessageKey:'fictional-meal-'+meal,text:'今天吃了虚构米饭一碗'});
+  await context.query('UPDATE messages SET created_at=$1 WHERE id=$2',['2026-10-27T03:00:00Z',sent.message.id]);
   let nutritionCalls=0;
   const nutrition=async(_run:unknown,scope:import('../../../../packages/application/src/health-insights/daily-diet-context').DailyDietContext)=>{nutritionCalls++;return scope.groups.flatMap(group=>group.items.map(item=>({eventRef:item.eventRef,energyKcal:200,proteinGrams:5,carbohydrateGrams:40,fatGrams:2,assumptions:'虚构薄荷估计份量'})));};
   const coordinator=new AgentRunCoordinator({...(mode!=='model'?{nutrition}:{}),store:database.agentRuns,now:()=>new Date('2026-10-27T05:00:00Z'),harnessProfile:defaultHarnessProfile(),model:{async invoke(_run,request){
+   expect(request.timeContext).toEqual({messageCreatedAt:'2026-10-27T03:00:00.000Z',timezone:'Asia/Shanghai',localDate:'2026-10-27'});
    if(request.purpose==='decide_next_step')return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'action_proposals',proposals:[{proposalKey:'meal',action:'health_event.record',actionVersion:1,sourceRefs:[request.currentMessageRef!],payload:{relatedMemberRefs:[request.identity!.operatorMemberRef],eventKind:'diet',eventState:'occurred',statementKind:'family_report',detailsSchemaVersion:1,occurredAt:{originalExpression:'今天午餐',start:'2026-10-27T04:00:00Z',precision:'instant',timezone:'Asia/Shanghai'},details:meal===1?{meal:'午餐',food:'虚构米饭',amount:'一碗'}:{meal:'午餐',items:[{food:'虚构米饭',amount:'一碗'}]}}}]};
    expect(request.nutritionContext?.groups[0]?.items).toHaveLength(meal);
    if(mode!=='model')expect(request.providerNutritionEstimates).toHaveLength(meal);

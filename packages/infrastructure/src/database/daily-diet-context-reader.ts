@@ -70,7 +70,7 @@ export async function readDailyDietContext(db: Kysely<DatabaseSchema>, value: Da
     if (!selectedScopes.length) return buildDailyDietContext(scopeInput, currentRows, []);
     // Undated records are also fetched: they may resolve through their immutable
     // source message, otherwise they become an explicit coverage gap, never zero.
-    const periods = selectedScopes.map(scope => sql`(hm.member_id=${scope.memberId} AND (coalesce(md.occurred_start_at,e.occurred_start_at) IS NULL OR coalesce(md.time_precision,e.time_precision)='range' OR (coalesce(md.occurred_start_at,e.occurred_start_at) AT TIME ZONE ${scope.timezone})::date=${scope.date}::date))`);
+    const periods = selectedScopes.map(scope => sql`(hm.member_id=${scope.memberId} AND (coalesce(md.occurred_start_at,e.occurred_start_at) IS NULL OR coalesce(md.time_precision,e.time_precision)='range' OR (coalesce(md.occurred_start_at,e.occurred_start_at) AT TIME ZONE ${scope.timezone})::date=${scope.date}::date OR (e.current_revision_no=1 AND md.id IS NULL AND e.original_time_expression ~ '^(今天|今日|昨天|昨日|前天|今早|今晨|今晚|昨早|昨晨|昨晚|前晚)' AND (source.message_created_at AT TIME ZONE ${scope.timezone})::date BETWEEN ${scope.date}::date AND (${scope.date}::date + 2))))`);
     const history = await rowsFor(tx, input.householdId, sql`e.event_kind='diet' AND e.event_state='occurred' AND e.confirmation_status='effective' AND e.superseded_by_event_id IS NULL AND (${sql.join(periods, sql` OR `)})`, maxReadRows + 1);
     return buildDailyDietContext(scopeInput, currentRows.slice(0, 4096), history.slice(0, maxReadRows), { readTruncated: history.length > maxReadRows || currentRows.length > 4096 });
   });

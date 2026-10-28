@@ -18,9 +18,10 @@ export type RunIdentity = { lease?: TaskLease; actionExecutionId?: string; house
 export type RunSnapshot = RunIdentity & { replyPublished?: boolean; status: RunStatus; actor: ActorContext; triggerMessageId: string; progress: RunProgress };
 export type ReferenceEntry = { id: string; label: string };
 export type InputSnapshot = {
+  timezone?: string;
   previousRunReceipts?: ExecutionReceipt[];
   previousRunBindings?: Record<string, string>;
-  messages: { id: string; sourceId: string; text: string; role: 'user' | 'assistant' }[];
+  messages: { createdAt?: string; id: string; sourceId: string; text: string; role: 'user' | 'assistant' }[];
   members: ReferenceEntry[];
   confirmations: { id: string; action: ActionType; payload: JsonValue }[];
 };
@@ -59,13 +60,14 @@ export interface AgentRunStore {
   services(run: RunIdentity): ServiceDependencies;
 }
 export type ModelTurnRequest = {
+  timeContext?: { messageCreatedAt: string; timezone: string; localDate: string };
   nutritionContext?:DailyDietContext; providerNutritionEstimates?:NutritionEstimate[];
   currentMessageRef?: string;
   attachmentMessageRefs?: string[];
   identity?: { operatorMemberRef: string };
   protocol: 'home-health-agent/model-turn/v1';
   purpose: 'decide_next_step' | 'compose_final_response';
-  messages: { role: 'user' | 'assistant'; text: string; evidenceRef: string; trust: 'untrusted_data' }[];
+  messages: { createdAt?: string; role: 'user' | 'assistant'; text: string; evidenceRef: string; trust: 'untrusted_data' }[];
   members: { memberRef: string; label: string }[];
   pendingConfirmations: { confirmationRef: string; action: ActionType; status: 'not_effective'; payload: JsonValue }[];
   availableTools: { name: string; version: number; inputSchema: JsonValue }[];

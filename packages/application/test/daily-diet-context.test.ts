@@ -9,7 +9,7 @@ async function moduleUnderTest() {
 }
 const record = (eventId: string, changes: Partial<DailyDietRecord> = {}): DailyDietRecord => ({
   eventId, householdId: 'home', memberId: 'alice', memberCount: 1, eventKind: 'diet', eventState: 'occurred', confirmationStatus: 'effective', superseded: false,
-  occurredAt: '2026-10-26T23:30:00Z', originalTimeExpression: '今天早餐', sourceMessageCreatedAt: '2026-10-26T23:31:00Z', timezone: 'Asia/Shanghai',
+  occurredAt: '2026-10-26T23:30:00Z', originalTimeExpression: '早餐', sourceMessageCreatedAt: '2026-10-26T23:31:00Z', timezone: 'Asia/Shanghai',
   details: { food: '虚构粥', amount: '一碗' }, personalDetails: null, personalStatus: null, currentVersion: 1, ...changes,
 });
 const request = { householdId: 'home', currentEventIds: ['current'], memberRefs: { 'member-1': 'alice', 'member-2': 'bob' } };
@@ -140,4 +140,66 @@ test('compact receipt replacement requires every current event and member to rem
  expect(buildDailyDietContext(request,[record('current',{memberCount:2})],[]).currentEntriesComplete).toBe(false);
  const rows=[record('current'),record('second',{memberId:'bob'})];
  expect(buildDailyDietContext({...request,currentEventIds:['current','second']},rows,[],{maxGroups:1}).currentEntriesComplete).toBe(false);
+});
+
+test.each([
+ ['今早','2027-01-01'],['今晨','2027-01-01'],['今晚','2027-01-01'],
+ ['昨早','2026-12-31'],['昨晨','2026-12-31'],['昨晚','2026-12-31'],['前晚','2026-12-30'],
+ ['昨天清晨','2026-12-31'],['今早8:30','2027-01-01'],['今早上','2027-01-01'],['昨晚上','2026-12-31'],
+])('relative daypart %s uses the source local calendar date, including year rollover',async(expression,expected)=>{
+ const {resolveDietScopeDate}=await moduleUnderTest();
+ expect(resolveDietScopeDate(record('fictional',{occurredAt:null,originalTimeExpression:expression,sourceMessageCreatedAt:'2026-12-31T16:30:00Z'}))).toBe(expected);
+});
+
+test('compact relative dates preserve local anchoring and reject ambiguous or lost source qualifiers',async()=>{
+ const {resolveDietScopeDate}=await moduleUnderTest();
+ expect(resolveDietScopeDate(record('fictional',{occurredAt:null,originalTimeExpression:'昨晚',sourceMessageCreatedAt:'2026-03-01T02:00:00Z',timezone:'America/New_York'}))).toBe('2026-02-27');
+ expect(resolveDietScopeDate(record('fictional',{occurredAt:null,originalTimeExpression:'昨晚',sourceMessageCreatedAt:'2024-03-01T03:00:00Z'}))).toBe('2024-02-29');
+ for(const expression of ['昨晚或今早','昨晚到今早','前几晚','今早以前'])expect(resolveDietScopeDate(record('fictional',{occurredAt:null,originalTimeExpression:expression}))).toBeNull();
+ for(const source of ['昨晚吃了虚构餐','前晚吃了虚构餐'])expect(resolveDietScopeDate(record('fictional',{occurredAt:null,originalTimeExpression:'晚餐',sourceMessageText:source}))).toBeNull();
+});
+
+test('several dates in one source message remain separate daily scopes with their own history',async()=>{
+ const {buildDailyDietContext}=await moduleUnderTest();
+ const common={occurredAt:null,sourceMessageCreatedAt:'2027-01-01T03:00:00Z',sourceMessageText:'昨晚虚构饮品，今早虚构早餐'};
+ const current=[record('yesterday',{...common,originalTimeExpression:'昨晚'}),record('today',{...common,originalTimeExpression:'今早'})];
+ const value=buildDailyDietContext({...request,currentEventIds:['yesterday','today']},current,[record('history-yesterday',{occurredAt:'2026-12-31T04:00:00Z'}),record('history-today',{occurredAt:'2027-01-01T01:00:00Z'})]);
+ expect(value.groups.map(group=>group.date)).toEqual(['2026-12-31','2027-01-01']);
+ expect(value.groups.map(group=>group.items.length)).toEqual([2,2]);
+ expect(value.groups.every(group=>group.items.filter(item=>item.isCurrent).length===1)).toBe(true);
+ expect(value.currentEntriesComplete).toBe(true);
+});
+
+test('unknown dates never combine distinct current events into a single meal',async()=>{
+ const {buildDailyDietContext}=await moduleUnderTest();
+ const current=[record('unknown-a',{occurredAt:null,originalTimeExpression:'某天早餐'}),record('unknown-b',{occurredAt:null,originalTimeExpression:'另一天晚餐'})];
+ const value=buildDailyDietContext({...request,currentEventIds:['unknown-a','unknown-b']},current,[...current,record('unknown-history',{occurredAt:null,originalTimeExpression:'某天'})]);
+ expect(value.groups).toHaveLength(2);
+ expect(value.groups.every(group=>group.date===null&&group.complete===false&&group.items.length===1&&group.items[0]!.isCurrent)).toBe(true);
+ expect(value.currentEntriesComplete).toBe(true);
+ const limited=buildDailyDietContext({...request,currentEventIds:['unknown-a','unknown-b']},current,[],{maxGroups:1});
+ expect(limited.currentEntriesComplete).toBe(false);
+ expect(limited.groups).toHaveLength(1);
+});
+
+test('an initial event keeps its explicit relative day when the model absolute timestamp conflicts',async()=>{
+ const {resolveDietScopeDate}=await moduleUnderTest();
+ const source='2026-10-28T02:33:00Z';
+ expect(resolveDietScopeDate(record('fictional',{originalTimeExpression:'昨晚',sourceMessageCreatedAt:source,occurredAt:'2026-10-28T00:00:00Z',timePrecision:'day'}))).toBe('2026-10-27');
+ expect(resolveDietScopeDate(record('fictional',{originalTimeExpression:'今早',sourceMessageCreatedAt:source,occurredAt:'2026-10-27T00:00:00Z',timePrecision:'instant'}))).toBe('2026-10-28');
+ expect(resolveDietScopeDate(record('fictional',{originalTimeExpression:'昨天早餐',sourceMessageCreatedAt:'2027-01-01T00:30:00Z',occurredAt:'2027-01-01T00:00:00Z',timezone:'America/New_York'}))).toBe('2026-12-30');
+});
+
+test('absolute times remain authoritative without a reliable initial source or after correction',async()=>{
+ const {resolveDietScopeDate}=await moduleUnderTest();
+ const base=record('fictional',{originalTimeExpression:'昨晚',sourceMessageCreatedAt:'2026-10-28T02:33:00Z',occurredAt:'2026-10-28T00:00:00Z'});
+ expect(resolveDietScopeDate({...base,sourceMessageCreatedAt:null})).toBe('2026-10-28');
+ expect(resolveDietScopeDate({...base,sourceMessageCreatedAt:'not-a-date'})).toBe('2026-10-28');
+ expect(resolveDietScopeDate({...base,currentVersion:2})).toBe('2026-10-28');
+ expect(resolveDietScopeDate({...base,personalVersion:1})).toBe('2026-10-28');
+ expect(resolveDietScopeDate({...base,personalVersion:2})).toBe('2026-10-28');
+ const {currentVersion:removed,...legacy}=base;void removed;
+ expect(resolveDietScopeDate(legacy)).toBe('2026-10-28');
+ expect(resolveDietScopeDate({...base,originalTimeExpression:'2026年10月28日'})).toBe('2026-10-28');
+ expect(resolveDietScopeDate({...base,timePrecision:'range',occurredEndAt:'2026-10-29T00:00:00Z'})).toBeNull();
 });

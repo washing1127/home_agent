@@ -19,7 +19,7 @@ export class ContextAssembler {
     for (const [ref,id] of Object.entries(run.progress.retrievalEvidenceBindings??{}))run.evidenceRefs.set(ref,id);
     for(const [ref,id] of Object.entries(run.progress.toolEvidenceBindings??{}))run.evidenceRefs.set(ref,id);
     const members = input.members.map((member, index) => { const memberRef = `member-${index + 1}`; run.memberRefs.set(memberRef, member.id); return { memberRef, label: member.label }; });
-    const messages = input.messages.map((message, index) => { const evidenceRef = `evidence-${index + 1}`; run.evidenceRefs.set(evidenceRef, message.sourceId);if(message.role==='user'){run.urlRefs??=new Map();for(const raw of message.text.match(/https?:\/\/[^\s<>"']+/g)??[]){let normalized:string;try{const url=new URL(raw);url.hash='';normalized=url.toString();}catch{continue;}if(![...run.urlRefs.values()].includes(normalized))run.urlRefs.set(`url-${run.urlRefs.size+1}`,normalized);}} return { role: message.role, text: message.text, evidenceRef, trust: 'untrusted_data' as const }; });
+    const messages = input.messages.map((message, index) => { const evidenceRef = `evidence-${index + 1}`; run.evidenceRefs.set(evidenceRef, message.sourceId);if(message.role==='user'){run.urlRefs??=new Map();for(const raw of message.text.match(/https?:\/\/[^\s<>"']+/g)??[]){let normalized:string;try{const url=new URL(raw);url.hash='';normalized=url.toString();}catch{continue;}if(![...run.urlRefs.values()].includes(normalized))run.urlRefs.set(`url-${run.urlRefs.size+1}`,normalized);}} return { ...(message.createdAt?{createdAt:message.createdAt}:{}), role: message.role, text: message.text, evidenceRef, trust: 'untrusted_data' as const }; });
     const pendingConfirmations = input.confirmations.map((confirmation, index) => {
       const confirmationRef = `confirmation-${index + 1}`; run.confirmationRefs.set(confirmationRef, confirmation.id); run.confirmationActionTypes.set(confirmationRef, confirmation.action);
       return { confirmationRef, action: confirmation.action, status: 'not_effective' as const, payload: json(toTemporary(confirmation.payload, run)) };
@@ -47,7 +47,15 @@ export class ContextAssembler {
     if (!operatorMemberRef) throw new Error('HARNESS_OPERATOR_REFERENCE_MISSING');
     const triggerIndex = input.messages.findIndex(message => message.id === run.triggerMessageId);
     if (triggerIndex < 0) throw new Error('HARNESS_TRIGGER_MESSAGE_MISSING');
-    return { protocol: MODEL_TURN_PROTOCOL, purpose: 'decide_next_step', identity: { operatorMemberRef }, currentMessageRef: messages[triggerIndex]!.evidenceRef, attachmentMessageRefs: messages.slice(triggerIndex + 1).map(message => message.evidenceRef), messages, members, pendingConfirmations, availableTools, availableActions, priorReceipts: structuredClone(run.receipts), previousRunReceipts: input.previousRunReceipts ?? [], toolResults: [], ...(persistedContext ? { retrievedContext: structuredClone(persistedContext) } : {}),...(coverage?{retrievalCoverage:structuredClone(coverage)}:{}) };
+    const messageCreatedAt=input.messages[triggerIndex]!.createdAt;
+    let timeContext:ModelTurnRequest['timeContext'];
+    if(messageCreatedAt&&Number.isFinite(Date.parse(messageCreatedAt))){
+      try{const timezone=input.timezone??run.actor.timezone,parts=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(messageCreatedAt));
+        const localDate=['year','month','day'].map(type=>parts.find(part=>part.type===type)!.value).join('-');
+        timeContext={messageCreatedAt,timezone,localDate};
+      }catch{/* Missing or invalid legacy time must never fall back to processing time. */}
+    }
+    return { ...(timeContext?{timeContext}:{}), protocol: MODEL_TURN_PROTOCOL, purpose: 'decide_next_step', identity: { operatorMemberRef }, currentMessageRef: messages[triggerIndex]!.evidenceRef, attachmentMessageRefs: messages.slice(triggerIndex + 1).map(message => message.evidenceRef), messages, members, pendingConfirmations, availableTools, availableActions, priorReceipts: structuredClone(run.receipts), previousRunReceipts: input.previousRunReceipts ?? [], toolResults: [], ...(persistedContext ? { retrievedContext: structuredClone(persistedContext) } : {}),...(coverage?{retrievalCoverage:structuredClone(coverage)}:{}) };
   }
 }
 function toTemporary(value: unknown, run: TrustedRunContext): unknown {

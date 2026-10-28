@@ -29,32 +29,38 @@ function localDate(instant: string, timezone: string): string | null {
 }
 
 /** Resolve a scope only; never changes the stored health-event time or consults the wall clock. */
-export function resolveDietScopeDate(input: Pick<DailyDietRecord, 'occurredAt' | 'occurredEndAt' | 'timePrecision' | 'originalTimeExpression' | 'sourceMessageCreatedAt' | 'sourceMessageText' | 'timezone'>): string | null {
+export function resolveDietScopeDate(input: Pick<DailyDietRecord, 'occurredAt' | 'occurredEndAt' | 'timePrecision' | 'originalTimeExpression' | 'sourceMessageCreatedAt' | 'sourceMessageText' | 'timezone'> & Partial<Pick<DailyDietRecord, 'currentVersion' | 'personalVersion'>>): string | null {
+  const expression = (input.originalTimeExpression?.replace(/\s+/gu, '') ?? '')
+    .replace(/^(今|昨)(早上?|晨|晚上?)/u, (_match, day:string, part:string) => `${day === '今' ? '今天' : '昨天'}${part.startsWith('晚') ? '晚上' : '早上'}`)
+    .replace(/^前晚上?/u, '前天晚上');
+  const match = /^(今天|今日|昨天|昨日|前天)(?:的)?(?:(?:早上|清晨|上午|中午|下午|晚上|夜间|凌晨|早餐|午餐|晚餐|夜宵|加餐|早饭|午饭|晚饭|早|午|晚))?(?:\d{1,2}(?::\d{2}|：\d{2}|点(?:\d{1,2}分)?))?$/u.exec(expression);
+  const anchor = input.sourceMessageCreatedAt ? localDate(input.sourceMessageCreatedAt, input.timezone) : null;
+  const dayOffset = match?.[1] === '前天' ? 2 : ['昨天', '昨日'].includes(match?.[1] ?? '') ? 1 : 0;
+  const relativeDate = match && anchor ? new Date(Date.parse(`${anchor}T12:00:00Z`) - dayOffset * 86_400_000).toISOString().slice(0, 10) : null;
   if (input.occurredAt) {
     const start = localDate(input.occurredAt, input.timezone);
     if (input.timePrecision === 'range' && (!input.occurredEndAt || localDate(input.occurredEndAt, input.timezone) !== start)) return null;
+    // Initial model-inferred timestamps cannot move an explicit relative day.
+    // Corrected events retain their absolute time: the source anchor here is the
+    // original statement, not the later correction message.
+    if (input.currentVersion === 1 && input.personalVersion == null && relativeDate) return relativeDate;
     return start;
   }
-  const expression = input.originalTimeExpression?.replace(/\s+/gu, '') ?? '';
-  const bare = /^(?:早上|上午|中午|下午|晚上|夜间|凌晨|早餐|午餐|晚餐|夜宵|加餐|早饭|午饭|晚饭)(?:\d{1,2}(?::\d{2}|：\d{2}|点(?:\d{1,2}分)?))?$/u.test(expression);
+  const bare = /^(?:早上|清晨|上午|中午|下午|晚上|夜间|凌晨|早餐|午餐|晚餐|夜宵|加餐|早饭|午饭|晚饭)(?:\d{1,2}(?::\d{2}|：\d{2}|点(?:\d{1,2}分)?))?$/u.test(expression);
   if(bare){
     const source=input.sourceMessageText??'';
     // An extractor may have omitted a day qualifier; do not override explicit history.
     if(/哪天|哪一天|什么时候|日期.{0,6}(?:不详|不明|不确定|记不清|忘|不记得)/u.test(source))return null;
-    if(/昨天|昨日|前天|大前天|明天|后天|上周|上星期|上个月|去年|前几天|之前|那天|某天|周[一二三四五六日天]|星期[一二三四五六日天]|\d{1,4}[年月日]|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/]\d{1,2}/u.test(source))return null;
+    if(/昨天|昨日|昨[早晨晚]|前晚|前天|大前天|明天|后天|上周|上星期|上个月|去年|前几天|之前|那天|某天|周[一二三四五六日天]|星期[一二三四五六日天]|\d{1,4}[年月日]|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/]\d{1,2}/u.test(source))return null;
     return input.sourceMessageCreatedAt?localDate(input.sourceMessageCreatedAt,input.timezone):null;
   }
-  const match = /^(今天|今日|昨天|昨日|前天)(?:的)?(?:(?:早上|上午|中午|下午|晚上|夜间|凌晨|早餐|午餐|晚餐|夜宵|加餐|早饭|午饭|晚饭|早|午|晚))?(?:\d{1,2}(?::\d{2}|：\d{2}|点(?:\d{1,2}分)?))?$/u.exec(expression);
-  if (!match || !input.sourceMessageCreatedAt) return null;
-  const anchor = localDate(input.sourceMessageCreatedAt, input.timezone);
-  if (!anchor) return null;
-  const dayOffset = match[1] === '前天' ? 2 : ['昨天', '昨日'].includes(match[1]!) ? 1 : 0;
-  return new Date(Date.parse(`${anchor}T12:00:00Z`) - dayOffset * 86_400_000).toISOString().slice(0, 10);
+  return relativeDate;
 }
 
 const eligible = (row: DailyDietRecord) => row.eventKind === 'diet' && row.eventState === 'occurred' && row.confirmationStatus === 'effective' && !row.superseded;
 const keyOf = (row: DailyDietRecord) => `${row.eventId}:${row.memberId}`;
-const scopeKey = (memberId: string, date: string | null, timezone: string) => JSON.stringify([memberId, date, timezone]);
+// Missing dates are not evidence that two distinct events happened together.
+const scopeKey = (memberId: string, date: string | null, timezone: string, eventId: string) => JSON.stringify([memberId, date, timezone, date === null ? eventId : null]);
 const portionKeys = new Set(['amount', 'quantity', 'grams', 'consumedGrams', 'consumedFraction', 'portion', 'serving', 'servings', 'actualAmount', 'actualIntake', '份量', '数量', '重量', '实际摄入']);
 function hasPortion(value: JsonValue, depth = 0): boolean {
   if (!value || typeof value !== 'object' || depth > 8) return false;
@@ -77,17 +83,17 @@ export function buildDailyDietContext(input: DailyDietContextInput, currentRows:
     if (!prior || row.currentVersion > prior.currentVersion || (row.currentVersion === prior.currentVersion && (row.personalVersion ?? 0) > (prior.personalVersion ?? 0))) unique.set(keyOf(row), row);
   }
   const rows = [...unique.values()].filter(eligible), current = rows.filter(row => currentIds.has(row.eventId));
-  const scopes = new Map<string, { memberId: string; date: string | null; timezone: string }>();
+  const scopes = new Map<string, { memberId: string; date: string | null; timezone: string; eventId: string }>();
   for (const row of current) {
     const date = resolveDietScopeDate(row);
-    scopes.set(scopeKey(row.memberId, date, row.timezone), { memberId: row.memberId, date, timezone: row.timezone });
+    scopes.set(scopeKey(row.memberId, date, row.timezone, row.eventId), { memberId: row.memberId, date, timezone: row.timezone, eventId: row.eventId });
   }
   const result: DailyDietContext = { groups: [], coverageNotes: [] };
   if (scopes.size > limits.maxGroups) result.coverageNotes.push('主体或日期分组超过读取上限，部分本轮饮食未纳入估算。');
   if ([...currentIds].some(id => !current.some(row => row.eventId === id))) result.coverageNotes.push('部分本轮记录无法确认属于当前有效饮食范围，未纳入估算。');
   const selectedScopes = [...scopes.values()].slice(0, limits.maxGroups);
   const dateInScope = (row: DailyDietRecord, scope: { timezone: string }) => row.occurredAt ? resolveDietScopeDate({ ...row, timezone: scope.timezone }) : row.timezone === scope.timezone ? resolveDietScopeDate(row) : null;
-  let remainingCurrent = selectedScopes.reduce((sum, scope) => sum + current.filter(row => row.memberId === scope.memberId && (scope.date === null ? row.timezone === scope.timezone && resolveDietScopeDate(row) === null : dateInScope(row, scope) === scope.date)).length, 0);
+  let remainingCurrent = selectedScopes.reduce((sum, scope) => sum + current.filter(row => row.memberId === scope.memberId && (scope.date === null ? row.eventId === scope.eventId && row.timezone === scope.timezone && resolveDietScopeDate(row) === null : dateInScope(row, scope) === scope.date)).length, 0);
   let totalItems = 0;
   for (const scope of selectedScopes) {
     const group: DailyDietGroup = { memberRef: refs.get(scope.memberId)!, date: scope.date, timezone: scope.timezone, complete: true, items: [], coverageNotes: [] };
@@ -100,7 +106,7 @@ export function buildDailyDietContext(input: DailyDietContextInput, currentRows:
       // statement from another timezone has no exact instant; do not guess one.
       const date = dateInScope(row, scope);
       if (scope.date === null) {
-        if (currentIds.has(row.eventId) && row.timezone === scope.timezone && resolveDietScopeDate(row) === null) selected.push(row);
+        if (row.eventId === scope.eventId && currentIds.has(row.eventId) && row.timezone === scope.timezone && resolveDietScopeDate(row) === null) selected.push(row);
       } else if (date === scope.date) selected.push(row);
       else if (date === null) note('该成员另有日期未明确的饮食记录，未计入本日累计。');
     }

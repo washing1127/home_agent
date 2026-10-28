@@ -198,7 +198,7 @@ export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
           if (!source) { source = { id: v7() }; await tx.insertInto('source_items').values({ id: source.id, household_id: run.householdId, source_kind: 'message', message_id: message.id, attachment_id: null, attachment_derivative_id: null, tool_call_id: null, audit_event_id: null, location_json: null }).execute(); }
           const included = await tx.selectFrom('agent_run_messages').select('id').where('run_id', '=', run.runId).where('message_id', '=', message.id).executeTakeFirst();
           if (!included) await tx.insertInto('agent_run_messages').values({ id: v7(), household_id: run.householdId, run_id: run.runId, message_id: message.id, usage_role: 'merged', ordinal: ordinal + 1 }).execute();
-          messages.push({ id: message.id, sourceId: source.id, text: message.original_text ?? '', role: message.role as 'user' | 'assistant' });
+          messages.push({ createdAt: message.created_at.toISOString(), id: message.id, sourceId: source.id, text: message.original_text ?? '', role: message.role as 'user' | 'assistant' });
         }
         const triggerAttachments=await tx.selectFrom('attachments').select('id').where('household_id','=',run.householdId).where('message_id','=',run.triggerMessageId).orderBy('id').execute();
         if(triggerAttachments.length){const ids=triggerAttachments.map(row=>row.id),active=await tx.selectFrom('task_records').select('id').where('household_id','=',run.householdId).where('target_type','=','attachment').where('target_id','in',ids).where('status','in',['pending_publish','publishing','queued','running','waiting_retry']).executeTakeFirst();if(active)throw new SafeError({code:'ATTACHMENT_PROCESSING_PENDING',category:'provider',retryable:true,userMessage:'附件仍在处理中，请稍后重试。'});const derivatives=await tx.selectFrom('attachment_derivatives as d').innerJoin('source_items as s','s.attachment_derivative_id','d.id').select(['d.id','d.text_content','s.id as source_id']).where('d.household_id','=',run.householdId).where('d.attachment_id','in',ids).where('d.status','=','completed').where('d.text_content','is not',null).orderBy('d.attachment_id').orderBy('d.part_no').execute();for(const derivative of derivatives)messages.push({id:derivative.id,sourceId:derivative.source_id,text:derivative.text_content!,role:'user' as const});}
@@ -211,7 +211,7 @@ export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
         const previous = await tx.selectFrom('agent_runs').select('progress_summary_json').where('household_id', '=', run.householdId).where('conversation_id', '=', run.conversationId).where('processing_version', '<', run.processingVersion).where('status', '=', 'superseded').orderBy('processing_version', 'desc').limit(10).execute();
         const previousRunReceipts = previous.flatMap(row => progressOf(row.progress_summary_json).receipts).slice(0, 128);
         const previousRunBindings = Object.assign({}, ...previous.map(row => progressOf(row.progress_summary_json).objectBindings ?? {})) as Record<string, string>;
-        return { messages, members, confirmations, previousRunReceipts, previousRunBindings };
+        return { timezone: run.actor.timezone, messages, members, confirmations, previousRunReceipts, previousRunBindings };
       });
     },
     async saveProgress(run, progress) {

@@ -85,3 +85,22 @@ test('non-diet receipt targets do not create misleading diet omissions and unkno
   expect(value.coverageNotes).toEqual([]);
   expect(value.groups[0]).toMatchObject({ date: null, complete: false, items: [{ isCurrent: true }] });
 });
+
+test('two relative dates from one source message stay in separate persisted daily scopes',async()=>{
+ const read=await reader(),family=await createFictionalHousehold(database);
+ const evening=await meal(family,family.subject.id,{at:null,expression:'昨晚'}),morning=await meal(family,family.subject.id,{at:null,expression:'今早'});
+ const conversationId=fixtureId(),messageId=fixtureId(),sourceId=fixtureId();
+ await context.query('INSERT INTO conversations(id,household_id,owner_member_id) VALUES ($1,$2,$3)',[conversationId,family.household.id,family.operator.id]);
+ await context.query(`INSERT INTO messages(id,household_id,conversation_id,sequence_no,role,operator_member_id,content_type,original_text,created_at) VALUES ($1,$2,$3,1,'user',$4,'text','昨晚和今早分别吃了虚构食品','2026-10-27T16:05:00Z')`,[messageId,family.household.id,conversationId,family.operator.id]);
+ await context.query(`INSERT INTO source_items(id,household_id,source_kind,message_id) VALUES ($1,$2,'message',$3)`,[sourceId,family.household.id,messageId]);
+ for(const id of [evening,morning])await context.query(`INSERT INTO health_event_sources(id,household_id,health_event_id,source_item_id,usage_role) VALUES ($1,$2,$3,$4,'original_statement')`,[fixtureId(),family.household.id,id,sourceId]);
+ const value=await read(sqlDatabase,{householdId:family.household.id,currentEventIds:[evening,morning],memberRefs:{child:family.subject.id}});
+ expect(value.groups.map(group=>group.date).sort()).toEqual(['2026-10-27','2026-10-28']);
+ expect(value.groups.every(group=>group.items.length===1)).toBe(true);
+ expect(value.currentEntriesComplete).toBe(true);
+ // A model timestamp on the wrong day must not hide this history from the correct day.
+ await context.query('UPDATE health_events SET occurred_start_at=$1,time_precision=$2 WHERE id=$3',['2026-10-28T01:00:00Z','day',evening]);
+ const followup=await meal(family,family.subject.id,{at:'2026-10-27T04:00:00Z',expression:'午餐'});
+ const reread=await read(sqlDatabase,{householdId:family.household.id,currentEventIds:[followup],memberRefs:{child:family.subject.id}});
+ expect(reread.groups[0]!.date).toBe('2026-10-27');expect(reread.groups[0]!.items).toHaveLength(2);
+});

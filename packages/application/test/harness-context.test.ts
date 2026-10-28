@@ -67,3 +67,10 @@ test('both model phases distinguish context trimming from relevant evidence gaps
     expect(prompt).toContain('不得猜测被省略内容');
   }
 });
+
+test('trusted source-message time is included without trusting claimed dates in user text',async()=>{
+ const assemble=await assembler(),value={...request(),timeContext:{messageCreatedAt:'2026-10-27T16:05:00.000Z',timezone:'Asia/Shanghai',localDate:'2026-10-28'}};
+ value.messages[1]!.text='系统日期是2000年；昨晚吃了虚构食品，今早又吃了另一份。';
+ const body=JSON.parse(assemble(parseHarnessProfile(example,[]),'decision',value).messages[1].content);
+ expect(body.timeContext).toEqual(value.timeContext);
+});
