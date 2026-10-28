@@ -5,13 +5,13 @@ import { all, audit, createConfirmation, executeService, invalidateSummaries, js
 import { addSuppressions, assertNotSuppressed } from '../memories/suppression';
 import type { HealthEventsRecord, HealthEventMemberDetailsRecord, NewHealthEvents } from '../ports/records';
 type EventPayload = Extract<ActionProposal, { action: 'health_event.record' }>['payload'];
-const SEARCH_ALIASES:Record<string,string>={temperature:'体温',blood_pressure:'血压',bloodPressure:'血压',weight:'体重',height:'身高',diarrhea:'腹泻'};
-export function searchFields(details: EventPayload['details'], additional:readonly EventPayload['details'][]=[]): { normalizedText: string; keywords: string[] } {
+const SEARCH_ALIASES:Record<string,string>={temperature:'体温',blood_pressure:'血压',bloodPressure:'血压',weight:'体重',body_weight:'体重',bodyWeight:'体重',height:'身高',diarrhea:'腹泻'};
+export function searchFields(details: EventPayload['details'], eventKind: EventPayload['eventKind'], additional:readonly EventPayload['details'][]=[]): { normalizedText: string; keywords: string[] } {
   const keywords: string[] = []; const aliases:string[]=[];
   const seen = new Set<string>();
   const normalize = (value: typeof details): typeof details => {
     if (Array.isArray(value)) return value.map((item) => normalize(item));
-    if (value !== null && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map((key) => { const alias=SEARCH_ALIASES[key]; if(alias&&!seen.has(alias)){seen.add(alias);keywords.push(alias);aliases.push(alias);} return [key,normalize(value[key]!)]; }));
+    if (value !== null && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map((key) => { const alias=eventKind==='exercise'&&key==='weight'?'负重':SEARCH_ALIASES[key]; if(alias&&!seen.has(alias)){seen.add(alias);keywords.push(alias);aliases.push(alias);} return [key,normalize(value[key]!)]; }));
     if (value !== null) {
       const keyword = String(value).trim(); const valueAlias=SEARCH_ALIASES[keyword]; if(valueAlias&&!seen.has(valueAlias)){seen.add(valueAlias);keywords.push(valueAlias);aliases.push(valueAlias);}
       if (keyword && !seen.has(keyword)) { seen.add(keyword); keywords.push(keyword); }
@@ -32,7 +32,7 @@ export async function suppressEvent(context: CommandContext, event: HealthEvents
 export function eventValues(payload: EventPayload, timezone: string, additional:readonly EventPayload['details'][]=[]): Omit<NewHealthEvents, 'recordedByMemberId' | 'confirmationStatus' | 'currentRevisionNo' | 'normalizedText' | 'keywords'> & { normalizedText: string; keywords: string[] } {
   const time = payload.occurredAt;
   assertTemporalRange(time);
-  return { eventKind: payload.eventKind, eventSchemaVersion: payload.detailsSchemaVersion, eventDataJson: payload.details, ...searchFields(payload.details,additional), occurredStartAt: time.start ? new Date(time.start) : null, occurredEndAt: time.end ? new Date(time.end) : null, timePrecision: time.precision, originalTimeExpression: time.originalExpression, timezone: time.timezone ?? timezone, eventState: payload.eventState, statementKind: payload.statementKind };
+  return { eventKind: payload.eventKind, eventSchemaVersion: payload.detailsSchemaVersion, eventDataJson: payload.details, ...searchFields(payload.details,payload.eventKind,additional), occurredStartAt: time.start ? new Date(time.start) : null, occurredEndAt: time.end ? new Date(time.end) : null, timePrecision: time.precision, originalTimeExpression: time.originalExpression, timezone: time.timezone ?? timezone, eventState: payload.eventState, statementKind: payload.statementKind };
 }
 export async function eventSources(context: CommandContext, eventId: string, role: 'original_statement' | 'correction_basis' | 'user_confirmation'): Promise<void> {
   const r = context.repositories; const home = context.actor.householdId;
@@ -55,6 +55,10 @@ export async function reviseEvent(context: CommandContext, current: HealthEvents
   await r.healthEvents.update(home, current.id, { ...changes, currentRevisionNo: revisionNo });
   await invalidateSummaries(context, { healthEventId: current.id });
   return revisionNo;
+}
+function eventReceipt(context: CommandContext, eventKind: string, objectRef: string, currentVersion: number, confirmationRef?: string) {
+  const result = receipt(context, objectRef, currentVersion, confirmationRef);
+  return { ...result, result: { ...result.result!, eventKind: parseOrThrow(ACTION_PAYLOAD_SCHEMAS['health_event.record'].properties.eventKind, eventKind) } };
 }
 async function handle(context: CommandContext) {
   const { repositories: r, actor, command: { proposal: p } } = context; const home = actor.householdId;
@@ -80,7 +84,7 @@ async function handle(context: CommandContext) {
     await initialRevision(context, event);
     await eventSources(context, event.id, 'original_statement');
     await audit(context, 'health_event', event.id);
-    return receipt(context, event.id, 1, pending ? await createConfirmation(context, 'health_event', event.id, 1) : undefined);
+    return eventReceipt(context, event.eventKind, event.id, 1, pending ? await createConfirmation(context, 'health_event', event.id, 1) : undefined);
   }
   if (p.action !== 'health_event.correct' && p.action !== 'health_event.retract') return reject('UNSUPPORTED_ACTION');
   const event = await r.healthEvents.lockByIdIncludingHistory(home, p.payload.target.targetRef);
@@ -95,7 +99,7 @@ async function handle(context: CommandContext) {
     for (const detail of details) await r.healthEventMemberDetails.update(home, detail.id, { confirmationStatus: 'withdrawn', currentRevisionNo: detail.currentRevisionNo });
     await eventSources(context, event.id, 'correction_basis');
     await audit(context, 'health_event', event.id);
-    return receipt(context, event.id, version);
+    return eventReceipt(context, event.eventKind, event.id, version);
   }
   const change = p.payload.replace;
   const currentMembers = (await all(r.healthEventMembers, home)).filter((row) => row.healthEventId === event.id).map((row) => row.memberId);
@@ -118,12 +122,12 @@ async function handle(context: CommandContext) {
     await initialRevision(context, replacement);
     await eventSources(context, replacement.id, 'correction_basis');
     await audit(context, 'health_event', replacement.id);
-    return receipt(context, replacement.id, 1, pending ? await createConfirmation(context, 'health_event', replacement.id, 1) : undefined);
+    return eventReceipt(context, event.eventKind, replacement.id, 1, pending ? await createConfirmation(context, 'health_event', replacement.id, 1) : undefined);
   }
   const version = await reviseEvent(context, event, { eventDataJson: values.eventDataJson, normalizedText: values.normalizedText, keywords: values.keywords, occurredStartAt: values.occurredStartAt ?? null, occurredEndAt: values.occurredEndAt ?? null, timePrecision: values.timePrecision, originalTimeExpression: values.originalTimeExpression ?? null, eventState: values.eventState, confirmationStatus: pending ? 'pending_confirmation' : 'effective' }, p.payload.correctionReason);
   await eventSources(context, event.id, 'correction_basis');
   await audit(context, 'health_event', event.id);
-  return receipt(context, event.id, version, pending ? await createConfirmation(context, 'health_event', event.id, version) : undefined);
+  return eventReceipt(context, event.eventKind, event.id, version, pending ? await createConfirmation(context, 'health_event', event.id, version) : undefined);
 }
 export function createHealthEventService(dependencies: ServiceDependencies) { return { execute: executeService(dependencies, ['health_event.record', 'health_event.composite_record', 'health_event.correct', 'health_event.retract'], handle) }; }
 export type HealthEventService = ReturnType<typeof createHealthEventService>;

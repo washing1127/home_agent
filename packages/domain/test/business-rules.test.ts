@@ -94,3 +94,32 @@ describe('健康事实分类不默认放行未知JSON', () => {
     expect(requiresConfirmation({ kind: 'health_fact', content, sensitivity: 'ordinary' })).toBe(true);
   });
 });
+
+describe('训练负重按运动语境分类', () => {
+  it.each([
+    { exercises: [{ name: '虚构划船', sets: [{ weight: 32, unit: 'kg', reps: 8 }] }] },
+    { exercise: '虚构推举', weight: 18, unit: 'kg', sets: 3, reps: 9 },
+    { name: '虚构负重行走', weight: { value: 12, unit: 'kg' }, durationMinutes: 5 },
+  ])('明确的自报训练负重不作为体重待确认', content => {
+    expect(requiresConfirmation({ kind: 'exercise', content, statementKind: 'self_report' })).toBe(false);
+    expect(requiresConfirmation({ kind: 'exercise', content, statementKind: 'family_report' })).toBe(false);
+  });
+
+  it.each([
+    { metric: 'weight', value: 65, unit: 'kg' },
+    { bodyWeight: 65, unit: 'kg' },
+    { name: '虚构划船', weight: 30, unit: 'kg', diagnosis: '虚构诊断' },
+    { name: '虚构划船', weight: 30, unit: 'kg', extra: { medicationName: '虚构药名' } },
+    { name: '虚构划船', weight: 30, unit: 'kg', sensitivity: 'critical' },
+    { name: '虚构划船', weight: 30, unit: 'kg', metric: 'unknown_future_fact' },
+    { name: '虚构划船', weight: -30, unit: 'kg' },
+    { name: '虚构划船', weight: 30, unit: 'unknown' },
+    { weight: 30, unit: 'kg' },
+  ])('运动外层不能豁免身体指标、医疗事实或含混负重', content => {
+    expect(requiresConfirmation({ kind: 'exercise', content, statementKind: 'self_report' })).toBe(true);
+  });
+
+  it.each(['document_extract', 'external_data', undefined])('非本人或家人直接陈述的负重继续确认：%s', statementKind => {
+    expect(requiresConfirmation({ kind: 'exercise', content: { name: '虚构划船', weight: 30, unit: 'kg', reps: 8 }, ...(statementKind ? { statementKind } : {}) })).toBe(true);
+  });
+});

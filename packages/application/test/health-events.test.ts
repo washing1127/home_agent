@@ -137,3 +137,31 @@ describe('HealthEventService', () => {
     expect(db.rows('health_events')[0]?.eventDataJson).toEqual({ text: '今天食欲正常' });
   });
 });
+
+
+describe('运动检索词不混淆负重和体重', () => {
+  it('训练创建和更正使用负重索引，重试不重复创建', async () => {
+    const { db, service } = setup();
+    const input = command({ action: 'health_event.record', payload: { ...eventPayload, eventKind: 'exercise', details: { exercises: [{ name: '虚构划船', sets: [{ weight: 32, unit: 'kg', reps: 8 }] }] } } });
+    const first = await service.execute(ACTOR, input);
+    expect(first.status).toBe('succeeded');
+    expect(first.result?.eventKind).toBe('exercise');
+    expect(await service.execute(ACTOR, input)).toEqual(first);
+    expect(db.rows('health_events')).toHaveLength(1);
+    expect(db.rows('health_events')[0]!.keywords).toContain('负重');
+    expect(db.rows('health_events')[0]!.normalizedText).not.toContain('体重');
+    const corrected = await service.execute(ACTOR, command({ action: 'health_event.correct', payload: { target: { targetRef: first.result!.objectRef!, expectedVersion: 1 }, correctionReason: '修正训练负重', replace: { details: { name: '虚构划船', weight: 34, unit: 'kg', reps: 8 } } } }, 'exercise-load-correction'));
+    expect(corrected.status).toBe('succeeded');
+    expect(corrected.result?.eventKind).toBe('exercise');
+    expect(db.rows('health_events')[0]!.keywords).toContain('负重');
+    expect(db.rows('health_events')[0]!.normalizedText).not.toContain('体重');
+  });
+
+  it.each(['measurement', 'exercise'] as const)('明确身体重量在%s中仍按体重索引', async eventKind => {
+    const { db, service } = setup();
+    const details = eventKind === 'measurement' ? { metric: 'weight', value: 65, unit: 'kg' } : { body_weight: 65, unit: 'kg' };
+    await service.execute(ACTOR, command({ action: 'health_event.record', payload: { ...eventPayload, eventKind, details } }));
+    expect(db.rows('health_events')[0]!.keywords).toContain('体重');
+    expect(db.rows('health_events')[0]!.keywords).not.toContain('负重');
+  });
+});

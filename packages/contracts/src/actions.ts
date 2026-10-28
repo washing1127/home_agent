@@ -306,6 +306,7 @@ export const ExecutionReceiptSchema = StrictObject({
   result: Type.Optional(StrictObject({
     objectRef: Type.Optional(SafeIdentifierSchema),
     currentVersion: Type.Optional(Type.Integer({ minimum: 1 })),
+    eventKind: Type.Optional(RecordHealthEventPayloadSchema.properties.eventKind),
     summary: Type.String({ minLength: 1, maxLength: 1_000 }),
   })),
   confirmation: Type.Optional(StrictObject({

@@ -1,3 +1,4 @@
+import { summarizeExercise } from '../../../application/src/health-insights/exercise-summary';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Kysely, Transaction } from 'kysely';
 import { AgentRunViewSchema, CurrentConversationStateSchema, CurrentConversationViewSchema, MessagePageSchema, MessageViewSchema, QueryCursorPayloadSchema, SafeError, parseOrThrow } from '../../../contracts/src';
@@ -23,6 +24,7 @@ function proposalSummary(snapshot:Record<string,unknown>):string|undefined{
    const metric=bounded(details.metric,100)??bounded(details.name,100)??(details.unit==='kg'?'weight':undefined),label={weight:'体重',height:'身高',temperature:'体温',heart_rate:'心率',blood_pressure:'血压'}[metric??'']??'测量值',value=typeof details.value==='number'||typeof details.value==='string'?String(details.value):undefined,unit=unitLabel(details.unit);
    if(value)return`${label} ${value}${unit?` ${unit}`:''}`;
   }
+  if(kind==='exercise')return `运动：${summarizeExercise(details as import('../../../contracts/src/common').JsonValue)}`.slice(0,2000);
   if(kind==='sleep'&&typeof details.durationHours==='number')return`睡眠 ${details.durationHours} 小时`;
   if(kind==='diet'){const food=bounded(details.food,500)??(Array.isArray(details.foods)?details.foods.map(item=>bounded(item,100)).filter(Boolean).join('、'):undefined);if(food)return`饮食：${food}`;}
   const text=bounded(details.text,1500);if(text)return text;
