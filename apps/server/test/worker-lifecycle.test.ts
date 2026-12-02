@@ -29,17 +29,18 @@ test('development worker enables fake agent, attachment and playable TTS consume
  expect(Buffer.from(speech.audio.subarray(0,4)).toString('ascii')).toBe('RIFF');
 });
 
-test('reviewed production config assembles agent, attachment, summary and TTS consumers from file secrets',async()=>{
+test.each([false,true])('reviewed production config assembles agent, attachment, summary and TTS consumers; trace=%s',async tracing=>{
  const root=await mkdtemp(join(tmpdir(),'home-health-production-options-'));
  await Promise.all([writeFile(join(root,'deepseek_api_key'),'fictional-deepseek-key\n'),writeFile(join(root,'siliconflow_api_key'),'fictional-siliconflow-key\n')]);
  const config=parseApplicationConfig(await readFile('deploy/config/application.example.json','utf8'));
  const database={providerCallAudit:{},attachmentProcessing:{},summaries:{}} as never;
- const options=await createProductionWorkerOptions(config,database,{secretsRoot:root,attachmentRoot:'/tmp/fictional-production-attachments'});
+ const options=await createProductionWorkerOptions(config,database,{secretsRoot:root,attachmentRoot:'/tmp/fictional-production-attachments',...(tracing?{modelTraceDirectory:join(root,'traces')}:{})});
  expect(options.agent).toBeDefined();
  expect(options.attachment).toBeDefined();
  expect(options.summary).toBeDefined();
  expect(options.tts?.provider).toMatchObject({synthesize:expect.any(Function)});
- await expect(options.agent!.createRouter(database)).resolves.toBeDefined();
+ const router=await options.agent!.createRouter(database);
+ expect(router.dependencies.registry.get(config.routes.model!.preferred)?.provider).toMatchObject({options:tracing?{modelTraceDirectory:join(root,'traces')}:expect.not.objectContaining({modelTraceDirectory:expect.anything()})});
  expect(options.agent?.nutrition).toBeUndefined();
 });
 

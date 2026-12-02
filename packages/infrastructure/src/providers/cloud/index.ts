@@ -1,3 +1,4 @@
+import { startModelWireTrace, ModelTraceWriteError, type ModelWireTrace } from './model-wire-trace';
 import { ModelTurnOutputSchema, SafeError, parseOrThrow, renderHarnessPrompt, fixedHarnessInstructions } from '@home-health/application';
 import type { HarnessProfile } from '@home-health/application';
 import type {
@@ -15,7 +16,7 @@ import type {
 import type { AttachmentProviderRequest, AttachmentProviderResult, ProviderFileInput } from '@home-health/application';
 
 type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
-type BaseOptions = Readonly<{ instanceName: string; model: string; apiKey: SecretValueLike; endpoint?: string; fetch?: Fetch; maxOutputTokens?: number; harnessProfile?: HarnessProfile }>;
+type BaseOptions = Readonly<{ instanceName: string; model: string; apiKey: SecretValueLike; endpoint?: string; fetch?: Fetch; maxOutputTokens?: number; harnessProfile?: HarnessProfile; modelTraceDirectory?: string }>;
 type Json = Record<string, unknown>;
 
 const now = () => new Date().toISOString();
@@ -60,18 +61,38 @@ export class DeepSeekModelProvider implements ModelProvider {
   async invoke(request: unknown, context: ProviderAttemptContext): Promise<ProviderResult<unknown>> { const result = await this.call({ input: JSON.stringify(request), operation: 'compose_final_response' }, context, false); return result.ok ? { ...result, value: result.value.structured } : result; }
   private async call(request: ModelRequest, context: ProviderAttemptContext, validateTurn = true): Promise<ProviderResult<ModelResponse>> {
     const startedAt = now();
+    let trace: ModelWireTrace | undefined;
+    const complete = async (result: ProviderResult<ModelResponse>): Promise<ProviderResult<ModelResponse>> => {
+      await trace?.finish(result.ok ? 'succeeded' : 'failed', result.ok ? undefined : result.error.code);
+      return result;
+    };
     try {
       const systemPrompt = request.systemPrompt ?? (!validateTurn ? '只返回一个 JSON 对象，不要添加 Markdown。' : fixedHarnessInstructions(request.operation === 'compose_final_response' ? 'finalResponse' : 'decision'));
       const editablePrompt = !request.systemPrompt && validateTurn && this.options.harnessProfile ? `\n${renderHarnessPrompt(this.options.harnessProfile, request.operation === 'compose_final_response' ? 'finalResponse' : 'decision')}` : '';
-      const response = await this.#fetch(`${this.#endpoint}/chat/completions`, { method: 'POST', signal: context.signal, headers: { authorization: `Bearer ${this.options.apiKey.reveal()}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: this.options.model, messages: [{ role: 'system', content: systemPrompt + editablePrompt }, { role: 'user', content: request.input }], response_format: { type: 'json_object' }, max_tokens: this.options.maxOutputTokens ?? 8192, stream: false }) });
-      if (!response.ok) return failure('model', this.options.instanceName, this.options.model, startedAt, errorFor(response.status, response.headers.get('retry-after')));
-      const body = object(await json(response)), choices = Array.isArray(body?.choices) ? body.choices : [], message = object(object(choices[0])?.message), output = message?.content;
-      if (typeof output !== 'string') return failure('model', this.options.instanceName, this.options.model, startedAt, { category: 'invalid_response', code: 'provider_invalid_response', retryable: false, switchProviderAllowed: false, safeMessage: 'Provider returned an invalid response.' });
+      const url = `${this.#endpoint}/chat/completions`, credential = this.options.apiKey.reveal();
+      const requestBody = JSON.stringify({ model: this.options.model, messages: [{ role: 'system', content: systemPrompt + editablePrompt }, { role: 'user', content: request.input }], response_format: { type: 'json_object' }, max_tokens: this.options.maxOutputTokens ?? 8192, stream: false });
+      if (this.options.modelTraceDirectory) trace = await startModelWireTrace(this.options.modelTraceDirectory, { context, instanceName: this.options.instanceName, model: this.options.model, url, body: requestBody, credential });
+      const response = await this.#fetch(url, { method: 'POST', signal: context.signal, headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' }, body: requestBody });
+      let parsedBody: unknown;
+      if (trace) {
+        const responseBody = await response.text();
+        await trace.response(response.status, responseBody);
+        try { parsedBody = JSON.parse(responseBody) as unknown; } catch { /* Preserve the raw response before validation. */ }
+      }
+      if (!response.ok) return await complete(failure('model', this.options.instanceName, this.options.model, startedAt, errorFor(response.status, response.headers.get('retry-after'))));
+      if (!trace) parsedBody = await json(response);
+      const body = object(parsedBody), choices = Array.isArray(body?.choices) ? body.choices : [], message = object(object(choices[0])?.message), output = message?.content;
+      if (typeof output !== 'string') return await complete(failure('model', this.options.instanceName, this.options.model, startedAt, { category: 'invalid_response', code: 'provider_invalid_response', retryable: false, switchProviderAllowed: false, safeMessage: 'Provider returned an invalid response.' }));
       // Keep malformed output rejected; the existing task attempt budget may retry it.
-      let structured: Json; try { const parsed = JSON.parse(output) as unknown; const value = object(parsed); if (!value) throw new Error(); structured = validateTurn ? parseOrThrow(ModelTurnOutputSchema, value) : value; } catch { return failure('model', this.options.instanceName, this.options.model, startedAt, { category: 'invalid_response', code: 'provider_invalid_json', retryable: true, switchProviderAllowed: false, safeMessage: 'Provider returned invalid JSON.' }); }
+      let structured: Json; try { const parsed = JSON.parse(output) as unknown; const value = object(parsed); if (!value) throw new Error(); structured = validateTurn ? parseOrThrow(ModelTurnOutputSchema, value) : value; } catch { return await complete(failure('model', this.options.instanceName, this.options.model, startedAt, { category: 'invalid_response', code: 'provider_invalid_json', retryable: true, switchProviderAllowed: false, safeMessage: 'Provider returned invalid JSON.' })); }
       const usage = object(body?.usage), normalizedUsage = { ...(integer(usage?.prompt_tokens) === undefined ? {} : { inputTokens: integer(usage?.prompt_tokens) }), ...(integer(usage?.completion_tokens) === undefined ? {} : { outputTokens: integer(usage?.completion_tokens) }), ...(integer(usage?.prompt_cache_hit_tokens) === undefined ? {} : { cachedInputTokens: integer(usage?.prompt_cache_hit_tokens) }) };
-      return { ok: true, value: { output, structured }, metadata: metadata('model', this.options.instanceName, this.options.model, startedAt, typeof body?.id === 'string' ? body.id : undefined, normalizedUsage) };
-    } catch (cause) { return thrown('model', this.options.instanceName, this.options.model, startedAt, cause, context.signal); }
+      return await complete({ ok: true, value: { output, structured }, metadata: metadata('model', this.options.instanceName, this.options.model, startedAt, typeof body?.id === 'string' ? body.id : undefined, normalizedUsage) });
+    } catch (cause) {
+      const traceFailure = () => failure<ModelResponse>('model', this.options.instanceName, this.options.model, startedAt, { category: 'internal_adapter_error', code: 'model_trace_write_failed', retryable: false, switchProviderAllowed: false, safeMessage: 'Model request trace could not be written.' });
+      if (cause instanceof ModelTraceWriteError) return traceFailure();
+      try { return await complete(thrown('model', this.options.instanceName, this.options.model, startedAt, cause, context.signal)); }
+      catch { return traceFailure(); }
+    }
   }
 }
 

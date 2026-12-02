@@ -1,0 +1,10 @@
+# Opt-in diagnostic overlay. Request/response bodies contain private conversation data.
+# Omit this overlay to stop recording. Never mount the directory into the public Web root.
+services:
+  worker:
+    environment:
+      HOME_HEALTH_MODEL_TRACE_DIR: /app/diagnostics/model
+    volumes:
+      - type: bind
+        source: ${HOME_HEALTH_MODEL_TRACE_ROOT:?set HOME_HEALTH_MODEL_TRACE_ROOT to a controlled diagnostic directory}
+        target: /app/diagnostics/model
