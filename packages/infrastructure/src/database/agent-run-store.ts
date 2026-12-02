@@ -260,7 +260,7 @@ export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
       });
     },
     services(run) {
-      return { newId: v7, now: () => new Date(), unitOfWork: async work => db.transaction().execute(async tx => {
+      return { directRecording: true, newId: v7, now: () => new Date(), unitOfWork: async work => db.transaction().execute(async tx => {
         const locked = await lockRun(tx, run); requireCurrent(locked, run);
         const value = await work(createRepositories(tx));
         // Read the version immediately before commit while ingress remains blocked on this conversation lock.

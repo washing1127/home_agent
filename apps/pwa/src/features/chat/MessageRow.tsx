@@ -1,6 +1,4 @@
 import { useId, useState } from 'react';
-import { ConfirmationCard } from '../confirmations/ConfirmationCard';
-import { MemoryCard } from '../confirmations/MemoryCard';
 import { TtsControls } from '../tts/TtsControls';
 import { Avatar } from './Avatar';
 import { ChatIcon } from './ChatIcon';
@@ -35,8 +33,6 @@ export function MessageRow({ message, sender, isOwn, actions }: MessageRowProps)
         <span className={`message-delivery message-delivery--${message.delivery}`} role="img" aria-label={deliveryLabel[message.delivery]} title={deliveryLabel[message.delivery]}><ChatIcon name={message.delivery==='saved'?'check':message.delivery==='send_failed'?'alert':'clock'}/></span>
       </div>
       {hasNotice&&noticeOpen?<p id={noticeId} className="message-coverage">{coverageNotice}</p>:null}
-      {complete && message.confirmation ? <ConfirmationCard confirmation={message.confirmation} onConfirm={actions?.onConfirm} onModify={actions?.onModifyConfirmation} /> : null}
-      {complete && message.memory ? <MemoryCard memory={message.memory} {...(actions?.onEditMemory?{onEdit:actions.onEditMemory}:{})} {...(actions?.onRetractMemory?{onRetract:actions.onRetractMemory}:{})}/> : null}
     </>}
   </article>;
   return <div className={`message-row message-row--${isOwn?'own':'other'}`} data-testid={`message-row-${isOwn?'self':'assistant'}`} data-avatar-column={isOwn?'right':'left'}>{isOwn?<><span />{bubble}<Avatar sender={sender}/></>:<><Avatar sender={sender}/>{bubble}<span /></>}</div>;

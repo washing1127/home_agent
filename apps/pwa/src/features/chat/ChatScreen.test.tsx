@@ -64,14 +64,11 @@ test('failed attachment gives a clear reason and preserves retry and remove choi
   expect(onRemoveAttachment).toHaveBeenCalledWith('bad-pdf');
 });
 
-test('pending confirmation names the candidate and removes decisions after a result', () => {
-  const onConfirm = vi.fn();
-  const { rerender } = render(<ChatScreen messages={[{ id: 'reply', role: 'assistant', text: '请确认。', delivery: 'saved', assistantState: 'complete', confirmation: { id: 'c1', summary: '记录对青霉素过敏', about: '王阿姨', editFields:[], status: 'pending' } }]} actions={{ onConfirm }} />);
-  fireEvent.click(screen.getByRole('button', { name: '确认记录' }));
-  expect(onConfirm).toHaveBeenCalledWith('c1', 'approve');
-  rerender(<ChatScreen messages={[{ id: 'reply', role: 'assistant', text: '请确认。', delivery: 'saved', assistantState: 'complete', confirmation: { id: 'c1', summary: '记录对青霉素过敏', about: '王阿姨', editFields:[], status: 'approved' } }]} />);
-  expect(screen.getByText('已确认')).toBeDefined();
-  expect(screen.queryByRole('button')).toBeNull();
+test.each(['pending','approved'] as const)('legacy confirmation %s does not add a card to the model reply', status => {
+  render(<ChatScreen messages={[{ id: 'reply', role: 'assistant', text: '模型自然回复。', delivery: 'saved', assistantState: 'complete', confirmation: { id: 'c1', summary: '记录虚构过敏', about: '虚构成员', editFields:[], status } }]} />);
+  expect(screen.getByText('模型自然回复。')).toBeDefined();
+  expect(screen.queryByText('记录虚构过敏')).toBeNull();
+  expect(screen.queryByRole('button', {name:'确认记录'})).toBeNull();
 });
 
 test('scrolls to the newest message after the user sends', () => {

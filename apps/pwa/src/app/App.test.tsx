@@ -38,26 +38,13 @@ test('memory management starts as an editable chat draft instead of writing data
   expect(onSend).not.toHaveBeenCalled();
 });
 
-test('confirmation modification stays in its form and never enters the chat composer', () => {
-  const onSend=vi.fn(),onModifyConfirmation=vi.fn(async()=>true);
-  const model={...chatModel,messages:[{id:'assistant-confirmation',role:'assistant' as const,text:'请确认',delivery:'saved' as const,assistantState:'complete' as const,confirmation:{id:'c1',summary:'体重 72.3 公斤',about:'王阿姨',editFields:[{key:'value' as const,label:'数值',kind:'number' as const,value:'72.3',minimum:0.1,maximum:1000,step:0.1,suffix:'公斤'}],status:'pending' as const}}]};
-  render(<MemoryRouter><App model={model} actions={{onSend,onModifyConfirmation}} /></MemoryRouter>);
-  fireEvent.click(screen.getByRole('button',{name:'修改'}));
-  expect(screen.getByLabelText('数值')).toBeDefined();
-  expect((screen.getByRole('textbox',{name:'消息'}) as HTMLTextAreaElement).value).toBe('');
-  expect(onSend).not.toHaveBeenCalled();
-});
-
-test('memory cards open controlled editing and complex memories return to the composer', () => {
-  const onEditMemory=vi.fn(),onRetractMemory=vi.fn();
-  const withMemory={...chatModel,messages:[{id:'assistant-memory',role:'assistant' as const,text:'我记住了',delivery:'saved' as const,assistantState:'complete' as const,memory:{id:'20000000-0000-7000-8000-000000000301',summary:'复杂记忆',about:'王阿姨',status:'active' as const}}],memoryEditor:{id:'20000000-0000-7000-8000-000000000301',status:'active' as const,version:2,summary:'复杂记忆',editMode:'conversation' as const,fields:[]}};
-  render(<MemoryRouter><App model={withMemory} actions={{onEditMemory,onRetractMemory}} /></MemoryRouter>);
-  fireEvent.click(screen.getByRole('button',{name:'修改记忆'}));
-  expect(onEditMemory).toHaveBeenCalledWith('20000000-0000-7000-8000-000000000301');
-  fireEvent.click(screen.getByRole('button',{name:'撤回记忆'}));
-  expect(onRetractMemory).toHaveBeenCalledWith('20000000-0000-7000-8000-000000000301');
-  fireEvent.click(screen.getByRole('button',{name:'在对话中修改'}));
-  expect((screen.getByRole('textbox',{name:'消息'}) as HTMLTextAreaElement).value).toBe('我想修改这条记忆：复杂记忆');
+test('chat hides legacy confirmation and memory cards while retaining model prose', () => {
+  const model={...chatModel,messages:[{id:'assistant-cards',role:'assistant' as const,text:'已记下，今天可以继续保持。',delivery:'saved' as const,assistantState:'complete' as const,confirmation:{id:'c1',summary:'体重 72 公斤',about:'王阿姨',editFields:[],status:'pending' as const},memory:{id:'m1',summary:'{"healthGoal":"运动"}',about:'王阿姨',status:'active' as const}}]};
+  render(<MemoryRouter><App model={model}/></MemoryRouter>);
+  expect(screen.getByText('已记下，今天可以继续保持。')).toBeDefined();
+  expect(screen.queryByRole('button',{name:'确认记录'})).toBeNull();
+  expect(screen.queryByRole('button',{name:'修改记忆'})).toBeNull();
+  expect(screen.queryByText(/healthGoal/)).toBeNull();
 });
 
 test('memory editor moves focus inside, closes on Escape, and returns focus to its opener', () => {

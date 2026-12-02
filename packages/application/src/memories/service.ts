@@ -42,7 +42,7 @@ async function handle(context: CommandContext) {
     if (!source || source.sourceKind !== 'message' || source.messageId !== context.command.sourceMessageId || !message || message.role !== 'user' || message.operatorMemberId !== actor.operatorMemberId || message.conversationId !== context.command.conversationId || !hasExplicitSharingIntent(message.originalText ?? '')) reject('EXPLICIT_SHARING_REQUIRED', 'permission');
     if (payload.applicableMemberRefs) await members(context, payload.applicableMemberRefs);
     const knowledgeId = context.dependencies.newId(); const versionId = context.dependencies.newId();
-    const pending = requiresConfirmation({ kind: 'family_knowledge', content: payload.content });
+    const pending = !context.dependencies.directRecording && (requiresConfirmation({ kind: 'family_knowledge', content: payload.content }));
     await r.familyKnowledge.create(home, { knowledgeType: 'explicit_statement', currentVersionId: versionId, status: pending ? 'pending' : 'active' }, knowledgeId);
     await r.familyKnowledgeVersions.create(home, { familyKnowledgeId: knowledgeId, versionNo: 1, schemaVersion: 1, contentJson: payload.content, normalizedText: JSON.stringify(payload.content), recordedByMemberId: actor.operatorMemberId, confirmationStatus: pending ? 'pending_confirmation' : 'effective', sharingIntent: 'explicit_user_request' }, versionId);
     for (const memberId of payload.applicableMemberRefs ?? []) await r.familyKnowledgeApplicableMembers.create(home, { familyKnowledgeId: knowledgeId, memberId });
@@ -54,7 +54,7 @@ async function handle(context: CommandContext) {
     const payload = p.payload;
     await members(context, payload.relatedMemberRefs);
     await assertNotSuppressed(context, { memberIds: payload.relatedMemberRefs, sourceIds: p.sourceRefs, memoryType: payload.memoryKind, content: payload.content, scope: 'memory' });
-    const pending = requiresConfirmation({ kind: payload.memoryKind, content: payload.content, sensitivity: payload.sensitivity });
+    const pending = !context.dependencies.directRecording && (requiresConfirmation({ kind: payload.memoryKind, content: payload.content, sensitivity: payload.sensitivity }));
     const memoryId = context.dependencies.newId(); const versionId = context.dependencies.newId();
     await r.memories.create(home, { primaryMemberId: payload.relatedMemberRefs.length === 1 ? payload.relatedMemberRefs[0]! : null, memoryType: payload.memoryKind, currentVersionId: versionId, status: pending ? 'pending' : 'active' }, memoryId);
     await r.memoryVersions.create(home, { memoryId, versionNo: 1, schemaVersion: payload.contentSchemaVersion, contentJson: payload.content, normalizedText: JSON.stringify(payload.content), recordedByMemberId: actor.operatorMemberId, statementKind: payload.relatedMemberRefs.every((id) => id === actor.operatorMemberId) ? 'self_report' : 'family_report', confirmationStatus: pending ? 'pending_confirmation' : 'effective', ...memoryValidity(payload.validFrom) }, versionId);
@@ -73,7 +73,7 @@ async function handle(context: CommandContext) {
   if (memory.status === 'withdrawn' || memory.status === 'rejected' || memory.status === 'superseded') reject('MEMORY_NOT_EDITABLE', 'conflict');
   await suppressVersion(context, memory, current, p.payload.reason);
   const wasCritical = (await all(r.confirmationRequests, home)).some((request) => request.objectType === 'memory' && request.candidateObjectId === memory.id && request.reason === 'critical_fact');
-  const pending = p.action === 'memory.correct' && (wasCritical || requiresConfirmation({ kind: memory.memoryType, content: p.payload.content }) || requiresConfirmation({ kind: memory.memoryType, content: current.contentJson }));
+  const pending = !context.dependencies.directRecording && (p.action === 'memory.correct' && (wasCritical || requiresConfirmation({ kind: memory.memoryType, content: p.payload.content }) || requiresConfirmation({ kind: memory.memoryType, content: current.contentJson })));
   const version = await appendMemoryVersion(context, memory, current, p.action === 'memory.correct' ? p.payload.content : current.contentJson, p.action === 'memory.retract' ? 'withdrawn' : pending ? 'pending_confirmation' : 'effective', p.payload.reason, 'correction_basis');
   await audit(context, 'memory', memory.id);
   return receipt(context, memory.id, version.versionNo, pending ? await createConfirmation(context, 'memory', memory.id, version.versionNo) : undefined);

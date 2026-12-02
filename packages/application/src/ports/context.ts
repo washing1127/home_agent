@@ -6,7 +6,7 @@ import { SafeError } from '../../../contracts/src/errors';
 import { assertActor, reject, type ActorContext } from '../../../domain/src';
 import type { ReadRepository, Repositories, UnitOfWork } from './repositories';
 
-export interface ServiceDependencies { unitOfWork: UnitOfWork; newId: () => string; now: () => Date }
+export interface ServiceDependencies { unitOfWork: UnitOfWork; newId: () => string; now: () => Date; /** Trusted application policy; never read from model payloads. */ directRecording?: boolean }
 const ActorSchema = StrictObject({ householdId: UUIDSchema, operatorMemberId: UUIDSchema, role: Type.Union([Type.Literal('member'), Type.Literal('admin')]), timezone: Type.String({ minLength: 1, maxLength: 64 }) });
 const CommandSchema = StrictObject({ proposal: ActionProposalSchema, idempotencyKey: SafeIdentifierSchema, conversationId: UUIDSchema, sourceMessageId: UUIDSchema, runId: UUIDSchema });
 export type BusinessCommand = Static<typeof CommandSchema>;

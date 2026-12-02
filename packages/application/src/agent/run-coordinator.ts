@@ -49,7 +49,7 @@ function validateFinalReply(output: unknown, run: TrustedRunContext): FinalRespo
 export class AgentRunCoordinator {
   readonly #active = new Map<string, AbortController>();
   readonly #executing = new Map<string, Promise<{ status: RunStatus }>>();
-  constructor(private readonly dependencies: { store: AgentRunStore; model: ModelEngine; nutrition?: (run:TrustedRunContext,context:DailyDietContext)=>Promise<NutritionEstimate[]>; tools?: AgentToolRegistry; retrieval?: RetrievalService; harnessProfile?: HarnessProfile; now?: () => Date; maxTurns?: number; timeoutMs?: number; pollIntervalMs?: number }) {}
+  constructor(private readonly dependencies: { store: AgentRunStore; model: ModelEngine; preserveModelReply?: boolean; nutrition?: (run:TrustedRunContext,context:DailyDietContext)=>Promise<NutritionEstimate[]>; tools?: AgentToolRegistry; retrieval?: RetrievalService; harnessProfile?: HarnessProfile; now?: () => Date; maxTurns?: number; timeoutMs?: number; pollIntervalMs?: number }) {}
   execute(householdId: string, runId: string, options: { signal?: AbortSignal; stream?: ReplyStream; checkpoint?: () => Promise<void>; finalAttempt?: boolean; lease?: import('./types').TaskLease } = {}): Promise<{ status: RunStatus }> {
     const key = `${householdId}:${runId}`, pending = this.#executing.get(key);
     if (pending) return pending;
@@ -143,7 +143,7 @@ export class AgentRunCoordinator {
       };
       const complete = async (response: FinalResponse): Promise<{ status: RunStatus }> => {
         await loadNutrition();
-        if(nutritionExpected){
+        if(nutritionExpected && !this.dependencies.preserveModelReply){
           const nutrition=renderNutritionReplyResult(request.nutritionContext,response.nutritionEstimates,request.members,{providerEstimates:request.providerNutritionEstimates??[],...(request.identity?{operatorMemberRef:request.identity.operatorMemberRef}:{}),now:this.dependencies.now?.()??new Date()});
           const covered=request.nutritionContext?.currentEntriesComplete===true&&nutrition.includesAllCurrentRecords;
           const otherReceipts=covered?run.receipts.filter(receipt=>{
@@ -185,7 +185,7 @@ export class AgentRunCoordinator {
           await assertCurrent(); if (!audited) await auditRawOutput(raw);
           output = parseModelTurnOutput(raw, references(run));
           if (composing && output.kind !== 'final_response') throw protocolError('FINAL_RESPONSE_REQUIRED');
-          if (output.kind === 'final_response') {
+          if (output.kind === 'final_response' && !this.dependencies.preserveModelReply) {
             const fallback = run.receipts.length ? receiptFallback(run) : undefined;
             let rendered = profile && run.receipts.length
               ? groundFinalReply(output.message.text, run.receipts, progress.proposals ?? [], request.members, request.pendingConfirmations)
