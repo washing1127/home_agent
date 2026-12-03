@@ -1,5 +1,5 @@
 import { createDatabase, type Database } from '@home-health/infrastructure';
-import { ContextBudgetStrategy, DefaultRetrievalStrategy, RetrievalService } from '@home-health/application';
+import { ContextBudgetStrategy, DefaultRetrievalStrategy, RetrievalService, RetrievalPlanner } from '@home-health/application';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import { closeTestDatabase, createTestDatabase, migrateTestDatabase, resetTestDatabase, type TestDatabaseContext } from '@home-health/test-support';
 
@@ -18,6 +18,19 @@ describe('retrieval repository',()=>{
  beforeAll(async()=>{raw=await createTestDatabase();await migrateTestDatabase(raw);app=createDatabase(process.env.TEST_DATABASE_URL!);});
  afterEach(async()=>{if(raw)await resetTestDatabase(raw);}); afterAll(async()=>{if(app)await app.close();if(raw)await closeTestDatabase(raw);});
   test('中文候选按家庭和相关成员隔离，记录者不会替代主体',async()=>{if(!raw||!app)throw new Error('database unavailable');await seed();const results=await app.retrieval.search({householdId:homeA,targetMemberIds:[subjectA],queryText:'体温',partitions:['effective'],categories:['measurement'],includeHouseholdEvents:true},10);expect(results.items.map(x=>x.id)).toEqual(['20000000-0000-7000-8000-000000000101']);expect(results.items[0]?.recordedByMemberId).toBe(actorA);const recorder=await app.retrieval.search({householdId:homeA,targetMemberIds:[actorA],queryText:'体温',partitions:['effective']},10);expect(recorder.items).toEqual([]);});
+ test('近况查询按唯一简称和其他成员检索日精度事件，并保留日期语义',async()=>{
+  if(!raw||!app)throw new Error('database unavailable');await seed();
+  await raw.query(`UPDATE health_events SET occurred_start_at='2026-09-16T16:00:00Z',time_precision='day',timezone='Asia/Shanghai',original_time_expression='今早' WHERE household_id=$1`,[homeA]);
+  const members=[{id:actorA,label:'虚构记录者A'},{id:subjectA,label:'虚构儿童A'}];
+  for(const queryText of ['儿童A最近怎样','其他成员最近怎么样','全家最近怎样','虚构儿童A最近怎样']){
+   const intent=new RetrievalPlanner().plan({householdId:homeA,actorMemberId:actorA,queryText,members,now:new Date('2026-09-17T12:00:00Z')});
+   const results=await app.retrieval.search(intent,10);
+   expect(results.items).toHaveLength(1);
+   expect(results.items[0]).toMatchObject({memberIds:[subjectA],timePrecision:'day',timezone:'Asia/Shanghai',originalTimeExpression:'今早',occurredAt:'2026-09-16T16:00:00.000Z'});
+   const expanded=await app.retrieval.expand(homeA,results.items.map(item=>item.id),10);
+   expect(expanded.items[0]?.candidate).toMatchObject({timePrecision:'day',timezone:'Asia/Shanghai',originalTimeExpression:'今早'});
+  }
+ });
  test('正式记忆按成员检索，明确家庭知识按家庭适用且不跨家庭',async()=>{if(!app)throw new Error('database unavailable');await seed();await seedMemoryAndKnowledge();const results=await app.retrieval.search({householdId:homeA,targetMemberIds:[subjectA],queryText:'',partitions:['effective']},20);expect(results.items.map(x=>x.kind)).toEqual(expect.arrayContaining(['memory','family_knowledge']));expect(results.items.find(x=>x.kind==='memory')?.memberIds).toContain(subjectA);const foreign=await app.retrieval.search({householdId:homeB,targetMemberIds:[subjectB],queryText:'',partitions:['effective']},20);expect(foreign.items).toHaveLength(1);});
  test('真实展开对129个来源和超长正文详情有界裁剪并向Service传播coverage',async()=>{if(!raw||!app)throw new Error('database unavailable');await seed();const eventId='20000000-0000-7000-8000-000000000101';await raw.query(`UPDATE health_events SET normalized_text=repeat('文',4001),event_data_json=jsonb_build_object('text',repeat('x',4001),'values',(SELECT jsonb_agg(g) FROM generate_series(1,65) g)) WHERE id=$1`,[eventId]);await raw.query(`INSERT INTO conversations(id,household_id,owner_member_id) VALUES ('50000000-0000-7000-8000-000000000001',$1,$2)`,[homeA,actorA]);await raw.query(`INSERT INTO messages(id,household_id,conversation_id,sequence_no,role,operator_member_id,content_type,original_text) VALUES ('50000000-0000-7000-8000-000000000002',$1,'50000000-0000-7000-8000-000000000001',1,'user',$2,'text',repeat('证',513))`,[homeA,actorA]);await raw.query(`INSERT INTO source_items(id,household_id,source_kind,message_id,location_json) SELECT ('30000000-0000-7000-8000-'||lpad(g::text,12,'0'))::uuid,$1,'message','50000000-0000-7000-8000-000000000002',jsonb_build_object('text',repeat('x',4001)) FROM generate_series(1,129) g`,[homeA]);await raw.query(`INSERT INTO health_event_sources(id,household_id,health_event_id,source_item_id,usage_role) SELECT ('40000000-0000-7000-8000-'||lpad(g::text,12,'0'))::uuid,$1,$2,('30000000-0000-7000-8000-'||lpad(g::text,12,'0'))::uuid,'external_data' FROM generate_series(1,129) g`,[homeA,eventId]);const expanded=await app.retrieval.expand(homeA,[eventId],1);expect(expanded.items[0]?.evidenceSourceIds).toHaveLength(128);expect(expanded.items[0]?.sourceEvidence).toHaveLength(128);expect(expanded.truncationReasons).toContain('content_limit');const service=new RetrievalService(app.retrieval,new DefaultRetrievalStrategy(),new ContextBudgetStrategy({maxCandidates:10,maxDetails:10,maxBytes:1_000_000,maxTokens:1_000_000}));const result=await service.retrieve({householdId:homeA,targetMemberIds:[subjectA],queryText:'',partitions:['effective']});expect(result.truncated).toBe(true);expect(result.truncationReasons).toContain('content_limit');expect(result.coverage.includedCount).toBe(1);});
 });

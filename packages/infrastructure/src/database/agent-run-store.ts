@@ -30,6 +30,7 @@ const RetrievedContextItemSchema = StrictObject({
   memberRefs: Type.Array(SafeIdentifierSchema, { maxItems: 64 }),
   recordedByMemberRef: Type.Optional(SafeIdentifierSchema),
   occurredAt: Type.Optional(Type.String({ maxLength: 64 })),
+  timePrecision: Type.Optional(Type.String({maxLength:32})), timezone: Type.Optional(Type.String({maxLength:64})), originalTimeExpression: Type.Optional(Type.String({maxLength:256})),
   category: Type.Optional(Type.String({ maxLength: 128 })),
   eventState: Type.Optional(Type.Union([Type.Literal('planned'), Type.Literal('ongoing'), Type.Literal('occurred'), Type.Literal('cancelled')])),
   householdEvent: Type.Boolean(),

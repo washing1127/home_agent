@@ -43,7 +43,7 @@ test.each([false, true])('persisted training remains readable and isolated after
   expect(page.items.filter(row => row.role === 'assistant')).toHaveLength(1);
 }, 20000);
 
-test.each([{ bodyWeight: 72 }, { diagnosis: '虚构待核实诊断' }])('mixed sensitive content stays pending without contaminating another member training: %j', async sensitive => {
+test.each([{ bodyWeight: 72 }, { diagnosis: '虚构待核实诊断' }])('direct recording keeps member contents separate and replay idempotent: %j', async sensitive => {
   const f = await fixture(), r = database.repositories;
   const sent = await createReliableMessageIngress(database.messageStore).submit(f.identity, { schemaVersion: 1, clientMessageKey: 'fictional-mixed-training', text: '虚构测试：分别记录相关成员训练和记录者含待核实信息的训练。' });
   const coordinator = new AgentRunCoordinator({ store: database.agentRuns, harnessProfile: defaultHarnessProfile(), model: { async invoke(run, request) {
@@ -54,20 +54,19 @@ test.each([{ bodyWeight: 72 }, { diagnosis: '虚构待核实诊断' }])('mixed s
     }
     return { protocol: 'home-health-agent/model-turn/v1', schemaVersion: 1, kind: 'final_response', message: { text: '所有训练已保存。', receiptRefs: request.priorReceipts.map(receipt => receipt.receiptRef), evidenceRefs: [] } };
   } } });
-  expect(await coordinator.execute(f.household.id, sent.run.id)).toEqual({ status: 'completed_needs_confirmation' });
-  expect(await coordinator.execute(f.household.id, sent.run.id)).toEqual({ status: 'completed_needs_confirmation' });
+  expect(await coordinator.execute(f.household.id, sent.run.id)).toEqual({ status: 'completed' });
+  expect(await coordinator.execute(f.household.id, sent.run.id)).toEqual({ status: 'completed' });
   const events = (await r.healthEvents.listIncludingHistory(f.household.id)).items;
   expect(events).toHaveLength(2);
   const memberships = (await r.healthEventMembers.listIncludingHistory(f.household.id)).items;
   expect(memberships.filter(row => row.memberId === f.subject.id).map(row => events.find(event => event.id === row.healthEventId)?.confirmationStatus)).toEqual(['effective']);
-  expect(memberships.filter(row => row.memberId === f.operator.id).map(row => events.find(event => event.id === row.healthEventId)?.confirmationStatus)).toEqual(['pending_confirmation']);
-  expect((await r.confirmationRequests.listIncludingHistory(f.household.id)).items).toHaveLength(1);
+  expect(memberships.filter(row => row.memberId === f.operator.id).map(row => events.find(event => event.id === row.healthEventId)?.confirmationStatus)).toEqual(['effective']);
+  expect((await r.confirmationRequests.listIncludingHistory(f.household.id)).items).toHaveLength(0);
   const state = await database.queries.state({ householdId: f.household.id, memberId: f.operator.id });
-  expect(state.confirmations).toHaveLength(1);
-  expect(state.confirmations[0]?.summary).toContain('虚构深蹲');
-  expect(state.confirmations[0]?.summary).toContain('30公斤 × 8次');
-  expect(state.confirmations[0]?.summary).not.toBe('一项健康记录');
-  const saved = await database.agentRuns.load(f.household.id, sent.run.id);
-  expect(saved.progress.finalResponse?.message.text).toContain('等待确认，尚未生效');
-  expect(saved.progress.finalResponse?.message.text).not.toContain('所有训练已保存');
+  expect(state.confirmations).toHaveLength(0);
+  const subjectEventId = memberships.find(row => row.memberId === f.subject.id)!.healthEventId;
+  const actorEventId = memberships.find(row => row.memberId === f.operator.id)!.healthEventId;
+  expect(events.find(row => row.id === subjectEventId)?.eventDataJson).toEqual(training());
+  expect(events.find(row => row.id === actorEventId)?.eventDataJson).toEqual({ ...training(), ...sensitive });
+  expect((await r.actionExecutions.listIncludingHistory(f.household.id)).items).toHaveLength(2);
 }, 20000);

@@ -3,6 +3,8 @@ import { parseOrThrow } from '../../../contracts/src/common';
 import { assertCompositeMembers, assertExpectedVersion, assertTemporalRange, reject, requiresConfirmation } from '../../../domain/src';
 import { all, audit, createConfirmation, executeService, invalidateSummaries, json, members, receipt, type CommandContext, type ServiceDependencies } from '../ports/context';
 import { addSuppressions, assertNotSuppressed } from '../memories/suppression';
+import { normalizeEventTime, type EventTimeAnchor } from './event-time';
+export { normalizeEventTime, type EventTime, type EventTimeAnchor } from './event-time';
 import type { HealthEventsRecord, HealthEventMemberDetailsRecord, NewHealthEvents } from '../ports/records';
 type EventPayload = Extract<ActionProposal, { action: 'health_event.record' }>['payload'];
 const SEARCH_ALIASES:Record<string,string>={temperature:'体温',blood_pressure:'血压',bloodPressure:'血压',weight:'体重',body_weight:'体重',bodyWeight:'体重',height:'身高',diarrhea:'腹泻'};
@@ -60,10 +62,26 @@ function eventReceipt(context: CommandContext, eventKind: string, objectRef: str
   const result = receipt(context, objectRef, currentVersion, confirmationRef);
   return { ...result, result: { ...result.result!, eventKind: parseOrThrow(ACTION_PAYLOAD_SCHEMAS['health_event.record'].properties.eventKind, eventKind) } };
 }
+async function sourceTimeAnchor(context: CommandContext, statementKind: EventPayload['statementKind']): Promise<EventTimeAnchor> {
+  const empty = { messageCreatedAt: null, timezone: context.actor.timezone };
+  // A relative expression extracted from a document refers to its own context, not upload day.
+  if (!['self_report', 'family_report'].includes(statementKind)) return empty;
+  const ids = new Set<string>();
+  for (const id of context.command.proposal.sourceRefs) {
+    const source = await context.repositories.sourceItems.findByIdIncludingHistory(context.actor.householdId, id);
+    if (source?.messageId) ids.add(source.messageId);
+  }
+  const id = ids.has(context.command.sourceMessageId) ? context.command.sourceMessageId : ids.size === 1 ? [...ids][0] : undefined;
+  if (!id) return empty;
+  const message = await context.repositories.messages.findByIdIncludingHistory(context.actor.householdId, id);
+  return message ? { ...empty, messageCreatedAt: message.createdAt.toISOString(), messageText: message.originalText } : empty;
+}
 async function handle(context: CommandContext) {
   const { repositories: r, actor, command: { proposal: p } } = context; const home = actor.householdId;
   if (p.action === 'health_event.record' || p.action === 'health_event.composite_record') {
-    const payload = p.action === 'health_event.record' ? p.payload : parseOrThrow(ACTION_PAYLOAD_SCHEMAS['health_event.record'], { ...p.payload.commonEvent, eventState: 'occurred' });
+    const rawPayload = p.action === 'health_event.record' ? p.payload : parseOrThrow(ACTION_PAYLOAD_SCHEMAS['health_event.record'], { ...p.payload.commonEvent, eventState: 'occurred' });
+    const anchor = await sourceTimeAnchor(context, rawPayload.statementKind);
+    const payload = { ...rawPayload, occurredAt: normalizeEventTime(rawPayload.occurredAt, anchor) };
     const additionalDetails=p.action==='health_event.composite_record'?p.payload.memberDetails.map(detail=>detail.details):[];
     await members(context, payload.relatedMemberRefs);
     if (payload.statementKind === 'self_report' && payload.relatedMemberRefs.some((id) => id !== actor.operatorMemberId)) reject('STATEMENT_SUBJECT_MISMATCH');
@@ -73,7 +91,7 @@ async function handle(context: CommandContext) {
     const event = await r.healthEvents.create(home, { ...eventValues(payload, actor.timezone, additionalDetails), recordedByMemberId: actor.operatorMemberId, confirmationStatus: pending ? 'pending_confirmation' : 'effective', currentRevisionNo: 1 });
     for (const memberId of payload.relatedMemberRefs) await r.healthEventMembers.create(home, { healthEventId: event.id, memberId, relationKind: payload.relatedMemberRefs.length === 1 ? 'subject' : 'participant' });
     if (p.action === 'health_event.composite_record') for (const detail of p.payload.memberDetails) {
-      const time = detail.occurredAt ?? payload.occurredAt;
+      const time = detail.occurredAt ? normalizeEventTime(detail.occurredAt, anchor) : payload.occurredAt;
       assertTemporalRange(time);
       await r.healthEventMemberDetails.create(home, { healthEventId: event.id, memberId: detail.memberRef, detailSchemaVersion: detail.detailSchemaVersion, detailJson: detail.details, occurredStartAt: time.start ? new Date(time.start) : null, occurredEndAt: time.end ? new Date(time.end) : null, timePrecision: time.precision, confirmationStatus: event.confirmationStatus, currentRevisionNo: 1 });
     }
@@ -106,7 +124,7 @@ async function handle(context: CommandContext) {
   const newMembers = change.relatedMemberRefs ?? currentMembers;
   await members(context, newMembers);
   if (event.statementKind === 'self_report' && newMembers.some((memberId) => memberId !== event.recordedByMemberId)) reject('STATEMENT_SUBJECT_MISMATCH');
-  const payload = parseOrThrow(ACTION_PAYLOAD_SCHEMAS['health_event.record'], { relatedMemberRefs: newMembers, eventKind: event.eventKind, occurredAt: change.occurredAt ?? { originalExpression: event.originalTimeExpression ?? '未知时间', precision: event.timePrecision, timezone: event.timezone, ...(event.occurredStartAt ? { start: event.occurredStartAt.toISOString() } : {}), ...(event.occurredEndAt ? { end: event.occurredEndAt.toISOString() } : {}) }, eventState: change.eventState ?? event.eventState, statementKind: event.statementKind, detailsSchemaVersion: 1, details: change.details ?? event.eventDataJson });
+  const payload = parseOrThrow(ACTION_PAYLOAD_SCHEMAS['health_event.record'], { relatedMemberRefs: newMembers, eventKind: event.eventKind, occurredAt: change.occurredAt ? normalizeEventTime(change.occurredAt, await sourceTimeAnchor(context, event.statementKind)) : { originalExpression: event.originalTimeExpression ?? '未知时间', precision: event.timePrecision, timezone: event.timezone, ...(event.occurredStartAt ? { start: event.occurredStartAt.toISOString() } : {}), ...(event.occurredEndAt ? { end: event.occurredEndAt.toISOString() } : {}) }, eventState: change.eventState ?? event.eventState, statementKind: event.statementKind, detailsSchemaVersion: 1, details: change.details ?? event.eventDataJson });
   const wasCritical = (await all(r.confirmationRequests, home)).some((request) => request.objectType === 'health_event' && request.candidateObjectId === event.id && request.reason === 'critical_fact');
   const pending = !context.dependencies.directRecording && (wasCritical || requiresConfirmation({ kind: event.eventKind, content: payload.details, statementKind: event.statementKind }) || requiresConfirmation({ kind: event.eventKind, content: event.eventDataJson, statementKind: event.statementKind }));
   const retainedDetails=(await all(r.healthEventMemberDetails,home)).filter(row=>row.healthEventId===event.id&&newMembers.includes(row.memberId));
@@ -124,7 +142,7 @@ async function handle(context: CommandContext) {
     await audit(context, 'health_event', replacement.id);
     return eventReceipt(context, event.eventKind, replacement.id, 1, pending ? await createConfirmation(context, 'health_event', replacement.id, 1) : undefined);
   }
-  const version = await reviseEvent(context, event, { eventDataJson: values.eventDataJson, normalizedText: values.normalizedText, keywords: values.keywords, occurredStartAt: values.occurredStartAt ?? null, occurredEndAt: values.occurredEndAt ?? null, timePrecision: values.timePrecision, originalTimeExpression: values.originalTimeExpression ?? null, eventState: values.eventState, confirmationStatus: pending ? 'pending_confirmation' : 'effective' }, p.payload.correctionReason);
+  const version = await reviseEvent(context, event, { eventDataJson: values.eventDataJson, normalizedText: values.normalizedText, keywords: values.keywords, occurredStartAt: values.occurredStartAt ?? null, occurredEndAt: values.occurredEndAt ?? null, timePrecision: values.timePrecision, timezone: values.timezone ?? actor.timezone, originalTimeExpression: values.originalTimeExpression ?? null, eventState: values.eventState, confirmationStatus: pending ? 'pending_confirmation' : 'effective' }, p.payload.correctionReason);
   await eventSources(context, event.id, 'correction_basis');
   await audit(context, 'health_event', event.id);
   return eventReceipt(context, event.eventKind, event.id, version, pending ? await createConfirmation(context, 'health_event', event.id, version) : undefined);

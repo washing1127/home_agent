@@ -74,3 +74,14 @@ test('trusted source-message time is included without trusting claimed dates in 
  const body=JSON.parse(assemble(parseHarnessProfile(example,[]),'decision',value).messages[1].content);
  expect(body.timeContext).toEqual(value.timeContext);
 });
+
+test('member scope and date precision reach the model without rewriting the current user text',async()=>{
+ const assemble=await assembler(),input={...request(),memberScope:{status:'ambiguous' as const,targetMemberRefs:[],requestedTerms:['孩子']},retrievedContext:[{kind:'health_event' as const,status:'effective' as const,text:'虚构测量',memberRefs:['member-1'],occurredAt:'2026-12-02T16:00:00.000Z',timePrecision:'day',timezone:'Asia/Shanghai',originalTimeExpression:'今早',householdEvent:false,currentVersion:1,evidenceRefs:[],targetRef:'record-1'}]};
+ const result=assemble(parseHarnessProfile(example,['nutrition.search','web_page.fetch']),'decision',input);
+ const body=JSON.parse(result.messages[1].content);
+ expect(body.memberScope).toEqual(input.memberScope);
+ expect(body.sections.find((s:{name:string})=>s.name==='currentMessage').data.text).toBe(input.messages.at(-1)!.text);
+ expect(body.sections.find((s:{name:string})=>s.name==='retrievedContext').data[0]).toMatchObject({timePrecision:'day',timezone:'Asia/Shanghai',originalTimeExpression:'今早'});
+ expect(result.messages[0].content).toContain('先说查到的具体事实');
+ expect(result.messages[0].content).toContain('不代表事件发生在零点');
+});

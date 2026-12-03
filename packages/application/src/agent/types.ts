@@ -65,6 +65,7 @@ export type ModelTurnRequest = {
   currentMessageRef?: string;
   attachmentMessageRefs?: string[];
   identity?: { operatorMemberRef: string };
+  memberScope?: { status: 'resolved' | 'ambiguous' | 'unresolved'; targetMemberRefs: string[]; requestedTerms: string[] };
   protocol: 'home-health-agent/model-turn/v1';
   purpose: 'decide_next_step' | 'compose_final_response';
   messages: { createdAt?: string; role: 'user' | 'assistant'; text: string; evidenceRef: string; trust: 'untrusted_data' }[];

@@ -21,6 +21,7 @@ export type RetrievalCandidate = Readonly<{
   memberIds: readonly string[];
   recordedByMemberId?: string;
   occurredAt?: string;
+  timePrecision?: string; timezone?: string; originalTimeExpression?: string;
   category?: string;
   eventState?: 'planned' | 'ongoing' | 'occurred' | 'cancelled';
   confirmationStatus: RetrievalPartition;
@@ -53,4 +54,4 @@ export interface RetrievalRepository {
 export type RetrievalBudget = Readonly<{ maxCandidates: number; maxDetails: number; maxBytes: number; maxTokens: number }>;
 export type RetrievalCoverage = Readonly<{ candidateCount:number; expandedCount:number; includedCount:number }>;
 export type BudgetedRetrieval = Readonly<{ items: readonly RetrievalDetail[]; usedBytes: number; usedTokens: number; truncated: boolean; truncationReasons:readonly string[]; coverage:RetrievalCoverage }>;
-export type RetrievedContextItem = Readonly<{ kind: RetrievalCandidate['kind']; status: RetrievalPartition; text: string; memberRefs:string[]; recordedByMemberRef?:string; occurredAt?:string; category?:string; eventState?:'planned'|'ongoing'|'occurred'|'cancelled'; householdEvent:boolean; currentVersion:number; details?:JsonValue; memberDetails?:readonly JsonValue[]; sourceEvidence?:readonly JsonValue[]; evidenceRefs: string[]; targetRef: string }>;
+export type RetrievedContextItem = Readonly<{ kind: RetrievalCandidate['kind']; status: RetrievalPartition; text: string; memberRefs:string[]; recordedByMemberRef?:string; occurredAt?:string; timePrecision?:string; timezone?:string; originalTimeExpression?:string; category?:string; eventState?:'planned'|'ongoing'|'occurred'|'cancelled'; householdEvent:boolean; currentVersion:number; details?:JsonValue; memberDetails?:readonly JsonValue[]; sourceEvidence?:readonly JsonValue[]; evidenceRefs: string[]; targetRef: string }>;
