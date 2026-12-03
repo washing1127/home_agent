@@ -81,7 +81,30 @@ test('member scope and date precision reach the model without rewriting the curr
  const body=JSON.parse(result.messages[1].content);
  expect(body.memberScope).toEqual(input.memberScope);
  expect(body.sections.find((s:{name:string})=>s.name==='currentMessage').data.text).toBe(input.messages.at(-1)!.text);
- expect(body.sections.find((s:{name:string})=>s.name==='retrievedContext').data[0]).toMatchObject({timePrecision:'day',timezone:'Asia/Shanghai',originalTimeExpression:'今早'});
+ expect(body.sections.find((s:{name:string})=>s.name==='retrievedContext').data[0]).toMatchObject({timePrecision:'day',timezone:'Asia/Shanghai',originalTimeExpression:'今早',localDate:'2026-12-03'});
  expect(result.messages[0].content).toContain('先说查到的具体事实');
  expect(result.messages[0].content).toContain('不代表事件发生在零点');
+});
+
+test('family skill is loaded only for an activated request and remains editable or disabled',async()=>{
+ const assemble=await assembler(),profile=parseHarnessProfile(example,[]),value=request();
+ Object.assign(value,{familyUpdates:{id:'family-updates',version:1,mode:'overview',activity:[]}});
+ const active=assemble(profile,'decision',value),body=JSON.parse(active.messages[1].content);
+ expect(active.messages[0].content).toContain('家人近况');
+ expect(active.messages[0].content).not.toContain('力量训练details使用');
+ expect(body.activeSkill).toMatchObject({id:'family-updates',version:1});
+ expect(body.availableActions).toEqual([]);
+ const normal=assemble(profile,'decision',request());expect(normal.messages[0].content).not.toContain('家人近况 Skill，只读');
+ const disabled=parseHarnessProfile({...example,skills:{familyUpdates:{enabled:false}}},[]);
+ expect(assemble(disabled,'decision',value).messages[0].content).not.toContain('家人近况 Skill，只读');
+ const edited=parseHarnessProfile({...example,skills:{familyUpdates:{enabled:true,instructions:'用简洁自然的中文概括值得关注的新变化。'}}},[]);
+ expect(assemble(edited,'decision',value).messages[0].content).toContain('用简洁自然的中文概括值得关注的新变化。');
+});
+
+test('overview activity includes gaps, not a roll call of recently active members',async()=>{
+ const assemble=await assembler(),value=request();
+ const {summarizeFamilyActivity}=await import('../src/agent/skills/family-updates');
+ value.familyUpdates={id:'family-updates',version:1,mode:'overview',activity:[{memberRef:'member-1',...summarizeFamilyActivity({memberId:'a',canChat:true,lastChatAt:'2026-09-01T01:00:00Z',recentChatDates:['2026-09-01','2026-08-31','2026-08-30','2026-08-29'],lastHealthReportAt:null},'2026-09-20T02:00:00Z','Asia/Shanghai')},{memberRef:'member-2',...summarizeFamilyActivity({memberId:'b',canChat:false,lastChatAt:null,recentChatDates:[],lastHealthReportAt:'2026-09-20T01:00:00Z'},'2026-09-20T02:00:00Z','Asia/Shanghai')}]};
+ const body=JSON.parse(assemble(parseHarnessProfile(example,[]),'decision',value).messages[1].content);
+ expect(body.familyActivity).toHaveLength(1);expect(body.familyActivity[0]).toMatchObject({memberRef:'member-1',lastChatLocalDate:'2026-09-01'});expect(body.familyActivity[0]).not.toHaveProperty('lastChatAt');
 });

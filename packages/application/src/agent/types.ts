@@ -1,3 +1,4 @@
+import type { FamilyActivityRow, summarizeFamilyActivity } from './skills/family-updates';
 import type {NutritionEstimate} from '../../../contracts/src/nutrition';
 import type {DailyDietContext} from '../health-insights/daily-diet-context';
 import type { ActorContext } from '../../../domain/src';
@@ -18,6 +19,7 @@ export type RunIdentity = { lease?: TaskLease; actionExecutionId?: string; house
 export type RunSnapshot = RunIdentity & { replyPublished?: boolean; status: RunStatus; actor: ActorContext; triggerMessageId: string; progress: RunProgress };
 export type ReferenceEntry = { id: string; label: string };
 export type InputSnapshot = {
+  familyActivity?: FamilyActivityRow[];
   timezone?: string;
   previousRunReceipts?: ExecutionReceipt[];
   previousRunBindings?: Record<string, string>;
@@ -60,6 +62,7 @@ export interface AgentRunStore {
   services(run: RunIdentity): ServiceDependencies;
 }
 export type ModelTurnRequest = {
+  familyUpdates?: {id: 'family-updates'; version:1; mode:'overview'|'detail'; activity:(ReturnType<typeof summarizeFamilyActivity>&{memberRef:string})[]};
   timeContext?: { messageCreatedAt: string; timezone: string; localDate: string };
   nutritionContext?:DailyDietContext; providerNutritionEstimates?:NutritionEstimate[];
   currentMessageRef?: string;

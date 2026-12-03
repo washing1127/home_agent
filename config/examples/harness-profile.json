@@ -16,6 +16,7 @@
       { "name": "toolResults", "maxTokens": 4096 }
     ]
   },
+  "skills": { "familyUpdates": { "enabled": true } },
   "tools": { "decision": [], "maxCalls": 4 },
   "limits": { "maxInputTokens": 64000, "maxTurns": 12 }
 }

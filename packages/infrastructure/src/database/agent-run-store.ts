@@ -1,3 +1,5 @@
+import { readFamilyActivity } from './family-activity-reader';
+import { selectFamilyUpdates } from '../../../application/src/agent/skills/family-updates';
 import {readDailyDietContext} from './daily-diet-context-reader';
 import {NutritionContextSchema,NutritionEstimatesSchema} from '../../../contracts/src/nutrition';
 import { sql, type Kysely, type Transaction } from 'kysely';
@@ -212,7 +214,12 @@ export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
         const previous = await tx.selectFrom('agent_runs').select('progress_summary_json').where('household_id', '=', run.householdId).where('conversation_id', '=', run.conversationId).where('processing_version', '<', run.processingVersion).where('status', '=', 'superseded').orderBy('processing_version', 'desc').limit(10).execute();
         const previousRunReceipts = previous.flatMap(row => progressOf(row.progress_summary_json).receipts).slice(0, 128);
         const previousRunBindings = Object.assign({}, ...previous.map(row => progressOf(row.progress_summary_json).objectBindings ?? {})) as Record<string, string>;
-        return { timezone: run.actor.timezone, messages, members, confirmations, previousRunReceipts, previousRunBindings };
+        const currentText=[...messages].reverse().find(message=>message.role==='user')?.text??'';
+        const currentMessage=messages.find(message=>message.id===run.triggerMessageId);
+        const priorTexts=messages.filter(message=>message.role==='user'&&message.id!==run.triggerMessageId).map(message=>message.text);
+        const selected=run.progress.harness?.profile.skills?.familyUpdates?.enabled===false?undefined:selectFamilyUpdates(currentText,priorTexts,members.map(member=>member.label));
+        const familyActivity=selected&&currentMessage?.createdAt?await readFamilyActivity(tx,run.householdId,members.map(member=>member.id),currentMessage.createdAt,run.actor.timezone):undefined;
+        return { ...(familyActivity?{familyActivity}:{}), timezone: run.actor.timezone, messages, members, confirmations, previousRunReceipts, previousRunBindings };
       });
     },
     async saveProgress(run, progress) {

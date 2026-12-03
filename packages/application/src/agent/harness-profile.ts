@@ -11,6 +11,7 @@ const SectionNameSchema = Type.Union([
 export const HarnessProfileSchema = StrictObject({
   schemaVersion: Type.Literal(1),
   profileVersion: Type.String({ minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$' }),
+  skills: Type.Optional(StrictObject({ familyUpdates: Type.Optional(StrictObject({ enabled: Type.Boolean(), instructions: Type.Optional(Type.String({minLength:1,maxLength:8_000})) })) })),
   prompts: StrictObject({
     decision: Type.String({ minLength: 1, maxLength: 16_000 }),
     finalResponse: Type.String({ minLength: 1, maxLength: 16_000 }),
