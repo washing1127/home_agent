@@ -92,14 +92,15 @@ test('retrying an offline draft reuses its failed bubble instead of rendering a 
 
 test('restores the draft when an apparently online send fails',async()=>{const onSend=vi.fn(async()=>{throw new Error('network lost');});render(<MemoryRouter><App model={chatModel} actions={{onSend}}/></MemoryRouter>);const input=screen.getByRole('textbox',{name:'消息'});fireEvent.change(input,{target:{value:'弱网草稿'}});fireEvent.click(screen.getByRole('button',{name:'发送'}));await waitFor(()=>expect((input as HTMLTextAreaElement).value).toBe('弱网草稿'));expect(screen.getByRole('img',{name:'消息未发送，请重试'})).toBeDefined();});
 
-test('signed-out people can submit password-manager populated native fields', () => {
+test('signed-out people enter only their username', () => {
   const onLogin=vi.fn();
   render(<MemoryRouter><App model={{ session: { kind: 'invite' }, messages: [], todos: [] }} actions={{onLogin}} /></MemoryRouter>);
   expect(screen.getByRole('heading', { name: '登录家庭助手' })).toBeDefined();
-  const username=screen.getByLabelText('用户名'),password=screen.getByLabelText('密码');
-  fireEvent.input(username,{target:{value:'alice'}});fireEvent.input(password,{target:{value:'fictional-password'}});
+  const username=screen.getByLabelText('用户名');
+  expect(screen.queryByLabelText('密码')).toBeNull();
+  fireEvent.input(username,{target:{value:'alice'}});
   fireEvent.submit(screen.getByRole('button',{name:'登录'}).closest('form')!);
-  expect(onLogin).toHaveBeenCalledWith('alice','fictional-password');
+  expect(onLogin).toHaveBeenCalledWith('alice');
   expect(screen.queryByRole('textbox', { name: '消息' })).toBeNull();
 });
 test('unknown routes render a plain not-found page', () => {

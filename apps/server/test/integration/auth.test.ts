@@ -7,7 +7,7 @@ let context:TestDatabaseContext,database:Database;
 beforeAll(async()=>{context=await createTestDatabase();await migrateTestDatabase(context);database=createDatabase(process.env.TEST_DATABASE_URL!);});
 beforeEach(async()=>resetTestDatabase(context));afterAll(async()=>{await database.close();await resetTestDatabase(context);await closeTestDatabase(context);});
 async function fixture(username='alice'){const {household,operator,subject}=await createFictionalHousehold(database);await database.auth.createCredential({id:newDatabaseId(),householdId:household.id,memberId:operator.id,normalizedUsername:username,passwordHash:await hashPassword('fictional-password'),now:new Date()});return{household,operator,subject};}
-const server=()=>buildServer({authStore:database.auth,rotationSecret:'fictional-rotation-secret-at-least-32-bytes',allowedOrigins:['https://health.invalid'],sessionTtlSeconds:7776000,rotationWindowSeconds:604800,rotationOverlapSeconds:300,previewRateLimitPerMinute:30,redeemRateLimitPerMinute:10,loginRateLimitPerMinute:10,environment:'test'});
+const server=()=>buildServer({usernameOnly:false,authStore:database.auth,rotationSecret:'fictional-rotation-secret-at-least-32-bytes',allowedOrigins:['https://health.invalid'],sessionTtlSeconds:7776000,rotationWindowSeconds:604800,rotationOverlapSeconds:300,previewRateLimitPerMinute:30,redeemRateLimitPerMinute:10,loginRateLimitPerMinute:10,environment:'test'});
 const login=(app:ReturnType<typeof server>,username='alice',password='fictional-password')=>app.inject({method:'POST',url:'/api/v1/auth/login',headers:{origin:'https://health.invalid'},payload:{schemaVersion:1,username,password,deviceLabel:'虚构手机'}});
 
 describe('username password auth',()=>{

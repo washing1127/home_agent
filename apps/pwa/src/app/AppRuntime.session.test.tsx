@@ -67,7 +67,7 @@ test('logout clears member-scoped state and ignores a previous member avatar res
   await act(async()=>{await capture.props!.actions.onLogout!();});
   expect(capture.props?.model.memoryEditor).toBeUndefined();
   expect(capture.props?.model.uiPreferences?.memberAvatar).toBeNull();
-  await act(async()=>{await capture.props!.actions.onLogin!('member-b','password');});
+  await act(async()=>{await capture.props!.actions.onLogin!('member-b');});
   await waitFor(()=>expect(capture.props?.model.uiPreferences?.memberAvatar?.contentUrl).toBe('/b.webp'));
   await act(async()=>{resolveOldAvatar(preferences('late-a',3));await Promise.resolve();await Promise.resolve();});
   expect(capture.props?.model.uiPreferences?.memberAvatar?.contentUrl).toBe('/b.webp');
@@ -96,7 +96,7 @@ test('confirmation submissions share a key and pending request, retry after fail
  act(()=>{retry=capture.props!.actions.onConfirm!('c','approve');void capture.props!.actions.onConfirm!('c','approve');void capture.props!.actions.onConfirm!('c','reject');});
  await waitFor(()=>expect(resolveConfirmation).toHaveBeenCalledTimes(2));
  expect(resolveConfirmation.mock.calls[0]![1]).toBe(resolveConfirmation.mock.calls[1]![1]);
- await act(async()=>{await capture.props!.actions.onLogout!();await capture.props!.actions.onLogin!('b','pw');finish({});await retry;});
+ await act(async()=>{await capture.props!.actions.onLogout!();await capture.props!.actions.onLogin!('b');finish({});await retry;});
  expect(capture.props?.model.actionError).toBeUndefined();
  await act(async()=>{await capture.props!.actions.onConfirm!('c','approve');});
  expect(resolveConfirmation).toHaveBeenCalledTimes(3);

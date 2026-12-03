@@ -12,15 +12,15 @@ async function mockSignedInChat(page: Page) {
   await page.route('**/api/v1/events*', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
 }
 
-test('member can log in with password and send a text message', async ({ page }) => {
+test('member can log in with only a username and send a text message', async ({ page }) => {
   let authenticated = false;
   await mockSignedInChat(page);
   await page.route('**/api/v1/session', route => authenticated ? route.fulfill({ json: api({ memberName: '小安', deviceName: '测试手机', timezone: 'Asia/Shanghai', features: ['chat'], csrfToken }) }) : route.fulfill({ status: 401, json: { ok: false, error: { code: 'AUTH_SESSION_INVALID', message: '登录已失效', retryable: false }, requestId: 'request-1', serverTime: '2026-09-20T00:00:00.000Z' } }));
-  await page.route('**/api/v1/auth/login', route => { authenticated = true; return route.fulfill({ json: api({ memberName: '小安', deviceName: '测试手机', timezone: 'Asia/Shanghai', features: ['chat'], csrfToken }) }); });
+  await page.route('**/api/v1/auth/login', route => { expect(route.request().postDataJSON()).toEqual({schemaVersion:1,username:'alice'}); authenticated = true; return route.fulfill({ json: api({ memberName: '小安', deviceName: '测试手机', timezone: 'Asia/Shanghai', features: ['chat'], csrfToken }) }); });
 
   await page.goto('/');
   await page.getByLabel('用户名').fill('alice');
-  await page.getByLabel('密码').fill('fictional-password');
+  await expect(page.getByLabel('密码')).toHaveCount(0);
   await page.getByRole('button', { name: '登录' }).click();
   await expect(page.getByRole('heading', { name: '家庭助手' })).toBeVisible();
 
