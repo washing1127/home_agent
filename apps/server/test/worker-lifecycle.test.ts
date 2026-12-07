@@ -6,6 +6,7 @@ import {parseApplicationConfig} from '../src';
 import {buildServer} from '../src';
 import {createProductionWorkerOptions,developmentWorkerOptions, loadConfiguredWorkerFeatures, stopWorkerRuntime} from '../src/entrypoints/worker';
 import {runContext} from '../../../packages/application/test/support/agent';
+import {RoutedConversationSummarizer} from '../../../packages/application/src/agent/conversation-summary';
 
 test('worker stop aborts an active handler immediately and remains bounded',async()=>{const shutdown=new AbortController(),stopQueue=vi.fn(async()=>{}),closeDatabase=vi.fn(async()=>{});let aborted=false;const active=new Promise<void>(resolve=>shutdown.signal.addEventListener('abort',()=>{aborted=true;resolve();},{once:true}));const started=Date.now();await stopWorkerRuntime({stopConsumers:[async()=>{await new Promise(resolve=>setTimeout(resolve,10));}],shutdown,active:new Set([active]),stopQueue,closeDatabase},50);expect(aborted).toBe(true);expect(Date.now()-started).toBeLessThan(200);expect(stopQueue).toHaveBeenCalledOnce();expect(closeDatabase).toHaveBeenCalledOnce();});
 
@@ -42,6 +43,37 @@ test.each([false,true])('reviewed production config assembles agent, attachment,
  const router=await options.agent!.createRouter(database);
  expect(router.dependencies.registry.get(config.routes.model!.preferred)?.provider).toMatchObject({options:tracing?{modelTraceDirectory:join(root,'traces')}:expect.not.objectContaining({modelTraceDirectory:expect.anything()})});
  expect(options.agent?.nutrition).toBeUndefined();
+});
+
+test('production context enables the registered read-only health query and routed conversation summarizer', async () => {
+ const root=await mkdtemp(join(tmpdir(),'home-health-context-options-'));
+ await Promise.all([writeFile(join(root,'deepseek_api_key'),'fictional-deepseek-key\n'),writeFile(join(root,'siliconflow_api_key'),'fictional-siliconflow-key\n')]);
+ const config=parseApplicationConfig(await readFile('deploy/config/application.example.json','utf8'));
+ const run=runContext(), searched:unknown[]=[];
+ const database={providerCallAudit:{},repositories:{members:{async listIncludingHistory(householdId:string){expect(householdId).toBe(run.householdId);return{items:[{id:run.actor.operatorMemberId,preferredName:'虚构成人',status:'active'},{id:'disabled-member',preferredName:'已停用',status:'inactive'}],nextCursor:null};}}},retrieval:{async search(intent:unknown){searched.push(intent);return{items:[],hasMore:false};},async expand(){throw new Error('no candidates');}}} as never;
+ const options=await createProductionWorkerOptions(config,database,{secretsRoot:root,attachmentRoot:root});
+ expect(options.agent?.conversationSummarizer).toBeInstanceOf(RoutedConversationSummarizer);
+ expect(options.agent?.harnessProfile?.tools.decision).toContain('health_context.search');
+ const tool=options.agent?.tools?.get('health_context.search',1);expect(tool).toBeDefined();
+ const context={householdId:run.householdId,operatorMemberId:run.actor.operatorMemberId,signal:run.signal,deadlineAt:run.deadlineAt,resolveUrlRef:()=>''};
+ const result=await tool!.execute({relatedMemberRefs:[run.actor.operatorMemberId],query:''},context);
+ expect(result.data).toMatchObject({records:[],coverage:{includedCount:0}});
+ expect(searched).toEqual([expect.objectContaining({householdId:run.householdId,targetMemberIds:[run.actor.operatorMemberId],partitions:['effective']})]);
+ await expect(tool!.execute({relatedMemberRefs:['disabled-member'],query:''},context)).rejects.toThrow();
+});
+
+test('production custom Harness keeps an explicit empty tool allowlist disabled', async () => {
+ const root=await mkdtemp(join(tmpdir(),'home-health-context-disabled-')),path=join(root,'harness.json');
+ await Promise.all([writeFile(join(root,'deepseek_api_key'),'fictional-deepseek-key\n'),writeFile(join(root,'siliconflow_api_key'),'fictional-siliconflow-key\n')]);
+ const config=parseApplicationConfig(await readFile('deploy/config/application.example.json','utf8'));
+ const profile=JSON.parse(await readFile('config/examples/harness-profile.json','utf8')) as {tools:{decision:string[]}};
+ profile.tools.decision=[];await writeFile(path,JSON.stringify(profile));
+ const options=await createProductionWorkerOptions(config,{} as never,{secretsRoot:root,attachmentRoot:root,harnessProfilePath:path});
+ expect(options.agent?.tools?.get('health_context.search',1)).toBeDefined();
+ expect(options.agent?.harnessProfile?.tools.decision).toEqual([]);
+ profile.tools.decision=['health_context.search'];await writeFile(path,JSON.stringify(profile));
+ const enabled=await createProductionWorkerOptions(config,{} as never,{secretsRoot:root,attachmentRoot:root,harnessProfilePath:path});
+ expect(enabled.agent?.harnessProfile?.tools.decision).toEqual(['health_context.search']);
 });
 
 test('production Worker routes optional nutrition through Boohee with its own file secret and audited calls',async()=>{

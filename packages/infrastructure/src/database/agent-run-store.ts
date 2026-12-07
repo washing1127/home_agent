@@ -1,3 +1,5 @@
+import { ToolExecutionResultSchema } from '../../../contracts/src/tools';
+import { ConversationSummarySchema, type ConversationSummary } from '../../../application/src/agent/conversation-summary';
 import { readFamilyActivity } from './family-activity-reader';
 import { selectFamilyUpdates } from '../../../application/src/agent/skills/family-updates';
 import {readDailyDietContext} from './daily-diet-context-reader';
@@ -51,7 +53,7 @@ const RetrievalCoverageSchema = StrictObject({
   includedCount: Type.Integer({ minimum: 0 }),
 });
 const DailyReminderSchema = StrictObject({ instanceId: UUIDSchema, reminderId: UUIDSchema, content: Type.String({ minLength: 1, maxLength: 2_000 }), scheduledAt: Type.String({ maxLength: 64 }), status: Type.Union([Type.Literal('due'), Type.Literal('overdue'), Type.Literal('upcoming')]) });
-const ProgressSchema = StrictObject({ nutritionContext: Type.Optional(NutritionContextSchema), providerNutritionEstimates: Type.Optional(NutritionEstimatesSchema), harness: Type.Optional(HarnessSnapshotSchema), harnessModelTurns: Type.Optional(Type.Integer({ minimum: 0, maximum: 16 })), harnessToolRequests: Type.Optional(Type.Integer({ minimum: 0, maximum: 8 })), modelCallId: Type.Optional(UUIDSchema), toolAttempts: Type.Optional(Type.Integer({ minimum: 0 })), inputSnapshot: Type.Optional(JsonValueRef), dailyReminders: Type.Optional(Type.Array(DailyReminderSchema, { maxItems: 32 })), objectBindings: Type.Optional(BindingsSchema), confirmationBindings: Type.Optional(BindingsSchema),toolEvidenceBindings:Type.Optional(BindingsSchema), retrievalContext: Type.Optional(Type.Array(RetrievedContextItemSchema, { maxItems: 128 })), retrievalTargetBindings: Type.Optional(BindingsSchema), retrievalEvidenceBindings: Type.Optional(BindingsSchema), retrievalCoverage: Type.Optional(RetrievalCoverageSchema), finalResponse: Type.Optional(JsonValueRef), attemptErrors: Type.Optional(Type.Array(StrictObject({ code: Type.String(), at: Type.String() }), { maxItems: 32 })), receipts: Type.Array(ExecutionReceiptSchema, { maxItems: 128 }), proposals: Type.Optional(Type.Array(ActionProposalSchema, { maxItems: 128 })), fallback_template_used: Type.Optional(Type.Boolean()), fallback_template_version: Type.Optional(Type.Integer()), final_model_error: Type.Optional(Type.String({ maxLength: 128 })) });
+const ProgressSchema = StrictObject({ toolResults: Type.Optional(Type.Array(ToolExecutionResultSchema,{maxItems:32})), conversationSummary: Type.Optional(ConversationSummarySchema), conversationSummaryStatus: Type.Optional(Type.Union([Type.Literal('generated'),Type.Literal('reused'),Type.Literal('unavailable'),Type.Literal('empty')])), nutritionContext: Type.Optional(NutritionContextSchema), providerNutritionEstimates: Type.Optional(NutritionEstimatesSchema), harness: Type.Optional(HarnessSnapshotSchema), harnessModelTurns: Type.Optional(Type.Integer({ minimum: 0, maximum: 16 })), harnessToolRequests: Type.Optional(Type.Integer({ minimum: 0, maximum: 8 })), modelCallId: Type.Optional(UUIDSchema), toolAttempts: Type.Optional(Type.Integer({ minimum: 0 })), inputSnapshot: Type.Optional(JsonValueRef), dailyReminders: Type.Optional(Type.Array(DailyReminderSchema, { maxItems: 32 })), objectBindings: Type.Optional(BindingsSchema), confirmationBindings: Type.Optional(BindingsSchema),toolEvidenceBindings:Type.Optional(BindingsSchema), retrievalContext: Type.Optional(Type.Array(RetrievedContextItemSchema, { maxItems: 128 })), retrievalTargetBindings: Type.Optional(BindingsSchema), retrievalEvidenceBindings: Type.Optional(BindingsSchema), retrievalCoverage: Type.Optional(RetrievalCoverageSchema), finalResponse: Type.Optional(JsonValueRef), attemptErrors: Type.Optional(Type.Array(StrictObject({ code: Type.String(), at: Type.String() }), { maxItems: 32 })), receipts: Type.Array(ExecutionReceiptSchema, { maxItems: 128 }), proposals: Type.Optional(Type.Array(ActionProposalSchema, { maxItems: 128 })), fallback_template_used: Type.Optional(Type.Boolean()), fallback_template_version: Type.Optional(Type.Integer()), final_model_error: Type.Optional(Type.String({ maxLength: 128 })) });
 const progressOf = (value: unknown): RunProgress => {
   const progress = value === null ? { receipts: [] } : parseOrThrow(ProgressSchema, value) as unknown as RunProgress;
   if (progress.harness && (progress.harness.profileVersion !== progress.harness.profile.profileVersion || fingerprint(progress.harness.profile) !== progress.harness.sha256)) throw new SafeError({ code: 'HARNESS_SNAPSHOT_MISMATCH', category: 'configuration', retryable: false, userMessage: '运行配置校验失败，请管理员检查。' });
@@ -194,7 +196,27 @@ export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
       return db.transaction().execute(async tx => {
         const locked = await lockRun(tx, run); requireCurrent(locked, run);
         const trigger = await tx.selectFrom('messages').select('sequence_no').where('household_id', '=', run.householdId).where('id', '=', run.triggerMessageId).executeTakeFirstOrThrow();
-        const rows = await tx.selectFrom('messages').selectAll().where('household_id', '=', run.householdId).where('conversation_id', '=', run.conversationId).where('sequence_no', '<=', trigger.sequence_no).where(eb=>eb.or([eb('role','=','user'),eb.and([eb('role','=','assistant'),eb('assistant_status','=','complete'),eb('assistant_visible','=',true)])])).orderBy('sequence_no', 'desc').limit(50).execute();
+        const summaryEnabled=run.progress.harness?.profile.context.sections.some(section=>section.name==='conversationSummary')===true;
+        let previousConversationSummary:ConversationSummary|undefined, coveredSequence:string|undefined, historyIncomplete=false;
+        if(summaryEnabled){
+          const previous=await tx.selectFrom('agent_runs').select('progress_summary_json').where('household_id','=',run.householdId).where('conversation_id','=',run.conversationId).where('processing_version','<',run.processingVersion).where('status','in',['completed','completed_needs_confirmation']).where(sql<boolean>`progress_summary_json->'conversationSummary' IS NOT NULL`).orderBy('processing_version','desc').limit(1).executeTakeFirst();
+          if(previous){
+            try{
+              const raw=previous.progress_summary_json as Record<string,unknown>;
+              const summary=parseOrThrow(ConversationSummarySchema,raw.conversationSummary);
+              const summaryBudget=run.progress.harness!.profile.context.sections.find(section=>section.name==='conversationSummary')!.maxTokens;
+              if(Buffer.byteLength(summary.text)>6000||Buffer.byteLength(JSON.stringify([{text:summary.text,incomplete:summary.incomplete}]))>summaryBudget)throw new Error('SUMMARY_TOO_LARGE');
+              const anchor=await tx.selectFrom('messages').select('sequence_no').where('household_id','=',run.householdId).where('conversation_id','=',run.conversationId).where('id','=',summary.coveredThroughMessageId).where('sequence_no','<',trigger.sequence_no).executeTakeFirst();
+              if(anchor){previousConversationSummary=summary;coveredSequence=anchor.sequence_no;}else historyIncomplete=true;
+            }catch{historyIncomplete=true;}
+          }
+        }
+        let historyQuery=tx.selectFrom('messages').selectAll().where('household_id', '=', run.householdId).where('conversation_id', '=', run.conversationId).where('sequence_no', '<=', trigger.sequence_no).where(eb=>eb.or([eb('role','=','user'),eb.and([eb('role','=','assistant'),eb('assistant_status','=','complete'),eb('assistant_visible','=',true)])]));
+        if(coveredSequence)historyQuery=historyQuery.where('sequence_no','>',coveredSequence);
+        const historyLimit=summaryEnabled?200:50;
+        const historyRows=await historyQuery.orderBy('sequence_no','desc').limit(historyLimit+1).execute();
+        historyIncomplete ||= historyRows.length>historyLimit;
+        const rows=historyRows.slice(0,historyLimit);
         const messages = [];
         for (const [ordinal, message] of rows.reverse().entries()) {
           let source = await tx.selectFrom('source_items').select('id').where('household_id', '=', run.householdId).where('message_id', '=', message.id).where('source_kind', '=', 'message').executeTakeFirst();
@@ -219,7 +241,7 @@ export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
         const priorTexts=messages.filter(message=>message.role==='user'&&message.id!==run.triggerMessageId).map(message=>message.text);
         const selected=run.progress.harness?.profile.skills?.familyUpdates?.enabled===false?undefined:selectFamilyUpdates(currentText,priorTexts,members.map(member=>member.label));
         const familyActivity=selected&&currentMessage?.createdAt?await readFamilyActivity(tx,run.householdId,members.map(member=>member.id),currentMessage.createdAt,run.actor.timezone):undefined;
-        return { ...(familyActivity?{familyActivity}:{}), timezone: run.actor.timezone, messages, members, confirmations, previousRunReceipts, previousRunBindings };
+        return { ...(summaryEnabled?{historyIncomplete,...(previousConversationSummary?{previousConversationSummary}:{})}:{}), ...(familyActivity?{familyActivity}:{}), timezone: run.actor.timezone, messages, members, confirmations, previousRunReceipts, previousRunBindings };
       });
     },
     async saveProgress(run, progress) {

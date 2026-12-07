@@ -1,3 +1,4 @@
+import type { ConversationSummary } from './conversation-summary';
 import type { FamilyActivityRow, summarizeFamilyActivity } from './skills/family-updates';
 import type {NutritionEstimate} from '../../../contracts/src/nutrition';
 import type {DailyDietContext} from '../health-insights/daily-diet-context';
@@ -19,6 +20,8 @@ export type RunIdentity = { lease?: TaskLease; actionExecutionId?: string; house
 export type RunSnapshot = RunIdentity & { replyPublished?: boolean; status: RunStatus; actor: ActorContext; triggerMessageId: string; progress: RunProgress };
 export type ReferenceEntry = { id: string; label: string };
 export type InputSnapshot = {
+  previousConversationSummary?: ConversationSummary;
+  historyIncomplete?: boolean;
   familyActivity?: FamilyActivityRow[];
   timezone?: string;
   previousRunReceipts?: ExecutionReceipt[];
@@ -27,7 +30,7 @@ export type InputSnapshot = {
   members: ReferenceEntry[];
   confirmations: { id: string; action: ActionType; payload: JsonValue }[];
 };
-export type RunProgress = { nutritionContext?:DailyDietContext; providerNutritionEstimates?:NutritionEstimate[]; harness?: HarnessSnapshot; harnessModelTurns?: number; harnessToolRequests?: number; modelCallId?: string; toolAttempts?: number; inputSnapshot?: InputSnapshot; objectBindings?: Record<string, string>; confirmationBindings?: Record<string, string>; toolEvidenceBindings?:Record<string,string>; retrievalContext?: RetrievedContextItem[]; retrievalTargetBindings?:Record<string,string>; retrievalEvidenceBindings?:Record<string,string>; retrievalCoverage?:{truncated:boolean;truncationReasons:string[];candidateCount:number;expandedCount:number;includedCount:number}; finalResponse?: FinalResponse; attemptErrors?: { code: string; at: string }[]; receipts: ExecutionReceipt[]; proposals?: ActionProposal[]; fallback_template_used?: boolean; fallback_template_version?: number; final_model_error?: string };
+export type RunProgress = { toolResults?: ToolExecutionResult[]; conversationSummary?: ConversationSummary; conversationSummaryStatus?: 'generated'|'reused'|'unavailable'|'empty'; nutritionContext?:DailyDietContext; providerNutritionEstimates?:NutritionEstimate[]; harness?: HarnessSnapshot; harnessModelTurns?: number; harnessToolRequests?: number; modelCallId?: string; toolAttempts?: number; inputSnapshot?: InputSnapshot; objectBindings?: Record<string, string>; confirmationBindings?: Record<string, string>; toolEvidenceBindings?:Record<string,string>; retrievalContext?: RetrievedContextItem[]; retrievalTargetBindings?:Record<string,string>; retrievalEvidenceBindings?:Record<string,string>; retrievalCoverage?:{truncated:boolean;truncationReasons:string[];candidateCount:number;expandedCount:number;includedCount:number}; finalResponse?: FinalResponse; attemptErrors?: { code: string; at: string }[]; receipts: ExecutionReceipt[]; proposals?: ActionProposal[]; fallback_template_used?: boolean; fallback_template_version?: number; final_model_error?: string };
 export type TrustedRunContext = RunSnapshot & {
   harnessCoverage?: HarnessSectionReport[];
   signal: AbortSignal;
@@ -62,6 +65,8 @@ export interface AgentRunStore {
   services(run: RunIdentity): ServiceDependencies;
 }
 export type ModelTurnRequest = {
+  conversationSummary?: {text:string;incomplete:boolean};
+  conversationCoverage?: {summaryStatus:string;incomplete:boolean};
   familyUpdates?: {id: 'family-updates'; version:1; mode:'overview'|'detail'; activity:(ReturnType<typeof summarizeFamilyActivity>&{memberRef:string})[]};
   timeContext?: { messageCreatedAt: string; timezone: string; localDate: string };
   nutritionContext?:DailyDietContext; providerNutritionEstimates?:NutritionEstimate[];

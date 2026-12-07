@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { Type } from '@sinclair/typebox';
 import { createDatabase, createInitialCloudProviderRegistrations, createPgBossTaskQueue, FakeModelProvider, FakeProgram, LocalObjectStorage, CliAttachmentMediaTools, type Database } from '@home-health/infrastructure';
-import { MaintenancePeriodPayloadSchema, TaskDispatcher, TaskService, createTaskRegistry, AgentRunCoordinator, AttachmentProcessor, ModelTurnEngine, RetrievalService, DefaultRetrievalStrategy, ContextBudgetStrategy, ProviderRegistry, ProviderRouter, RoutedAttachmentContentProviders, RoutedSummaryModel, SummaryApplicationService, type AgentToolRegistry, type ProviderFileInput, type SummaryTaskService, registerAttachmentTaskHandlers, registerSummaryTaskHandlers } from '@home-health/application';
+import { MaintenancePeriodPayloadSchema, TaskDispatcher, TaskService, createTaskRegistry, AgentRunCoordinator, AttachmentProcessor, ModelTurnEngine, RetrievalService, DefaultRetrievalStrategy, ContextBudgetStrategy, ProviderRegistry, ProviderRouter, RoutedAttachmentContentProviders, RoutedSummaryModel, SummaryApplicationService, AgentToolRegistry, type ProviderFileInput, type SummaryTaskService, registerAttachmentTaskHandlers, registerSummaryTaskHandlers } from '@home-health/application';
 import { registerAgentRunHandler } from '../modules/agent/agent-run-handler';
 import { publishPendingTasks } from '../modules/maintenance/publish-pending';
 import { reconcileTasks } from '../modules/maintenance/reconcile-tasks';
@@ -18,6 +18,8 @@ import { createRoutedNutritionEstimator } from '../../../../packages/application
 import type { DailyDietContext } from '../../../../packages/application/src/health-insights/daily-diet-context';
 import type { NutritionEstimate } from '../../../../packages/contracts/src/nutrition';
 import type { TrustedRunContext } from '@home-health/application';
+import { createHealthContextTool } from '../../../../packages/application/src/tools/health-context';
+import { RoutedConversationSummarizer, type ConversationSummarizer } from '../../../../packages/application/src/agent/conversation-summary';
 const logger=createOperationalLogger({service:'worker',version:process.env.npm_package_version??'0.0.0'});
 
 export async function stopWorkerRuntime(input:{stopConsumers:readonly (()=>Promise<void>)[];shutdown:AbortController;active:ReadonlySet<Promise<unknown>>;stopQueue:()=>Promise<void>;closeDatabase:()=>Promise<void>},activeWaitMs=3_000){
@@ -29,7 +31,7 @@ export async function stopWorkerRuntime(input:{stopConsumers:readonly (()=>Promi
  await input.closeDatabase();
 }
 
-export type WorkerOptions = { agent?: { harnessProfile?: HarnessProfile; now?: () => Date; createRouter(database: Database): Promise<ProviderRouter>; tools?: AgentToolRegistry; nutrition?: (run:TrustedRunContext,context:DailyDietContext)=>Promise<NutritionEstimate[]>; retryDelaysSeconds?: readonly number[];timeoutMs?:number;inputTokenBudget?:number }; attachment?: { createProcessor(database:Database):Promise<AttachmentProcessor>|AttachmentProcessor }; summary?: { createService(database:Database):Promise<SummaryTaskService>|SummaryTaskService }; tts?: { provider:TtsSynthesizer } };
+export type WorkerOptions = { agent?: { harnessProfile?: HarnessProfile; now?: () => Date; createRouter(database: Database): Promise<ProviderRouter>; tools?: AgentToolRegistry; conversationSummarizer?: ConversationSummarizer; nutrition?: (run:TrustedRunContext,context:DailyDietContext)=>Promise<NutritionEstimate[]>; retryDelaysSeconds?: readonly number[];timeoutMs?:number;inputTokenBudget?:number }; attachment?: { createProcessor(database:Database):Promise<AttachmentProcessor>|AttachmentProcessor }; summary?: { createService(database:Database):Promise<SummaryTaskService>|SummaryTaskService }; tts?: { provider:TtsSynthesizer } };
 export const workerContextBudgetLimits=(inputTokenBudget=256_000)=>({maxCandidates:50,maxDetails:20,maxBytes:inputTokenBudget*4,maxTokens:inputTokenBudget});
 type ProductionProviderModule={createTtsSynthesizer?(database:Database):TtsSynthesizer|Promise<TtsSynthesizer>};
 export async function loadConfiguredWorkerFeatures(env:Readonly<Record<string,string|undefined>>,database:Database,importer:(specifier:string)=>Promise<unknown>=(specifier)=>import(specifier)):Promise<Pick<WorkerOptions,'tts'>>{
@@ -40,7 +42,8 @@ export async function loadConfiguredWorkerFeatures(env:Readonly<Record<string,st
 }
 
 export async function createProductionWorkerOptions(config:ApplicationConfig,database:Database,paths:{secretsRoot:string;attachmentRoot:string;harnessProfilePath?:string;modelTraceDirectory?:string}):Promise<WorkerOptions>{
- const harnessProfile=paths.harnessProfilePath?await loadHarnessProfileFile(paths.harnessProfilePath):defaultHarnessProfile();
+ const registeredTools=['health_context.search'];
+ const harnessProfile=paths.harnessProfilePath?await loadHarnessProfileFile(paths.harnessProfilePath,registeredTools):defaultHarnessProfile(registeredTools);
  if(harnessProfile.limits.maxInputTokens>resolveModelInputTokenBudget(config))throw new Error('HARNESS_PROVIDER_BUDGET_EXCEEDED');
  const secretFiles:Record<string,{kind:'file';relativePath:string}>={};
  for(const instance of config.providers){for(const logicalName of Object.values(instance.secretRefs)){const relativePath=logicalName==='provider.deepseek.api_key'?'deepseek_api_key':logicalName==='provider.siliconflow.api_key'?'siliconflow_api_key':logicalName==='provider.boohee.api_key'?'boohee_api_key':undefined;if(!relativePath)throw new Error(`Unsupported production Provider Secret '${logicalName}'`);secretFiles[logicalName]={kind:'file',relativePath};}}
@@ -48,10 +51,20 @@ export async function createProductionWorkerOptions(config:ApplicationConfig,dat
  const registrations=createInitialCloudProviderRegistrations(paths.modelTraceDirectory ? { modelTraceDirectory: paths.modelTraceDirectory } : {}).filter(item=>item.providerType!=='notification');
  const registry=await ProviderRegistry.build({registrations,instances:config.providers,routes:config.routes,secrets,snapshotId:'production'});
  const router=new ProviderRouter({registry,audit:database.providerCallAudit});
+ const inputTokenBudget=Math.min(resolveModelInputTokenBudget(config),harnessProfile.limits.maxInputTokens);
+ const retrieval=new RetrievalService(database.retrieval,new DefaultRetrievalStrategy(),new ContextBudgetStrategy(workerContextBudgetLimits(inputTokenBudget)));
+ const tools=new AgentToolRegistry();
+ tools.register(createHealthContextTool({retrieval,listMembers:async householdId=>{
+  const members:{id:string;label:string}[]=[];let after:string|undefined;
+  do {const page=await database.repositories.members.listIncludingHistory(householdId,{limit:200,...(after?{after}:{})});
+   members.push(...page.items.filter(member=>member.status==='active').map(member=>({id:member.id,label:member.preferredName})));after=page.nextCursor??undefined;
+  }while(after);
+  return members;
+ }}));
  const ttsRoute=config.routes.text_to_speech,ttsProvider=ttsRoute?registry.get(ttsRoute.preferred)?.provider as Partial<TtsSynthesizer>|undefined:undefined;
  if(!ttsProvider||typeof ttsProvider.synthesize!=='function')throw new Error('Production text-to-speech Provider is unavailable');
  return{
-  agent:{createRouter:async()=>router,inputTokenBudget:Math.min(resolveModelInputTokenBudget(config),harnessProfile.limits.maxInputTokens),harnessProfile,...(config.routes.nutrition?{nutrition:createRoutedNutritionEstimator(router)}:{})},
+  agent:{createRouter:async()=>router,inputTokenBudget,harnessProfile,tools,conversationSummarizer:new RoutedConversationSummarizer(router),...(config.routes.nutrition?{nutrition:createRoutedNutritionEstimator(router)}:{})},
   attachment:{createProcessor:()=>new AttachmentProcessor(database.attachmentProcessing,new LocalObjectStorage(paths.attachmentRoot),new CliAttachmentMediaTools(),new RoutedAttachmentContentProviders(router,registry.snapshotId),{purpose:'production-attachment',processorVersion:'1',providerInstance:'routed',serviceVersion:registry.snapshotId,requestSchemaVersion:1,parameters:{}})},
   summary:{createService:()=>new SummaryApplicationService(database.summaries,new RoutedSummaryModel(router,registry.snapshotId,'production-v1'))},
   tts:{provider:ttsProvider as TtsSynthesizer},
@@ -95,7 +108,7 @@ export async function startWorker(databaseUrl:string, options: WorkerOptions = {
  if(options.attachment)registerAttachmentTaskHandlers(registry,await options.attachment.createProcessor(database));
  if(options.summary)registerSummaryTaskHandlers(registry,await options.summary.createService(database));
  if(options.tts)registerTtsTaskHandler(registry,database.tts,options.tts.provider);
- if(options.agent){const router=await options.agent.createRouter(database);const retrieval=new RetrievalService(database.retrieval,new DefaultRetrievalStrategy(),new ContextBudgetStrategy(workerContextBudgetLimits(options.agent.inputTokenBudget)));const coordinator=new AgentRunCoordinator({preserveModelReply:true,store:database.agentRuns,model:new ModelTurnEngine(router,database.agentModelAudit,{onHarnessAssembled:metadata=>{logger.info({status:'harness_assembled',configVersion:metadata.profileVersion,harnessSha256:metadata.sha256,estimatedInputTokens:metadata.estimatedInputTokens},'event');for(const section of metadata.report)logger.info({status:'harness_context',contextSection:section.name,originalCount:section.originalCount,retainedCount:section.retainedCount,trimReason:section.reason??'none'},'event');}}),retrieval,...(options.agent.now?{now:options.agent.now}:{}),...(options.agent.harnessProfile?{harnessProfile:options.agent.harnessProfile}:{}),...(options.agent.tools?{tools:options.agent.tools}:{}),...(options.agent.nutrition?{nutrition:options.agent.nutrition}:{}),timeoutMs:options.agent.timeoutMs??50_000});registerAgentRunHandler(registry,{store:database.agentRuns,coordinator});}
+ if(options.agent){const router=await options.agent.createRouter(database);const retrieval=new RetrievalService(database.retrieval,new DefaultRetrievalStrategy(),new ContextBudgetStrategy(workerContextBudgetLimits(options.agent.inputTokenBudget)));const coordinator=new AgentRunCoordinator({preserveModelReply:true,store:database.agentRuns,model:new ModelTurnEngine(router,database.agentModelAudit,{onHarnessAssembled:metadata=>{logger.info({status:'harness_assembled',configVersion:metadata.profileVersion,harnessSha256:metadata.sha256,estimatedInputTokens:metadata.estimatedInputTokens},'event');for(const section of metadata.report)logger.info({status:'harness_context',contextSection:section.name,originalCount:section.originalCount,retainedCount:section.retainedCount,trimReason:section.reason??'none'},'event');}}),retrieval,...(options.agent.now?{now:options.agent.now}:{}),...(options.agent.harnessProfile?{harnessProfile:options.agent.harnessProfile}:{}),...(options.agent.tools?{tools:options.agent.tools}:{}),...(options.agent.conversationSummarizer?{conversationSummarizer:options.agent.conversationSummarizer}:{}),...(options.agent.nutrition?{nutrition:options.agent.nutrition}:{}),timeoutMs:options.agent.timeoutMs??50_000});registerAgentRunHandler(registry,{store:database.agentRuns,coordinator});}
  const service=new TaskService(database.taskRuntime,new TaskDispatcher(registry));
  const shutdown=new AbortController(),active=new Set<Promise<unknown>>();
  const stopWork=await queue.work('maintenance',async delivery=>{if(stopping)return;const execution=service.execute(delivery.envelope,`worker-${process.pid}`,30,1,[5,30,120,600,1800],5,shutdown.signal,policy.progressMinIntervalSeconds);active.add(execution);try{await execution;}finally{active.delete(execution);}});

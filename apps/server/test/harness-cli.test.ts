@@ -37,3 +37,19 @@ test('admin routes harness before reading database credentials', async () => {
     expect(output.join('')).toContain('"status":"valid"');
   } finally { writer.mockRestore(); }
 });
+
+test('offline preview knows the production health query schema without executing it', async () => {
+  const run=await cli(),directory=await mkdtemp(join(tmpdir(),'harness-query-preview-')),path=join(directory,'harness.json'),output:string[]=[];
+  await writeFile(path,JSON.stringify({...example,tools:{...example.tools,decision:['health_context.search']}}));
+  expect(await run(['validate',path],value=>output.push(value))).toBe(0);
+  expect(await run(['preview',path,'--fixture','meal'],value=>output.push(value))).toBe(0);
+  const result=JSON.parse(output.pop()!) as {messages:{content:string}[]};
+  expect(result.messages[1]!.content).toContain('health_context.search');
+  expect(result.messages[1]!.content).toContain('relatedMemberRefs');
+});
+test('preview respects an explicitly empty tool allowlist',async()=>{
+ const run=await cli(),output:string[]=[];
+ expect(await run(['preview','config/examples/harness-profile.json','--fixture','meal'],value=>output.push(value))).toBe(0);
+ const preview=JSON.parse(output[0]!) as {messages:{content:string}[]};
+ expect(JSON.parse(preview.messages[1]!.content).availableTools).toEqual([]);
+});
