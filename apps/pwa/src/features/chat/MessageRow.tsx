@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { TtsControls } from '../tts/TtsControls';
+import { MessageAttachments } from './MessageAttachments';
 import { Avatar } from './Avatar';
 import { ChatIcon } from './ChatIcon';
 import type { ChatMessage, PwaUiActions, SenderView } from './types';
@@ -24,7 +25,8 @@ export function MessageRow({ message, sender, isOwn, actions }: MessageRowProps)
   const time=messageTime(message.createdAt);
   const bubble=<article className={`message message--${message.role}${superseded ? ' message--superseded' : ''}`} aria-label={superseded ? '旧回复' : undefined} data-message-status={message.assistantState}>
     {superseded ? <><p className="message-status" aria-live="polite">已停止，正在根据你的新消息重新处理</p><button type="button" className="link-button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? '收起旧回复' : '展开旧回复'}</button>{expanded ? <p>{message.text}</p> : null}{time?<time className="message-time" dateTime={message.createdAt}>{time}</time>:null}</> : <>
-      <p>{text}</p>
+      {message.attachments?.length ? <MessageAttachments attachments={message.attachments}/> : null}
+      {text ? <p>{text}</p> : null}
       {message.role === 'assistant' && message.assistantState === 'failed' ? <p role="status">回复暂时未完成，请稍后查看。</p> : null}
       <div className="message-footer">
         {complete && message.tts ? <TtsControls messageId={message.id} tts={message.tts} onTtsAction={actions?.onTtsAction} /> : null}

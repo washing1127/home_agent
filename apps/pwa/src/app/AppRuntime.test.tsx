@@ -124,3 +124,9 @@ test('starts newly generated TTS immediately and restores ready state after ever
   audio.dispatchEvent(new Event('ended'));
   expect(statuses).toEqual(['playing','ready','ready']);
 });
+
+test.each(['image/png','application/pdf'])('attachment history %s does not expose internal extraction text', (mediaType) => {
+  const model=messageModel({id:'018f47bb-3c22-7c21-8f34-1234567890ab',sequenceNo:'1',role:'user',createdAt:'2026-12-08T03:43:00.000Z',content:{kind:'attachments_only'},deliveryState:'saved',attachments:[{id:'018f47bb-3c22-7c21-8f34-1234567890ac',entityVersion:'1',fileName:'meal.png',mediaType,sizeBytes:100,uploadState:'stored',processingState:'completed',extractedText:'INTERNAL VISION DESCRIPTION'}]});
+  expect(model.text).toBe('');
+  expect(model.attachments?.[0]?.fileName).toBe('meal.png');
+ });

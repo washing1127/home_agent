@@ -102,3 +102,16 @@ test('shows server date and time in a semantic muted timestamp for each message,
  expect(dates[0]?.textContent).toMatch(/2026-10-27 \d{2}:04/);
  expect(dates[1]?.textContent).toMatch(/2026-10-28 \d{2}:06/);
 });
+
+test('shows original images and captions, with a recoverable image load failure', () => {
+ const messages=[{id:'photo',role:'user' as const,text:'午餐',delivery:'saved' as const,attachments:[{id:'image-1',fileName:'meal.png',mediaType:'image/png'}]}];
+ const {rerender}=render(<ChatScreen messages={messages}/>);
+ expect(screen.getByText('午餐')).toBeDefined();
+ expect(screen.getByRole('link',{name:'查看原图：meal.png'}).getAttribute('href')).toBe('/api/v1/attachments/image-1/content');
+ fireEvent.error(screen.getByAltText('meal.png'));
+ expect(screen.getByText('图片暂时无法加载')).toBeDefined();
+ fireEvent.click(screen.getByRole('button',{name:'重试加载图片'}));
+ expect(screen.getByAltText('meal.png').getAttribute('src')).toContain('retry=1');
+ rerender(<ChatScreen messages={messages.map(m=>({...m,text:'',attachments:[...m.attachments,{id:'image-2',fileName:'second.png',mediaType:'image/png'}]}))}/>);
+ expect(screen.getByAltText('second.png')).toBeDefined();
+});

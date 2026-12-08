@@ -30,15 +30,13 @@ export const messageModel = (message: Static<typeof MessageViewSchema>): ChatMes
  const role: ChatMessage['role'] = message.role === 'system_event' ? 'system' : message.role as 'user' | 'assistant';
  const confirmation = message.cards?.find(card => card.kind === 'confirmation');
  const memory=message.cards?.find(card=>card.kind==='memory');
- const extracted=message.attachments.find(attachment=>attachment.extractedText);
- const attachmentText=extracted?.extractedText
-   ? `${extracted.mediaType.startsWith('audio/')?'语音转写':extracted.mediaType==='application/pdf'?'文档提取':'图片识别'}：${extracted.extractedText}${extracted.extractionTruncated?'（内容过长，已截断）':''}`
-   : '附件消息';
+ const attachmentText=message.attachments.filter(item=>item.mediaType.startsWith('audio/')&&item.extractedText).map(item=>`语音转写：${item.extractedText}${item.extractionTruncated?'（内容过长，已截断）':''}`).join('\n');
  return ({
   id: message.id,
   role,
   createdAt:message.createdAt,
   text: message.content.kind === 'text' ? message.content.text : message.content.kind === 'system_event' ? '系统状态已更新' : attachmentText,
+  attachments: message.attachments.map(({id,fileName,mediaType})=>({id,fileName,mediaType})),
   delivery: 'saved',
   ...(message.assistantState ? { assistantState: message.assistantState as NonNullable<ChatMessage['assistantState']> } : {}),
   ...(message.role === 'assistant' && message.assistantState === 'complete' ? { tts: { status: 'ready' as const } } : {}),
@@ -77,7 +75,7 @@ export function startConnectivityPolling(
 
 export const connectionAfterNetworkChange=(online:boolean):ConnectionState=>online?'reconnecting':'offline';
 
-const withoutAttachmentError = (item: AttachmentModel): AttachmentModel => ({ id: item.id, fileName: item.fileName, state: item.state, ...(item.serverId ? { serverId: item.serverId } : {}), ...(item.file ? { file: item.file } : {}), ...(item.clientAttachmentKey ? { clientAttachmentKey: item.clientAttachmentKey } : {}) });
+const withoutAttachmentError = (item: AttachmentModel): AttachmentModel => ({ id: item.id, fileName: item.fileName, state: item.state, ...(item.mediaType ? {mediaType:item.mediaType} : {}), ...(item.serverId ? { serverId: item.serverId } : {}), ...(item.file ? { file: item.file } : {}), ...(item.clientAttachmentKey ? { clientAttachmentKey: item.clientAttachmentKey } : {}) });
 
 export function reconcileAttachments(current:readonly AttachmentModel[],server:readonly AttachmentModel[],committedIds:ReadonlySet<string>):readonly AttachmentModel[]{
   const authoritative=new Set([...committedIds,...server.flatMap(item=>item.serverId?[item.serverId]:[])]);
@@ -150,7 +148,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
       }));
     }
     if (state.status === 'fulfilled') {
-      const serverAttachments=state.value.attachments.map(item => ({ id: item.id, serverId: item.id, fileName: item.fileName, state: item.processingState === 'failed' ? 'failed' as const : 'stored' as const, ...(item.processingState==='failed'?{error:'原件已保存，处理失败'}:{}) }));
+      const serverAttachments=state.value.attachments.map(item => ({ id: item.id, serverId: item.id, fileName: item.fileName, mediaType:item.mediaType, state: item.processingState === 'failed' ? 'failed' as const : 'stored' as const, ...(item.processingState==='failed'?{error:'原件已保存，处理失败'}:{}) }));
       const committedIds=new Set(page.status==='fulfilled'?page.value.items.flatMap(message=>message.attachments.map(attachment=>attachment.id)):[]);
       setAttachments(current=>reconcileAttachments(current,serverAttachments,committedIds));
     }
@@ -236,7 +234,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
         replyActivity.current.accept(result.run);setAssistantActivity(replyActivity.current.value());
       }
       setAttachments([]);
-      setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, { id: result.message.id, role: 'user', text: result.message.originalText ?? '附件消息', delivery: 'saved' }]);
+      setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, { id: result.message.id, role: 'user', text: result.message.originalText ?? '', attachments: attachments.filter(item=>item.serverId&&attachmentIds.includes(item.serverId)).map(item=>({id:item.serverId!,fileName:item.fileName,mediaType:item.mediaType??item.file?.type??'application/octet-stream'})), delivery: 'saved' }]);
       return true;
       } finally {if(identity===sessionGeneration.current){replyActivity.current.endSend(sendKey);setAssistantActivity(replyActivity.current.value());}}
     },
@@ -245,13 +243,13 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
       const id = `local-${crypto.randomUUID()}`;
       const clientAttachmentKey = crypto.randomUUID();
       setAttachments(current => [...current, { id, fileName: file.name, file, clientAttachmentKey, state: 'uploading' }]);
-      void runtimeClient.uploadAttachment(file, clientAttachmentKey).then(result => setAttachments(current => current.map(item => item.id === id ? { ...item, serverId: result.attachmentId, state: 'stored' } : item))).catch(() => setAttachments(current => current.map(item => item.id === id ? { ...item, state: 'failed', error: '上传失败' } : item)));
+      void runtimeClient.uploadAttachment(file, clientAttachmentKey).then(result => setAttachments(current => current.map(item => item.id === id ? { ...item, serverId: result.attachmentId, mediaType:result.mediaType, state: 'stored' } : item))).catch(() => setAttachments(current => current.map(item => item.id === id ? { ...item, state: 'failed', error: '上传失败' } : item)));
     },
     onRetryAttachment: id => {
       const item = attachments.find(candidate => candidate.id === id);
       if (!item?.file) return;
       setAttachments(current => current.map(candidate => candidate.id === id ? { ...withoutAttachmentError(candidate), state: 'uploading' } : candidate));
-      void runtimeClient.uploadAttachment(item.file, item.clientAttachmentKey ?? crypto.randomUUID()).then(result => setAttachments(current => current.map(candidate => candidate.id === id ? { ...withoutAttachmentError(candidate), serverId: result.attachmentId, state: 'stored' } : candidate))).catch(() => setAttachments(current => current.map(candidate => candidate.id === id ? { ...candidate, state: 'failed', error: '上传失败' } : candidate)));
+      void runtimeClient.uploadAttachment(item.file, item.clientAttachmentKey ?? crypto.randomUUID()).then(result => setAttachments(current => current.map(candidate => candidate.id === id ? { ...withoutAttachmentError(candidate), serverId: result.attachmentId, mediaType:result.mediaType, state: 'stored' } : candidate))).catch(() => setAttachments(current => current.map(candidate => candidate.id === id ? { ...candidate, state: 'failed', error: '上传失败' } : candidate)));
     },
     onRemoveAttachment: id => setAttachments(current => current.filter(item => item.id !== id)),
     onFontScaleChange: value => { const generation=sessionGeneration.current;setActionError(undefined); void runtimeClient.updateUiPreferences({ schemaVersion: 1, fontScale: value, expectedVersion: uiPreferences.version }).then(result=>{if(generation===sessionGeneration.current)setUiPreferences(result);}).catch(() => {if(generation===sessionGeneration.current)setActionError('字体大小未能保存，请重试。');}); },

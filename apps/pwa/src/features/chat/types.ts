@@ -27,7 +27,14 @@ export interface TtsModel {
   readonly status: TtsStatus;
 }
 
+export interface MessageAttachment {
+  readonly id: string;
+  readonly fileName: string;
+  readonly mediaType: string;
+}
+
 export interface ChatMessage {
+  readonly attachments?: readonly MessageAttachment[];
   readonly id: string;
   readonly role: 'user' | 'assistant' | 'system';
   readonly text: string;
@@ -48,6 +55,7 @@ export interface SenderView {
 }
 
 export interface AttachmentModel {
+  readonly mediaType?: string;
   readonly id: string;
   readonly serverId?: string;
   readonly file?: File;

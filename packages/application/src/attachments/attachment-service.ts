@@ -5,11 +5,12 @@ export const DEFAULT_ATTACHMENT_LIMIT = 25 * 1024 * 1024;
 export interface AttachmentIdentity { householdId:string; operatorMemberId:string; sessionId:string }
 export interface AttachmentRecord { id:string; clientAttachmentKey:string; fileName:string; mediaType:string; sizeBytes:number; sha256:string }
 export interface AttachmentStore {
+  findReadable(identity:AttachmentIdentity,id:string):Promise<{storageKey:string;mediaType:string;fileName:string}|undefined>;
   findByClientKey(identity:AttachmentIdentity,key:string):Promise<AttachmentRecord|undefined>;
   create(identity:AttachmentIdentity,input:{clientAttachmentKey:string;fileName:string;declaredMediaType:string;object:StoredObject}):Promise<AttachmentRecord>;
 }
 const cleanName=(name:string)=>Array.from(name.normalize('NFC'),character=>{const code=character.charCodeAt(0);return character==='/'||character==='\\'||code<32||code===127?'_':character;}).join('').slice(0,255)||'attachment';
-export function createAttachmentService(deps:{storage:ObjectStorage;store:AttachmentStore;maxBytes?:number}) {
+export function createAttachmentService(deps:{storage:ObjectStorage;store:Pick<AttachmentStore,'findByClientKey'|'create'>;maxBytes?:number}) {
  return { async upload(identity:AttachmentIdentity,input:{clientAttachmentKey:string;fileName:string;declaredMediaType:string;body:AsyncIterable<Uint8Array>}):Promise<AttachmentRecord>{
    if(!/^[A-Za-z0-9._:-]{1,128}$/.test(input.clientAttachmentKey)) throw new SafeError({code:'VALIDATION_ERROR',category:'validation',retryable:false,userMessage:'附件编号无效。'});
    const existing=await deps.store.findByClientKey(identity,input.clientAttachmentKey);

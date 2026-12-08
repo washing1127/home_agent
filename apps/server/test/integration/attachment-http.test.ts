@@ -11,3 +11,36 @@ test('停用成员后既有会话立即不能上传附件',async()=>{const f=awa
 test('附件与消息使用独立的会话加IP限流预算并返回429',async()=>{const {app,cookie,csrf}=await fixture(1024,1),upload=form(Buffer.from('%PDF rate')),headers={cookie,origin,'x-csrf-token':csrf,'content-type':`multipart/form-data; boundary=${upload.boundary}`};expect((await app.inject({method:'POST',url:'/api/v1/attachments',headers,payload:upload.body})).statusCode).toBe(201);expect((await app.inject({method:'POST',url:'/api/v1/attachments',headers,payload:upload.body})).statusCode).toBe(429);const jsonHeaders={cookie,origin,'x-csrf-token':csrf,'content-type':'application/json'};expect((await app.inject({method:'POST',url:'/api/v1/conversations/current/messages',headers:jsonHeaders,payload:{schemaVersion:1,clientMessageKey:'rate-one',text:'第一条'}})).statusCode).toBe(202);expect((await app.inject({method:'POST',url:'/api/v1/conversations/current/messages',headers:jsonHeaders,payload:{schemaVersion:1,clientMessageKey:'rate-two',text:'第二条'}})).statusCode).toBe(429);await app.close();});
 test('multipart严格拒绝乱序、多文件、尾随part和截断，同时保留正文伪boundary',async()=>{const {app,cookie,csrf}=await fixture(1024,20),headersBase={cookie,origin,'x-csrf-token':csrf};const send=(body:Buffer,boundary:string)=>app.inject({method:'POST',url:'/api/v1/attachments',headers:{...headersBase,'content-type':`multipart/form-data; boundary=${boundary}`},payload:body});let upload=form(Buffer.from('%PDF safe'),'application/pdf','ordered');const swapped=Buffer.from(upload.body.toString('binary').replace('name="clientAttachmentKey"','name="temporarySwap"').replace('name="purposeHint"','name="clientAttachmentKey"').replace('name="temporarySwap"','name="purposeHint"'),'binary');expect((await send(swapped,upload.boundary)).statusCode).toBe(400);const closing=Buffer.from(`\r\n--${upload.boundary}--\r\n`),extra=Buffer.from(`\r\n--${upload.boundary}\r\nContent-Disposition: form-data; name="file"; filename="two.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF second\r\n--${upload.boundary}--\r\n`);expect((await send(Buffer.concat([upload.body.subarray(0,upload.body.length-closing.length),extra]),upload.boundary)).statusCode).toBe(400);expect((await send(upload.body.subarray(0,upload.body.length-4),upload.boundary)).statusCode).toBe(400);upload=form(Buffer.from(`%PDF before\r\n--${upload.boundary}X-not-a-boundary`),'application/pdf','pseudo');expect((await send(upload.body,upload.boundary)).statusCode).toBe(201);await app.close();});
 test('磁盘安全余量不足返回可重试503且不登记附件',async()=>{const storage:ObjectStorage={async store(){throw new SafeError({code:'INSUFFICIENT_STORAGE',category:'internal',retryable:true,userMessage:'存储空间不足，请稍后重试。'});},async remove(){}};const {app,cookie,csrf}=await fixture(1024,20,storage),upload=form(Buffer.from('%PDF low disk'),'application/pdf','low-disk'),response=await app.inject({method:'POST',url:'/api/v1/attachments',headers:{cookie,origin,'x-csrf-token':csrf,'content-type':`multipart/form-data; boundary=${upload.boundary}`},payload:upload.body});expect(response.statusCode).toBe(503);expect(response.json().error).toMatchObject({code:'INSUFFICIENT_STORAGE',retryable:true});expect((await context.query('SELECT id FROM attachments')).rows).toEqual([]);await app.close();});
+
+test('原件读取保留上传字节，跨设备与重复读取不依赖识别状态',async()=>{
+ const f=await fixture(),bytes=Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]),upload=form(bytes,'image/png','photo');
+ const saved=await f.app.inject({method:'POST',url:'/api/v1/attachments',headers:{cookie:f.cookie,origin,'x-csrf-token':f.csrf,'content-type':`multipart/form-data; boundary=${upload.boundary}`},payload:upload.body});
+ expect(saved.statusCode).toBe(201);const id=saved.json().data.attachmentId,url=`/api/v1/attachments/${id}/content`;
+ const second=await createTestSession(database,f.household.id,f.operator.id,'第二台设备');
+ for(const cookie of [f.cookie,second.cookie,second.cookie]){const result=await f.app.inject({url,headers:{cookie}});expect(result.statusCode).toBe(200);expect(result.rawPayload).toEqual(bytes);expect(result.headers['content-type']).toBe('image/png');expect(result.headers['cache-control']).toBe('private, no-store');}
+ expect((await context.query('SELECT id FROM attachments')).rows).toHaveLength(1);await f.app.close();
+});
+
+test('原件读取拒绝未登录、跨成员与跨家庭，不泄露资源是否存在',async()=>{
+ const f=await fixture(),upload=form(Buffer.from('%PDF private'),'application/pdf','private');
+ const saved=await f.app.inject({method:'POST',url:'/api/v1/attachments',headers:{cookie:f.cookie,origin,'x-csrf-token':f.csrf,'content-type':`multipart/form-data; boundary=${upload.boundary}`},payload:upload.body});
+ const url=`/api/v1/attachments/${saved.json().data.attachmentId}/content`;
+ expect((await f.app.inject({url})).statusCode).toBe(401);
+ const other=await database.repositories.members.create(f.household.id,{displayName:'其他成员',preferredName:'其他',memberKind:'login_capable',role:'member',status:'active'}),otherSession=await createTestSession(database,f.household.id,other.id);
+ const foreign=await createFictionalHousehold(database),foreignSession=await createTestSession(database,foreign.household.id,foreign.operator.id);
+ for(const cookie of [otherSession.cookie,foreignSession.cookie])expect((await f.app.inject({url,headers:{cookie}})).statusCode).toBe(404);
+ const owner=await f.app.inject({url,headers:{cookie:f.cookie}});expect(owner.statusCode).toBe(200);expect(owner.headers['content-disposition']).toContain('attachment;');
+ expect((await f.app.inject({url:'/api/v1/attachments/invalid/content',headers:{cookie:f.cookie}})).statusCode).toBe(400);
+ expect((await f.app.inject({url:'/api/v1/attachments/00000000-0000-7000-8000-000000000001/content',headers:{cookie:f.cookie}})).statusCode).toBe(404);
+ await context.query("UPDATE device_sessions SET revoked_at=now() WHERE member_id=$1",[f.operator.id]);
+ expect((await f.app.inject({url,headers:{cookie:f.cookie}})).statusCode).toBe(401);
+ await f.app.close();
+});
+
+test('原件暂时读取失败可重试，重试不改附件记录',async()=>{
+ const real=new LocalObjectStorage(root);let unavailable=true;const storage:ObjectStorage={store:real.store.bind(real),remove:real.remove.bind(real),async open(key){if(unavailable)throw new Error('temporary disk failure');return real.open(key);}};
+ const f=await fixture(1024,30,storage),upload=form(Buffer.from('%PDF retry'),'application/pdf','read-retry');
+ const saved=await f.app.inject({method:'POST',url:'/api/v1/attachments',headers:{cookie:f.cookie,origin,'x-csrf-token':f.csrf,'content-type':`multipart/form-data; boundary=${upload.boundary}`},payload:upload.body}),url=`/api/v1/attachments/${saved.json().data.attachmentId}/content`;
+ const failed=await f.app.inject({url,headers:{cookie:f.cookie}});expect(failed.statusCode).toBe(503);expect(failed.json().error.retryable).toBe(true);expect(failed.body).not.toContain('temporary disk failure');
+ unavailable=false;expect((await f.app.inject({url,headers:{cookie:f.cookie}})).body).toBe('%PDF retry');expect((await context.query('SELECT id FROM attachments')).rows).toHaveLength(1);await f.app.close();
+});
