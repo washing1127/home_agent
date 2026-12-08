@@ -35,7 +35,7 @@ test('read-only diet query receives daily totals without writing or calling them
  const retrieval={async retrieve(){return{items:[{candidate:{id:IDS.message,householdId:IDS.household,memberIds:[IDS.actor],kind:'health_event',category:'diet',eventState:'occurred',confirmationStatus:'effective',householdEvent:false,currentVersion:1},text:'虚构饮食',evidenceSourceIds:[IDS.source]}],truncated:false,truncationReasons:[],coverage:{candidateCount:1,expandedCount:1,includedCount:1}};}};
  registry.register(createHealthContextTool({retrieval:retrieval as unknown as import('../src/retrieval/service').RetrievalService,listMembers:async()=>[{id:IDS.actor,label:'自己'}]}));
  let calls=0;
- const coordinator=new AgentRunCoordinator({store,tools:registry,harnessProfile:defaultHarnessProfile(),preserveModelReply:true,nutrition:async()=>[estimate('meal-current',250),estimate('meal-earlier',400)],model:{async invoke(_run,request){calls++;
+ const coordinator=new AgentRunCoordinator({store,tools:registry,harnessProfile:defaultHarnessProfile(['health_context.search']),preserveModelReply:true,nutrition:async()=>[estimate('meal-current',250),estimate('meal-earlier',400)],model:{async invoke(_run,request){calls++;
   if(calls===1)return{protocol:MODEL_TURN_PROTOCOL,schemaVersion:1,kind:'tool_requests',requests:[{requestKey:'read-diet',tool:'health_context.search',toolVersion:1,arguments:{relatedMemberRefs:[request.members[0]!.memberRef],query:'',categories:['diet']},reasonCode:'daily_total'}]};
   if(request.purpose==='decide_next_step')return final(request,'查询后的中间草稿');
   expect(request.nutritionSummary?.groups[0]?.current.itemCount).toBe(0);
@@ -64,7 +64,7 @@ test('retry after a read-only diet query rebuilds its daily ledger from persiste
  const {SafeError}=await import('../../contracts/src/errors');
  const store=setup(),registry=await queryTools();let calls=0,fail=true,reads=0;
  const original=store.dailyDietContext;store.dailyDietContext=async()=>{reads++;return original();};
- const coordinator=new AgentRunCoordinator({store,tools:registry,harnessProfile:defaultHarnessProfile(),preserveModelReply:true,nutrition:async()=>[estimate('meal-current',250),estimate('meal-earlier',400)],model:{async invoke(_run,request){
+ const coordinator=new AgentRunCoordinator({store,tools:registry,harnessProfile:defaultHarnessProfile(['health_context.search']),preserveModelReply:true,nutrition:async()=>[estimate('meal-current',250),estimate('meal-earlier',400)],model:{async invoke(_run,request){
   calls++;
   if(calls===1)return query(request,'read-diet');
   if(request.purpose==='decide_next_step')return final(request,'内部草稿');
@@ -81,7 +81,7 @@ test('retry after a read-only diet query rebuilds its daily ledger from persiste
 
 test('querying a goal after diet records keeps the diet ledger for the final answer',async()=>{
  const store=setup(),registry=await queryTools();let calls=0;
- const coordinator=new AgentRunCoordinator({store,tools:registry,harnessProfile:defaultHarnessProfile(),preserveModelReply:true,nutrition:async()=>[estimate('meal-current',250),estimate('meal-earlier',400)],model:{async invoke(_run,request){
+ const coordinator=new AgentRunCoordinator({store,tools:registry,harnessProfile:defaultHarnessProfile(['health_context.search']),preserveModelReply:true,nutrition:async()=>[estimate('meal-current',250),estimate('meal-earlier',400)],model:{async invoke(_run,request){
   calls++;
   if(calls===1)return query(request,'read-diet');
   if(calls===2)return query(request,'read-goal','目标');
