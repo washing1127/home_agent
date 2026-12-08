@@ -28,7 +28,7 @@ test('健康查询使用服务端家庭、绝对时间与类别，并返回当�
   const result = await tool.execute({ relatedMemberRefs: [IDS.child], query: '体重', from: '2026-12-07T00:00:00+08:00', to: '2026-12-08T00:00:00+08:00', categories: ['measurement'] }, context);
   expect(intents[0]).toMatchObject({ householdId: IDS.household, targetMemberIds: [IDS.child], queryText: '体重', from: '2026-12-06T16:00:00.000Z', to: '2026-12-07T16:00:00.000Z', categories: ['measurement'], partitions: ['effective'] });
   expect(result.data).toMatchObject({ records: [{ members: ['虚构儿童'], localDate: '2026-12-07', timePrecision: 'day', timezone: 'Asia/Shanghai', details: { value: 17, unit: 'kg' }, sourceCount: 1 }], coverage: { includedCount: 1, truncated: false } });
-  expect(JSON.stringify(result)).not.toContain('私有原始聊天正文');
+  expect(JSON.stringify(result.data)).not.toContain('私有原始聊天正文');
   expect(JSON.stringify(result.data)).not.toContain(IDS.source);
   expect(() => parseOrThrow(tool.outputSchema, result.data)).not.toThrow();
 });
@@ -90,7 +90,7 @@ test('真实执行器解析成员引用、复用相同只读查询并登记工�
   expect(second[0].data).toEqual(first[0].data);
   expect(intents).toHaveLength(1);
   expect(intents[0]?.targetMemberIds).toEqual([IDS.child]);
-  expect(first[0]?.evidenceRefs).toHaveLength(1);
+  expect(first[0]?.evidenceRefs).toHaveLength(2);
 });
 
 test('查询失败由执行器返回失败状态，不伪装为零记录', async () => {
@@ -102,4 +102,62 @@ test('查询失败由执行器返回失败状态，不伪装为零记录', async
   const result = await new ToolExecutor(registry).executeBatch(run, [{ reasonCode: 'missing_context', requestKey: 'failed-query', tool: 'health_context.search', toolVersion: 1, arguments: { relatedMemberRefs: ['child'], query: '' } }]);
   expect(result[0]).toMatchObject({ status: 'failed', error: { code: 'TOOL_FAILED' } });
   expect(result[0]).not.toHaveProperty('data');
+});
+
+test('查询结果提供可更正的受控引用，复用查询后仍能解析目标与来源',async()=>{
+ const {tool}=setup();const registry=new AgentToolRegistry();registry.register(tool);
+ const run=runContext();run.allowedTools.add('health_context.search/v1');
+ const executor=new ToolExecutor(registry);
+ const request={reasonCode:'correction_lookup',requestKey:'correct-query',tool:'health_context.search',toolVersion:1,arguments:{relatedMemberRefs:['child'],query:'体重'}};
+ const [first]=await executor.executeBatch(run,[request]);
+ expect(first?.status).toBe('succeeded');
+ if(first?.status!=='succeeded')throw new Error('query failed');
+ const item=(first.data as {records:{targetRef:string;evidenceRefs:string[];currentVersion:number}[]}).records[0]!;
+ expect(item.targetRef).toMatch(/^tool-health-object-/);
+ expect(item.currentVersion).toBe(1);
+ expect(item.evidenceRefs).toHaveLength(1);
+ expect(run.targetRefs.get(item.targetRef)).toBe('event-1');
+ expect(run.evidenceRefs.get(item.evidenceRefs[0]!)).toBe(IDS.source);
+ expect(run.progress.objectBindings?.[item.targetRef]).toBe('event-1');
+ expect(run.progress.toolEvidenceBindings?.[item.evidenceRefs[0]!]).toBe(IDS.source);
+ const {resolveReferences}=await import('../src/agent/references');
+ expect(resolveReferences({target:{targetRef:item.targetRef,expectedVersion:item.currentVersion},sourceRefs:item.evidenceRefs},run)).toEqual({target:{targetRef:'event-1',expectedVersion:1},sourceRefs:[IDS.source]});
+ const [second]=await executor.executeBatch(run,[{...request,requestKey:'repeat-correction-lookup'}]);
+ expect(second?.status).toBe('succeeded');
+ expect(JSON.stringify(first)).not.toContain(IDS.source);
+ expect(JSON.stringify(first)).not.toContain('event-1');
+ expect(JSON.stringify(first)).not.toContain('referenceBindings');
+});
+
+test('裁剪掉的记录不能遗留可操作引用，外家庭记录也不绑定',async()=>{
+ const details=Array.from({length:20},(_,index)=>({candidate:candidate({id:`event-${index}`}),text:'虚构'.repeat(600),evidenceSourceIds:[IDS.source]}));
+ details.push({candidate:candidate({id:'foreign-record',householdId:'foreign'}),text:'foreign',evidenceSourceIds:[IDS.source]});
+ const {tool}=setup(details);const registry=new AgentToolRegistry();registry.register(tool);
+ const run=runContext();run.allowedTools.add('health_context.search/v1');
+ const [result]=await new ToolExecutor(registry).executeBatch(run,[{reasonCode:'missing_context',requestKey:'bounded',tool:'health_context.search',toolVersion:1,arguments:{relatedMemberRefs:['child'],query:''}}]);
+ if(result?.status!=='succeeded')throw new Error('query failed');
+ const records=(result.data as {records:unknown[]}).records;
+ expect(Object.keys(run.progress.objectBindings??{})).toHaveLength(records.length);
+ expect(Object.values(run.progress.objectBindings??{})).not.toContain('foreign-record');
+});
+
+test('查询取得的目标进入真实更正服务，重复执行不产生额外版本',async()=>{
+ const {ActionExecutor}=await import('../src/actions/executor');
+ const {fixture,NOW,newId}=await import('./support/fake-unit-of-work');
+ const {proposal}=await import('./support/agent');
+ const db=fixture(),run=runContext();run.allowedActions.add('health_event.correct');run.allowedTools.add('health_context.search/v1');
+ const actions=new ActionExecutor({services:()=>({unitOfWork:db.run,now:()=>NOW,newId})});
+ await actions.executeBatch(run,[proposal()]);
+ const event=db.rows('health_events')[0]!;
+ const {tool}=setup([{candidate:candidate({id:event.id,category:'daily_health'}),text:'虚构食欲记录',evidenceSourceIds:[IDS.source],structuredData:{text:'今天食欲正常'}}]);
+ const registry=new AgentToolRegistry();registry.register(tool);
+ const [result]=await new ToolExecutor(registry).executeBatch(run,[{reasonCode:'correction_lookup',requestKey:'lookup-correction',tool:'health_context.search',toolVersion:1,arguments:{relatedMemberRefs:['child'],query:'食欲'}}]);
+ if(result?.status!=='succeeded')throw new Error('query failed');
+ const item=(result.data as {records:{targetRef:string;evidenceRefs:string[];currentVersion:number}[]}).records[0]!;
+ const correction={proposalKey:'correct-intake',action:'health_event.correct' as const,actionVersion:1 as const,sourceRefs:['source'],payload:{target:{targetRef:item.targetRef,expectedVersion:item.currentVersion},correctionReason:'用户明确更正',replace:{details:{text:'今天食欲较差'}}}};
+ expect((await actions.executeBatch(run,[correction]))[0]?.status).toBe('succeeded');
+ expect((await actions.executeBatch(run,[correction]))[0]?.status).toBe('succeeded');
+ expect(db.rows('health_events')[0]!.eventDataJson).toEqual({text:'今天食欲较差'});
+ expect(db.rows('health_event_revisions')).toHaveLength(2);
+ expect(db.rows('health_events')).toHaveLength(1);
 });

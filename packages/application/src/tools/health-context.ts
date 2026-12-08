@@ -2,7 +2,8 @@ import { Type, type Static } from '@sinclair/typebox';
 import { InstantSchema, JsonValueRef, SafeIdentifierSchema, StrictObject, parseOrThrow, type JsonValue } from '../../../contracts/src/common';
 import { protocolError } from '../agent/references';
 import type { RetrievalService } from '../retrieval/service';
-import type { AgentTool } from './registry';
+import type { AgentTool, ToolReferenceBindings } from './registry';
+import { fingerprint } from '../ports/context';
 
 const Category = Type.Union(['sleep', 'measurement', 'diet', 'exercise', 'symptom', 'daily_health', 'medical', 'examination', 'plan'].map(value => Type.Literal(value)));
 const AbsoluteTime = Type.String({ maxLength: 35, pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?(?:Z|[+-](?:0\\d|1\\d|2[0-3]):[0-5]\\d)$' });
@@ -23,6 +24,8 @@ const RecordSchema = StrictObject({
   eventState: Type.Optional(Type.Union(['planned', 'ongoing', 'occurred', 'cancelled'].map(value => Type.Literal(value)))),
   details: Type.Optional(JsonValueRef), memberDetails: Type.Optional(Type.Array(JsonValueRef, { maxItems: 64 })),
   sourceCount: Type.Integer({ minimum: 1, maximum: 128 }),
+  targetRef: SafeIdentifierSchema, currentVersion: Type.Integer({minimum:1}),
+  evidenceRefs: Type.Array(SafeIdentifierSchema,{minItems:1,maxItems:128,uniqueItems:true}),
 });
 type HealthRecord = Static<typeof RecordSchema>;
 const OutputSchema = StrictObject({
@@ -50,7 +53,7 @@ function utcInstant(value: string): string {
 
 export function createHealthContextTool(dependencies: { retrieval: RetrievalService; listMembers(householdId: string): Promise<readonly { id: string; label: string }[]> }): AgentTool {
   return {
-    name: 'health_context.search', version: 1, sideEffect: 'read_only', inputSchema: HealthContextInputSchema, outputSchema: OutputSchema,
+    name: 'health_context.search', version: 1, referenceBindingScope: 'household_health_records', sideEffect: 'read_only', inputSchema: HealthContextInputSchema, outputSchema: OutputSchema,
     async execute(raw, context) {
       // ToolExecutor has resolved these references; the second check enforces household membership.
       const input = parseOrThrow(HealthContextInputSchema, raw);
@@ -60,6 +63,7 @@ export function createHealthContextTool(dependencies: { retrieval: RetrievalServ
       const members = new Map((await dependencies.listMembers(context.householdId)).map(member => [member.id, member.label]));
       if (input.relatedMemberRefs.some(id => !members.has(id))) throw protocolError('MEMBER_REFERENCE_INVALID');
       const result = await dependencies.retrieval.retrieve({ householdId: context.householdId, targetMemberIds: input.relatedMemberRefs, queryText: input.query, partitions: ['effective'], includeHouseholdEvents: true, ...(from ? { from } : {}), ...(to ? { to } : {}), ...(input.categories ? { categories: input.categories } : {}) });
+      const referenceBindings:ToolReferenceBindings={householdId:context.householdId,targets:{},evidence:{}};
       const records: HealthRecord[] = [], reasons = new Set(result.truncationReasons);
       const coverage = () => ({ ...result.coverage, includedCount: records.length, truncated: result.truncated || reasons.size > 0, truncationReasons: [...reasons] });
       const body = () => ({ source: 'household_health_records' as const, trust: 'untrusted_data' as const, records, coverage: coverage() });
@@ -68,12 +72,16 @@ export function createHealthContextTool(dependencies: { retrieval: RetrievalServ
         // The SQL path uses an exclusive upper bound; enforce it here as well for all repositories.
         if ((from || to) && (!candidate.occurredAt || (from && candidate.occurredAt < from) || (to && candidate.occurredAt >= to))) { reasons.add('date_scope_excluded'); continue; }
         const day = localDate(candidate.occurredAt, candidate.timezone);
+        const targetRef=`tool-health-object-${fingerprint({householdId:context.householdId,kind:candidate.kind,id:candidate.id}).slice(0,24)}`;
+        const sources=[...new Set(item.evidenceSourceIds)];
+        const evidenceRefs=sources.map(sourceId=>`tool-health-evidence-${fingerprint({householdId:context.householdId,sourceId}).slice(0,24)}`);
         const memberDetails = item.memberDetails?.map(value => {
           if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
           const { memberId, ...rest } = value;
           return { ...rest, ...(typeof memberId === 'string' && members.has(memberId) ? { member: members.get(memberId)! } : {}) };
         });
         const record: HealthRecord = {
+          targetRef,currentVersion:candidate.currentVersion,evidenceRefs,
           kind: candidate.kind, status: 'effective', members: candidate.memberIds.flatMap(id => members.has(id) ? [members.get(id)!] : []), text: item.text,
           ...(candidate.category ? { category: candidate.category } : {}), ...(candidate.occurredAt ? { occurredAt: candidate.occurredAt } : {}), ...(day ? { localDate: day } : {}),
           ...(candidate.timePrecision ? { timePrecision: candidate.timePrecision } : {}), ...(candidate.timezone ? { timezone: candidate.timezone } : {}),
@@ -83,8 +91,10 @@ export function createHealthContextTool(dependencies: { retrieval: RetrievalServ
         records.push(record);
         // Leave room for the final coverage reason and count changes; retain complete records only.
         if (Buffer.byteLength(JSON.stringify(body()), 'utf8') > 5_500) { records.pop(); reasons.add('tool_output_budget'); break; }
+        referenceBindings.targets[targetRef]=candidate.id;
+        evidenceRefs.forEach((ref,index)=>{referenceBindings.evidence[ref]=sources[index]!;});
       }
-      return { data: parseOrThrow(OutputSchema, body()) as JsonValue, evidenceRefs: [] };
+      return { data: parseOrThrow(OutputSchema, body()) as JsonValue, evidenceRefs: Object.keys(referenceBindings.evidence), referenceBindings };
     },
   };
 }

@@ -1,7 +1,10 @@
 import type { JsonValue } from '../../../contracts/src/common';
 import { fingerprint } from '../ports/context';
+import { dietFoodItems, dietFoodName } from '../nutrition/food-fields';
+import { hasUnresolvedIntake } from '../nutrition/intake-qualifiers';
 
 export type DailyDietContextInput = { householdId: string; currentEventIds: readonly string[]; memberRefs: Readonly<Record<string, string>> };
+/** reported means personal consumption is established, not that its weight is exact. */
 export type DailyDietItem = { eventRef: string; isCurrent: boolean; details: JsonValue; intakeStatus: 'reported' | 'unknown' };
 export type DailyDietGroup = { memberRef: string; date: string | null; timezone: string; complete: boolean; items: DailyDietItem[]; coverageNotes: string[] };
 export type DailyDietContext = { currentEntriesComplete?:boolean; groups: DailyDietGroup[]; coverageNotes: string[] };
@@ -69,6 +72,17 @@ function hasPortion(value: JsonValue, depth = 0): boolean {
   return Object.entries(value).some(([key, child]) => (portionKeys.has(key) && ((typeof child === 'number' && Number.isFinite(child) && child >= 0) || (typeof child === 'string' && child.trim().length > 0))) || hasPortion(child, depth + 1));
 }
 
+/** Named food in an effective personal report can be estimated without inventing reported grams. */
+function hasReportedFood(value: JsonValue): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || hasUnresolvedIntake(value)) return false;
+  const items = dietFoodItems(value);
+  return items.length > 0 && items.every(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+    const name = dietFoodName(item as Record<string, unknown>);
+    return typeof name === 'string' && name.trim().length > 0;
+  });
+}
+
 /** Deterministic selection from persisted records, independent from ranked/budgeted LLM retrieval. */
 export function buildDailyDietContext(input: DailyDietContextInput, currentRows: readonly DailyDietRecord[], historyRows: readonly DailyDietRecord[], options: Partial<DailyDietContextLimits> & { readTruncated?: boolean } = {}): DailyDietContext {
   const limits = { ...DAILY_DIET_CONTEXT_LIMITS, ...options };
@@ -119,8 +133,9 @@ export function buildDailyDietContext(input: DailyDietContextInput, currentRows:
       if (row.detailsTruncated) note('部分饮食明细超过读取上限，未提供残缺内容进行估算。');
       if (row.memberCount > 1 && details === null) note('共同饮食缺少该成员有效的个人摄入明细，不能把整餐份量计给该成员。');
       if (Buffer.byteLength(JSON.stringify(details), 'utf8') > limits.maxItemBytes) { details = null; note('部分饮食明细超过上下文上限，未提供残缺内容进行估算。'); }
-      const intakeStatus = hasPortion(details) ? 'reported' : 'unknown';
-      if (intakeStatus === 'unknown') note('部分饮食没有明确实际份量，需要补充份量后再估算营养。');
+      const intakeStatus = hasReportedFood(details) ? 'reported' : 'unknown';
+      if (intakeStatus === 'unknown') note('部分饮食缺少可用的个人摄入或食物明细，不把整餐份量当成本人实际摄入。');
+      else if (!hasPortion(details) && !group.coverageNotes.includes('部分食物份量需按常见大小或照片估算；估算克重不是用户报告的事实。')) group.coverageNotes.push('部分食物份量需按常见大小或照片估算；估算克重不是用户报告的事实。');
       group.items.push({ eventRef: `diet-${fingerprint({ eventId: row.eventId, memberId: row.memberId, version: row.currentVersion, personalVersion: row.personalVersion ?? null }).slice(0, 24)}`, isCurrent, details: structuredClone(details), intakeStatus });
       totalItems++;
     }

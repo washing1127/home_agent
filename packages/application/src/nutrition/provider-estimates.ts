@@ -1,4 +1,5 @@
 import {dietFoodItems,dietFoodName,dietFoodAmount,dietFoodUnit} from './food-fields';
+import {readLabelNutrition} from './label-nutrition';
 import {hasUnresolvedIntake} from './intake-qualifiers';
 import {Type,type Static} from '@sinclair/typebox';
 import {StrictObject,parseOrThrow,type JsonValue} from '../../../contracts/src/common';
@@ -46,11 +47,19 @@ export async function estimateProviderNutrition(run:TrustedRunContext,context:Da
  for(const item of items){
   if(run.signal.aborted)break;
   if(item.intakeStatus!=='reported')continue;
-  const texts=foodPortions(item.details);if(!texts.length||texts.length>remaining)continue;
-  remaining-=texts.length;
+  const root=object(item.details);if(!root||hasUnresolvedIntake(root))continue;
+  const foods=dietFoodItems(root);if(!foods.length||foods.length>16)continue;
+  const prepared=foods.map(food=>({label:readLabelNutrition(food),portion:foodPortions(food as JsonValue)[0]}));
+  // Labels are local facts, not lookup hints; only unlabelled foods consume API budget.
+  const needed=prepared.filter(food=>!food.label).length;
+  if(needed>remaining||prepared.some(food=>!food.label&&!food.portion))continue;
+  remaining-=needed;
   const values:(Nutrients|undefined)[]=[];
-  for(let offset=0;offset<texts.length;offset+=4){
-   values.push(...await Promise.all(texts.slice(offset,offset+4).map(async(text,index)=>{try{const value=await invoke(text,item.eventRef+':'+(offset+index));return value?parseOrThrow(MealNutrientsSchema,value):undefined;}catch{return undefined;}})));
+  for(let offset=0;offset<prepared.length;offset+=4){
+   values.push(...await Promise.all(prepared.slice(offset,offset+4).map(async(food,index)=>{
+    if(food.label)return food.label.values;
+    try{const value=await invoke(food.portion!,item.eventRef+':'+(offset+index));return value?parseOrThrow(MealNutrientsSchema,value):undefined;}catch{return undefined;}
+   })));
   }
   if(values.some(value=>!value))continue;
   const sum=(key:'energyKcal'|'proteinGrams'|'carbohydrateGrams'|'fatGrams')=>values.some(value=>value![key]===null)?null:Math.round(values.reduce((total,value)=>total+value![key]!,0)*10)/10;

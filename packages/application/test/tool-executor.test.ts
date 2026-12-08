@@ -48,3 +48,22 @@ test('已审计的外部工具调用成为受控证据引用并写入恢复绑�
   expect(run.evidenceRefs.get(result!.toolCallRef)).toBe('10000000-0000-7000-8000-000000000088');
   expect(run.progress.toolEvidenceBindings).toEqual({ [result!.toolCallRef]: '10000000-0000-7000-8000-000000000088' });
 });
+
+test('普通工具即使自报绑定能力也不能登记目标或证据',async()=>{
+ const registry=new AgentToolRegistry();registry.register({...definition,referenceBindingScope:'household_health_records',async execute(){return {data:{value:1},evidenceRefs:[],referenceBindings:{householdId:runContext().householdId,targets:{['tool-health-object-'+'a'.repeat(24)]:'forged-event'},evidence:{}}};}});
+ const run=runContext();const [result]=await new ToolExecutor(registry).executeBatch(run,[request]);
+ expect(result?.status).toBe('failed');expect(run.targetRefs.size).toBe(0);expect(run.progress.objectBindings).toBeUndefined();
+});
+
+test.each(['foreign-household','invalid-ref','collision','hidden-binding','invalid-output'] as const)('健康查询绑定验证失败不能留下半成品：%s',async mode=>{
+ const registry=new AgentToolRegistry(),run=runContext(),targetRef='tool-health-object-'+'a'.repeat(24);
+ if(mode==='collision')run.targetRefs.set(targetRef,'existing-event');
+ const initial=new Map(run.targetRefs);
+ registry.register({...definition,name:'health_context.search',referenceBindingScope:'household_health_records',outputSchema:Type.Object({records:Type.Array(Type.Object({targetRef:Type.String(),evidenceRefs:Type.Array(Type.String())},{additionalProperties:false}))},{additionalProperties:false}),async execute(){return {
+  data:mode==='invalid-output'?{records:'invalid'}:{records:mode==='hidden-binding'?[]:[{targetRef,evidenceRefs:[]}]},
+  evidenceRefs:[],referenceBindings:{householdId:mode==='foreign-household'?'other-home':run.householdId,targets:{[mode==='invalid-ref'?'unsafe-ref':targetRef]:'event-1'},evidence:{}}
+ };}});
+ run.allowedTools.add('health_context.search/v1');
+ const [result]=await new ToolExecutor(registry).executeBatch(run,[{...request,tool:'health_context.search'}]);
+ expect(result?.status).toBe('failed');expect(run.targetRefs).toEqual(initial);expect(run.progress.objectBindings).toBeUndefined();expect(run.progress.toolEvidenceBindings).toBeUndefined();
+});

@@ -50,7 +50,7 @@ test('unknown current dates still permit a meal estimate but cannot claim a dail
   const { buildDailyDietContext } = await moduleUnderTest();
   const current = record('current', { occurredAt: null, originalTimeExpression: '某天午餐', details: { food: '虚构粥' } });
   const value = buildDailyDietContext(request, [current], [record('other-day')]);
-  expect(value.groups[0]).toMatchObject({ date: null, complete: false, items: [{ isCurrent: true, intakeStatus: 'unknown' }] });
+  expect(value.groups[0]).toMatchObject({ date: null, complete: false, items: [{ isCurrent: true, intakeStatus: 'reported' }] });
   expect(value.groups[0]!.items).toHaveLength(1);
   expect(value.groups[0]!.coverageNotes.length).toBeGreaterThan(0);
 });
@@ -87,10 +87,11 @@ test.each([{ value: 4, unit: '个', food: '虚构食物' }, { food: '虚构食�
   expect(value.groups[0]).toMatchObject({ complete: true, items: [{ intakeStatus: 'reported' }] });
 });
 
-test('a known portion for one food does not claim all foods have known portions', async () => {
+test('named foods without weights remain estimated rather than being erased from a meal', async () => {
   const { buildDailyDietContext } = await moduleUnderTest();
   const value = buildDailyDietContext(request, [record('current', { details: { foods: [{ name: '虚构主食', amount: '一碗' }, { name: '虚构配菜' }] } })], []);
-  expect(value.groups[0]).toMatchObject({ complete: false, items: [{ intakeStatus: 'unknown' }] });
+  expect(value.groups[0]).toMatchObject({ complete: true, items: [{ intakeStatus: 'reported' }] });
+  expect(value.groups[0]!.coverageNotes.join('')).toContain('估算克重不是用户报告的事实');
 });
 
 test('all current meals reserve capacity before history from another member can fill the total limit', async () => {
@@ -202,4 +203,56 @@ test('absolute times remain authoritative without a reliable initial source or a
  expect(resolveDietScopeDate(legacy)).toBe('2026-10-28');
  expect(resolveDietScopeDate({...base,originalTimeExpression:'2026年10月28日'})).toBe('2026-10-28');
  expect(resolveDietScopeDate({...base,timePrecision:'range',occurredEndAt:'2026-10-29T00:00:00Z'})).toBeNull();
+});
+
+test.each([
+ {meal:'加餐',items:[{name:'虚构蛋白粉',amount:30,unit:'克'},{name:'虚构水果',amountText:'一根',sizeText:'中等大小'}]},
+ {meal:'加餐',items:[{name:'虚构酸奶',amount:120,unit:'克'},{name:'虚构坚果',sizeText:'一小把'}]},
+ {meal:'午餐',items:[{name:'虚构蔬菜',portion:'照片中一小碟'},{name:'虚构米饭',sizeText:'小碗'}]},
+])('reported meals with informal portions remain available for assumption-based estimates: %j',async details=>{
+ const {buildDailyDietContext}=await moduleUnderTest();
+ const value=buildDailyDietContext(request,[record('current',{details})],[]);
+ expect(value.groups[0]).toMatchObject({complete:true,items:[{intakeStatus:'reported',details}]});
+ expect(value.currentEntriesComplete).toBe(true);
+});
+
+test('a missing weight for one named food does not erase the other reported foods',async()=>{
+ const {buildDailyDietContext}=await moduleUnderTest();
+ const details={items:[{name:'虚构豆腐',amount:100,unit:'克'},{name:'虚构配菜'}]};
+ const value=buildDailyDietContext(request,[record('current',{details})],[]);
+ expect(value.groups[0]!.items[0]).toMatchObject({intakeStatus:'reported',details});
+ expect(value.groups[0]!.coverageNotes.join('')).toContain('估算');
+});
+
+test('unresolved consumed portions cannot be mistaken for the served portion',async()=>{
+ const {buildDailyDietContext}=await moduleUnderTest();
+ for(const details of [
+  {food:'虚构整盘饭',amount:500,unit:'克',actualAmount:'不知道吃了多少'},
+  {items:[{name:'虚构饭',amount:200,unit:'克',consumedFraction:'未知'}]},
+  {food:'虚构餐',amount:{value:300,unit:'克',actualIntake:'部分，未确认'}},
+ ]){
+  const value=buildDailyDietContext(request,[record('current',{details})],[]);
+  expect(value.groups[0]).toMatchObject({complete:false,items:[{intakeStatus:'unknown'}]});
+ }
+});
+
+test('missing food identity and truncated details stay unknown despite numeric metadata',async()=>{
+ const {buildDailyDietContext}=await moduleUnderTest();
+ for(const details of [null,{meal:'午餐'},{amount:100,unit:'克'},{items:[]}]){
+  const value=buildDailyDietContext(request,[record('current',{details})],[]);
+  expect(value.groups[0]!.items[0]!.intakeStatus).toBe('unknown');
+ }
+ const truncated=buildDailyDietContext(request,[record('current',{detailsTruncated:true,details:null})],[]);
+ expect(truncated.groups[0]).toMatchObject({complete:false,items:[{intakeStatus:'unknown'}]});
+});
+
+test('confirmed photo meal items can be estimated while their reported details remain unchanged',async()=>{
+ const {buildDailyDietContext}=await moduleUnderTest();
+ const details={meal:'午餐',items:[{name:'虚构炒蛋'},{name:'虚构粗粮饭'}],notes:'用户确认照片是本人今天午餐；份量来自照片'};
+ const row=record('current',{details});
+ const value=buildDailyDietContext(request,[row],[]);
+ expect(value.groups[0]!.items[0]).toMatchObject({intakeStatus:'reported',details});
+ expect(value.groups[0]!.coverageNotes.join('')).toContain('估算');
+ expect(row.details).toEqual(details);
+ expect(JSON.stringify(value.groups[0]!.items[0]!.details)).not.toContain('grams');
 });

@@ -1,12 +1,15 @@
+import {Type} from '@sinclair/typebox';
 import { boundedAwait } from '../agent/cancellation';
 import { SafeError } from '../../../contracts/src/errors';
-import { parseOrThrow, type JsonValue } from '../../../contracts/src/common';
+import { parseOrThrow, SafeIdentifierSchema, StrictObject, type JsonValue } from '../../../contracts/src/common';
 import { MODEL_TURN_PROTOCOL, parseModelTurnOutput } from '../../../contracts/src/model-turn';
 import { ToolExecutionResultSchema, type ToolExecutionResult, type ToolRequest } from '../../../contracts/src/tools';
 import { references, type AgentRunStore, type TrustedRunContext } from '../agent/types';
 import { protocolError, resolveReferences } from '../agent/references';
 import { fingerprint } from '../ports/context';
 import type { AgentToolRegistry } from './registry';
+
+const ReferenceBindingsSchema=StrictObject({householdId:SafeIdentifierSchema,targets:Type.Record(Type.String({pattern:'^tool-health-object-[a-f0-9]{24}$'}),SafeIdentifierSchema,{maxProperties:20,additionalProperties:false}),evidence:Type.Record(Type.String({pattern:'^tool-health-evidence-[a-f0-9]{24}$'}),SafeIdentifierSchema,{maxProperties:256,additionalProperties:false})});
 
 export class ToolExecutor {
   readonly #reused = new WeakMap<TrustedRunContext, Set<string>>();
@@ -56,9 +59,32 @@ export class ToolExecutor {
         const output = await boundedAwait(tool.execute(input, Object.freeze({ householdId: run.householdId, operatorMemberId: run.actor.operatorMemberId, signal: run.signal, deadlineAt: run.deadlineAt,resolveUrlRef:(ref:string)=>{const value=run.urlRefs?.get(ref);if(!value)throw protocolError('URL_REFERENCE_INVALID');return value;} })), run.signal, run.deadlineAt);
         await run.assertCurrent();
         const data = parseOrThrow(tool.outputSchema, output.data) as JsonValue;
-        if (Buffer.byteLength(JSON.stringify(data)) > this.limits.maxResultBytes || output.evidenceRefs.some(ref => !run.evidenceRefs.has(ref))) throw protocolError('TOOL_RESULT_INVALID');
-        const evidenceRefs=[...output.evidenceRefs];if(id){run.evidenceRefs.set(base.toolCallRef,id);run.progress.toolEvidenceBindings={...(run.progress.toolEvidenceBindings??{}),[base.toolCallRef]:id};evidenceRefs.push(base.toolCallRef);}
+        if (Buffer.byteLength(JSON.stringify(data)) > this.limits.maxResultBytes) throw protocolError('TOOL_RESULT_INVALID');
+        const bindings=output.referenceBindings?parseOrThrow(ReferenceBindingsSchema,output.referenceBindings):undefined;
+        if(bindings){
+          if(tool.name!=='health_context.search'||tool.version!==1||tool.referenceBindingScope!=='household_health_records'||bindings.householdId!==run.householdId||Buffer.byteLength(JSON.stringify(bindings))>this.limits.maxResultBytes)throw protocolError('TOOL_REFERENCE_BINDING_INVALID');
+          const records=data&&typeof data==='object'&&!Array.isArray(data)&&Array.isArray(data.records)?data.records:[];
+          const returnedTargets=new Set<string>(),returnedEvidence=new Set<string>();
+          for(const record of records){
+            if(!record||typeof record!=='object'||Array.isArray(record)||typeof record.targetRef!=='string'||!Array.isArray(record.evidenceRefs))throw protocolError('TOOL_REFERENCE_BINDING_INVALID');
+            returnedTargets.add(record.targetRef);
+            for(const ref of record.evidenceRefs){if(typeof ref!=='string')throw protocolError('TOOL_REFERENCE_BINDING_INVALID');returnedEvidence.add(ref);}
+          }
+          if(returnedTargets.size!==Object.keys(bindings.targets).length||returnedEvidence.size!==Object.keys(bindings.evidence).length||[...returnedTargets].some(ref=>!bindings.targets[ref])||[...returnedEvidence].some(ref=>!bindings.evidence[ref]))throw protocolError('TOOL_REFERENCE_BINDING_INVALID');
+          for(const [ref,value] of Object.entries(bindings.targets))if(run.targetRefs.has(ref)&&run.targetRefs.get(ref)!==value)throw protocolError('TOOL_REFERENCE_BINDING_INVALID');
+          for(const [ref,value] of Object.entries(bindings.evidence))if(run.evidenceRefs.has(ref)&&run.evidenceRefs.get(ref)!==value)throw protocolError('TOOL_REFERENCE_BINDING_INVALID');
+        }
+        if(output.evidenceRefs.some(ref=>!run.evidenceRefs.has(ref)&&!bindings?.evidence[ref]))throw protocolError('TOOL_RESULT_INVALID');
+        const evidenceRefs=[...output.evidenceRefs,...(id?[base.toolCallRef]:[])];
         result = parseOrThrow(ToolExecutionResultSchema, { ...base, status: 'succeeded', data, evidenceRefs, ...(output.validUntil ? { validUntil: output.validUntil } : {}) });
+        // Install only validated, bounded successful output. The tool never receives mutable run state.
+        if(bindings){
+          for(const [ref,value] of Object.entries(bindings.targets))run.targetRefs.set(ref,value);
+          for(const [ref,value] of Object.entries(bindings.evidence))run.evidenceRefs.set(ref,value);
+          run.progress.objectBindings={...run.progress.objectBindings,...bindings.targets};
+          run.progress.toolEvidenceBindings={...run.progress.toolEvidenceBindings,...bindings.evidence};
+        }
+        if(id){run.evidenceRefs.set(base.toolCallRef,id);run.progress.toolEvidenceBindings={...run.progress.toolEvidenceBindings,[base.toolCallRef]:id};}
       } catch (error) {
         if (error instanceof SafeError && ['RUN_TIMEOUT', 'RUN_CANCELLED', 'RUN_SUPERSEDED', 'STALE_TASK_LEASE'].includes(error.code)) {
           interruption = error;

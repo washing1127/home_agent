@@ -1,3 +1,5 @@
+import {estimateProviderNutrition} from '../nutrition/provider-estimates';
+import { buildNutritionSummary } from '../nutrition/summary';
 import { prepareConversationContext } from './prepare-conversation-context';
 import type { ConversationSummarizer } from './conversation-summary';
 import type {DailyDietContext} from '../health-insights/daily-diet-context';
@@ -22,7 +24,7 @@ export function assertRunTransition(from: RunStatus, to: RunStatus): void {
 }
 
 import { MODEL_TURN_PROTOCOL, parseModelTurnOutput } from '../../../contracts/src/model-turn';
-import { references, type AgentRunStore, type FinalResponse, type ModelEngine, type ReplyStream, type RunProgress, type TrustedRunContext } from './types';
+import { references, type AgentRunStore, type FinalResponse, type ModelTurnRequest, type ModelEngine, type ReplyStream, type RunProgress, type TrustedRunContext } from './types';
 import { ContextAssembler } from './context-assembler';
 import { ActionExecutor } from '../actions/executor';
 import { AgentToolRegistry } from '../tools/registry';
@@ -47,6 +49,16 @@ function validateFinalReply(output: unknown, run: TrustedRunContext): FinalRespo
   const validated = parseModelTurnOutput(output, references(run));
   if (validated.kind !== 'final_response') throw protocolError('FINAL_RESPONSE_REQUIRED');
   return validated;
+}
+/** Restore scopes from persisted successful read results; current records are re-read before summing. */
+function queriedDietEventIds(run:TrustedRunContext,results:ModelTurnRequest['toolResults']):string[]{
+  return [...new Set(results.flatMap(result=>{
+    if(result.status!=='succeeded'||!result.data||typeof result.data!=='object'||Array.isArray(result.data)||result.data.source!=='household_health_records'||!Array.isArray(result.data.records))return[];
+    return result.data.records.flatMap(record=>{
+      if(!record||typeof record!=='object'||Array.isArray(record)||record.category!=='diet'||record.kind!=='health_event'||record.eventState!=='occurred'||typeof record.targetRef!=='string')return[];
+      const id=run.targetRefs.get(record.targetRef);return id?[id]:[];
+    });
+  }))];
 }
 export class AgentRunCoordinator {
   readonly #active = new Map<string, AbortController>();
@@ -118,6 +130,7 @@ export class AgentRunCoordinator {
       if (run.receipts.length && run.status !== 'composing_response') await transition('composing_response');
       const maxTurns = Math.min(this.dependencies.maxTurns ?? profile?.limits.maxTurns ?? 12, profile?.limits.maxTurns ?? 16);
       let nutritionLoaded=false,nutritionExpected=false;
+      let queriedDietIds=queriedDietEventIds(run,request.toolResults);
       const loadNutrition=async()=>{
         if(nutritionLoaded)return;
         nutritionLoaded=true;
@@ -125,22 +138,28 @@ export class AgentRunCoordinator {
         nutritionExpected=(progress.proposals??[]).some(proposal=>successful.some(receipt=>receipt.proposalKey===proposal.proposalKey)&&((proposal.action==='health_event.record'&&proposal.payload.eventKind==='diet'&&proposal.payload.eventState==='occurred')||(proposal.action==='health_event.composite_record'&&proposal.payload.commonEvent.eventKind==='diet')));
         const ids=successful.flatMap(receipt=>{const ref=receipt.result?.objectRef;const id=ref?run.targetRefs.get(ref):undefined;return id?[id]:[];});
         const previousNutritionContext=progress.nutritionContext;
-        if(ids.length&&store.dailyDietContext){
+        if((ids.length||queriedDietIds.length)&&store.dailyDietContext){
           try{
-            request.nutritionContext=parseOrThrow(NutritionContextSchema,await store.dailyDietContext(run,[...new Set(ids)]));
+            request.nutritionContext=parseOrThrow(NutritionContextSchema,await store.dailyDietContext(run,[...new Set(ids.length?ids:queriedDietIds)]));
+            if(!ids.length)request.nutritionContext={...request.nutritionContext,groups:request.nutritionContext.groups.map(group=>({...group,items:group.items.map(item=>({...item,isCurrent:false}))}))};
             run.progress=progress={...progress,nutritionContext:request.nutritionContext};
-            if(JSON.stringify(previousNutritionContext)!==JSON.stringify(request.nutritionContext))delete progress.providerNutritionEstimates;
+            if(JSON.stringify(previousNutritionContext)!==JSON.stringify(request.nutritionContext)){delete progress.providerNutritionEstimates;delete progress.nutritionModelEstimates;}
             await store.saveProgress(run,progress);
             nutritionExpected ||= request.nutritionContext.groups.length>0;
           }catch{ /* Nutrition cannot undo committed facts. */ }
           await assertCurrent();
-          if(request.nutritionContext&&this.dependencies.nutrition){
+          if(request.nutritionContext){
             try{
               const reusable=JSON.stringify(previousNutritionContext)===JSON.stringify(request.nutritionContext)?progress.providerNutritionEstimates:undefined;
-              request.providerNutritionEstimates=parseOrThrow(NutritionEstimatesSchema,reusable??await this.dependencies.nutrition(run,request.nutritionContext));
+              request.providerNutritionEstimates=parseOrThrow(NutritionEstimatesSchema,reusable??(this.dependencies.nutrition?await this.dependencies.nutrition(run,request.nutritionContext):await estimateProviderNutrition(run,request.nutritionContext,async()=>undefined)));
               run.progress=progress={...progress,providerNutritionEstimates:request.providerNutritionEstimates};
               await store.saveProgress(run,progress);
-            }catch{ /* Provider failure leaves model estimation available. */ }
+            }catch{
+              // Explicit labels remain usable even when the external food provider is unavailable.
+              request.providerNutritionEstimates=await estimateProviderNutrition(run,request.nutritionContext,async()=>undefined);
+              run.progress=progress={...progress,providerNutritionEstimates:request.providerNutritionEstimates};
+              await store.saveProgress(run,progress);
+            }
             await assertCurrent();
           }
         }
@@ -172,7 +191,15 @@ export class AgentRunCoordinator {
       for (let turn = (profile ? run.progress.harnessModelTurns ?? 0 : 0) + 1; turn <= maxTurns; turn++) {
         await assertCurrent();
         const composing = run.status === 'composing_response';
-        if(composing)await loadNutrition();
+        if(composing){
+          await loadNutrition();
+          if(this.dependencies.preserveModelReply&&request.nutritionContext?.groups.length){
+            request.nutritionSummary=buildNutritionSummary(request.nutritionContext,progress.nutritionModelEstimates??[],request.providerNutritionEstimates??[]);
+            const authoritative=new Map((request.providerNutritionEstimates??[]).map(value=>[value.eventRef,value]));
+            const missing=request.nutritionContext.groups.some(group=>group.items.some(item=>item.intakeStatus!=='unknown'&&!authoritative.has(item.eventRef)));
+            request.nutritionStage=missing&&progress.nutritionModelEstimates===undefined?'estimate':'final';
+          }
+        }
         request = { ...request, purpose: composing ? 'compose_final_response' : 'decide_next_step', priorReceipts: structuredClone(run.receipts), ...(composing ? { availableTools: [], availableActions: [] } : {}) };
         if (profile) {
           request.availableTools = allowedToolsForPhase(profile, composing ? 'finalResponse' : 'decision', request.availableTools);
@@ -180,6 +207,7 @@ export class AgentRunCoordinator {
           for (const tool of request.availableTools) run.allowedTools.add(`${tool.name}/v${tool.version}`);
         }
         let output;
+        let usedFallback=false;
         try {
           if (profile) { run.progress.harnessModelTurns = turn; await store.saveProgress(run, run.progress); }
           delete run.progress.modelCallId;
@@ -207,7 +235,7 @@ export class AgentRunCoordinator {
           if (composing && run.receipts.length && timeout && (!interrupted || interrupted === timeout)) { interrupted = timeout; finalizing = true; finalizeDeadline = Date.now() + 5_000; }
           await assertCurrent();
           if (!composing || !run.receipts.length) throw error;
-          output = receiptFallback(run); run.progress = progress = { ...progress, fallback_template_used: true, fallback_template_version: 1, final_model_error: error instanceof SafeError ? error.code : 'FINAL_MODEL_FAILED' };
+          usedFallback=true; output = receiptFallback(run); run.progress = progress = { ...progress, fallback_template_used: true, fallback_template_version: 1, final_model_error: error instanceof SafeError ? error.code : 'FINAL_MODEL_FAILED' };
           if (profile) output.message.text = groundFinalReply(output.message.text, run.receipts, progress.proposals ?? [], request.members, request.pendingConfirmations);
         }
         if (output.kind === 'tool_requests') {
@@ -216,14 +244,34 @@ export class AgentRunCoordinator {
             run.progress.harnessToolRequests = (run.progress.harnessToolRequests ?? 0) + output.requests.length;
             await store.saveProgress(run, run.progress);
           }
-          await transition('executing_tools'); const results = await tools.executeBatch(run, output.requests); request = { ...request, toolResults: [...request.toolResults, ...results] }; run.progress.toolResults=structuredClone(request.toolResults); await store.saveProgress(run,run.progress); await transition('calling_model'); continue;
+          await transition('executing_tools'); const results = await tools.executeBatch(run, output.requests);
+          request = { ...request, toolResults: [...request.toolResults, ...results] };
+          const healthResults=results.filter(result=>result.status==='succeeded'&&result.data&&typeof result.data==='object'&&!Array.isArray(result.data)&&result.data.source==='household_health_records');
+          if(healthResults.length){
+            queriedDietIds=queriedDietEventIds(run,request.toolResults);
+            nutritionLoaded=false;
+            delete request.nutritionContext;delete request.providerNutritionEstimates;delete request.nutritionSummary;delete request.nutritionStage;
+          }
+          run.progress=progress={...run.progress,toolResults:structuredClone(request.toolResults)};
+          await store.saveProgress(run,run.progress); await transition('calling_model'); continue;
         }
         if (output.kind === 'action_proposals') {
           await transition('validating_actions'); run.progress = progress = { ...progress, ...(run.progress.modelCallId ? { modelCallId: run.progress.modelCallId } : {}), proposals: output.proposals }; await store.saveProgress(run, progress);
           await transition('executing_actions'); await actions.executeBatch(run, output.proposals);
           run.progress = progress = { ...progress, receipts: structuredClone(run.receipts) }; await store.saveProgress(run, progress); await transition('composing_response'); continue;
         }
-        if (run.status !== 'composing_response') await transition('composing_response');
+        if (request.nutritionStage==='estimate'&&!usedFallback&&request.nutritionContext){
+          const summary=buildNutritionSummary(request.nutritionContext,output.nutritionEstimates??[],request.providerNutritionEstimates??[]);
+          const validated=summary.modelEstimatesAccepted?output.nutritionEstimates??[]:[];
+          run.progress=progress={...progress,nutritionModelEstimates:validated};
+          await store.saveProgress(run,progress);
+          continue;
+        }
+        if (run.status !== 'composing_response') {
+          await transition('composing_response');
+          // A read-only diet query also needs a scoped ledger before its final answer.
+          if(this.dependencies.preserveModelReply&&queriedDietIds.length)continue;
+        }
         return await complete(output);
       }
       if (profile && run.receipts.length && run.status === 'composing_response') {
