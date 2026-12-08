@@ -39,3 +39,13 @@ test('provider-echoed credential is redacted while response evidence remains ava
  await provider.decideNextStep({operation:'decide_next_step',input:'{}'},context());
  const rows=await records(dir);expect(JSON.stringify(rows)).not.toMatch(/fictional-secret-never-log|do-not-log/);expect(rows.find(r=>r.file.endsWith('.response.json'))?.value.body).toContain('[REDACTED_CREDENTIAL]');
 });
+
+
+test('compatible final metadata preserves the exact provider response in trace', async () => {
+ const dir=await directory();
+ const content=JSON.stringify({protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',message:{text:' 虚构原话\n保留换行。 '},evidenceRefs:[],receiptRefs:[]});
+ const raw=JSON.stringify({choices:[{message:{content}}]});
+ const provider=new DeepSeekModelProvider({instanceName:'test',model:'deepseek-chat',apiKey:secret,modelTraceDirectory:dir,fetch:async()=>new Response(raw)});
+ expect(await provider.composeFinalResponse({operation:'compose_final_response',input:'{}'},context())).toMatchObject({ok:true,value:{output:content,structured:{message:{text:' 虚构原话\n保留换行。 ',evidenceRefs:[],receiptRefs:[]}}}});
+ const rows=await records(dir);expect(rows.find(r=>r.file.endsWith('.response.json'))?.value.body).toBe(raw);expect(rows.find(r=>r.file.endsWith('.result.json'))?.value.status).toBe('succeeded');
+});

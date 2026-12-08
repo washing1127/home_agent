@@ -39,6 +39,29 @@ function thrown<T>(type: 'model' | 'vision' | 'speech_to_text' | 'notification',
     : { category: 'network', code: 'provider_network', retryable: true, switchProviderAllowed: true, safeMessage: 'Provider network request failed.' });
 }
 function object(value: unknown): Json | undefined { return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Json : undefined; }
+/** Transport compatibility only: keep prose and raw output intact; never repair actions. */
+function canonicalReplyTransport(value: Json): Json {
+  if (value.kind !== 'final_response') return value;
+  const message = object(value.message);
+  if (!message) return value;
+  const normalized: Json & { message: Json } = { ...value, message: { ...message } };
+  for (const field of ['evidenceRefs', 'receiptRefs'] as const) {
+    // Duplicate locations are ambiguous even when their values happen to match.
+    if (Object.hasOwn(value, field) && !Object.hasOwn(message, field)) {
+      normalized.message[field] = value[field];
+      delete normalized[field];
+    }
+  }
+  if (Array.isArray(value.nutritionEstimates)) {
+    normalized.nutritionEstimates = value.nutritionEstimates.map(item => {
+      const estimate = object(item);
+      if (!estimate || !Array.isArray(estimate.assumptions)
+        || !estimate.assumptions.every(line => typeof line === 'string')) return item;
+      return { ...estimate, assumptions: estimate.assumptions.join('\n') };
+    });
+  }
+  return normalized;
+}
 function integer(value: unknown): number | undefined { return Number.isInteger(value) && Number(value) >= 0 ? Number(value) : undefined; }
 async function json(response: Response): Promise<unknown> { try { return await response.json(); } catch { return undefined; } }
 async function bytes(file: ProviderFileInput, maxBytes: number): Promise<Uint8Array> {
@@ -83,8 +106,16 @@ export class DeepSeekModelProvider implements ModelProvider {
       if (!trace) parsedBody = await json(response);
       const body = object(parsedBody), choices = Array.isArray(body?.choices) ? body.choices : [], message = object(object(choices[0])?.message), output = message?.content;
       if (typeof output !== 'string') return await complete(failure('model', this.options.instanceName, this.options.model, startedAt, { category: 'invalid_response', code: 'provider_invalid_response', retryable: false, switchProviderAllowed: false, safeMessage: 'Provider returned an invalid response.' }));
-      // Keep malformed output rejected; the existing task attempt budget may retry it.
-      let structured: Json; try { const parsed = JSON.parse(output) as unknown; const value = object(parsed); if (!value) throw new Error(); structured = validateTurn ? parseOrThrow(ModelTurnOutputSchema, value) : value; } catch { return await complete(failure('model', this.options.instanceName, this.options.model, startedAt, { category: 'invalid_response', code: 'provider_invalid_json', retryable: true, switchProviderAllowed: false, safeMessage: 'Provider returned invalid JSON.' })); }
+      // Syntax and protocol failures are separate diagnostics; both use the existing retry budget.
+      let parsed: unknown;
+      try { parsed = JSON.parse(output) as unknown; }
+      catch { return await complete(failure('model', this.options.instanceName, this.options.model, startedAt, { category: 'invalid_response', code: 'provider_invalid_json', retryable: true, switchProviderAllowed: false, safeMessage: 'Provider returned invalid JSON.' })); }
+      let structured: Json;
+      try {
+        const value = object(parsed);
+        if (!value) throw new Error('MODEL_OBJECT_REQUIRED');
+        structured = validateTurn ? parseOrThrow(ModelTurnOutputSchema, canonicalReplyTransport(value)) : value;
+      } catch { return await complete(failure('model', this.options.instanceName, this.options.model, startedAt, { category: 'invalid_response', code: 'provider_invalid_schema', retryable: true, switchProviderAllowed: false, safeMessage: 'Provider output does not match the model protocol.' })); }
       const usage = object(body?.usage), normalizedUsage = { ...(integer(usage?.prompt_tokens) === undefined ? {} : { inputTokens: integer(usage?.prompt_tokens) }), ...(integer(usage?.completion_tokens) === undefined ? {} : { outputTokens: integer(usage?.completion_tokens) }), ...(integer(usage?.prompt_cache_hit_tokens) === undefined ? {} : { cachedInputTokens: integer(usage?.prompt_cache_hit_tokens) }) };
       return await complete({ ok: true, value: { output, structured }, metadata: metadata('model', this.options.instanceName, this.options.model, startedAt, typeof body?.id === 'string' ? body.id : undefined, normalizedUsage) });
     } catch (cause) {

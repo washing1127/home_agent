@@ -82,7 +82,7 @@ test('member scope and date precision reach the model without rewriting the curr
  expect(body.memberScope).toEqual(input.memberScope);
  expect(body.sections.find((s:{name:string})=>s.name==='currentMessage').data.text).toBe(input.messages.at(-1)!.text);
  expect(body.sections.find((s:{name:string})=>s.name==='retrievedContext').data[0]).toMatchObject({timePrecision:'day',timezone:'Asia/Shanghai',originalTimeExpression:'今早',localDate:'2026-12-03'});
- expect(result.messages[0].content).toContain('先说查到的具体事实');
+ expect(result.messages[0].content).toContain('先回应当前问题');
  expect(result.messages[0].content).toContain('不代表事件发生在零点');
 });
 

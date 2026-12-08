@@ -41,6 +41,16 @@ export async function loadConfiguredWorkerFeatures(env:Readonly<Record<string,st
  return result;
 }
 
+export function createWorkerHealthContextTool(database:Database,retrieval:RetrievalService){
+ return createHealthContextTool({retrieval,listMembers:async householdId=>{
+  const members:{id:string;label:string}[]=[];let after:string|undefined;
+  do {const page=await database.repositories.members.listIncludingHistory(householdId,{limit:100,...(after?{after}:{})});
+   members.push(...page.items.filter(member=>member.status==='active').map(member=>({id:member.id,label:member.preferredName})));after=page.nextCursor??undefined;
+  }while(after);
+  return members;
+ }});
+}
+
 export async function createProductionWorkerOptions(config:ApplicationConfig,database:Database,paths:{secretsRoot:string;attachmentRoot:string;harnessProfilePath?:string;modelTraceDirectory?:string}):Promise<WorkerOptions>{
  const registeredTools=['health_context.search'];
  const harnessProfile=paths.harnessProfilePath?await loadHarnessProfileFile(paths.harnessProfilePath,registeredTools):defaultHarnessProfile(registeredTools);
@@ -54,13 +64,7 @@ export async function createProductionWorkerOptions(config:ApplicationConfig,dat
  const inputTokenBudget=Math.min(resolveModelInputTokenBudget(config),harnessProfile.limits.maxInputTokens);
  const retrieval=new RetrievalService(database.retrieval,new DefaultRetrievalStrategy(),new ContextBudgetStrategy(workerContextBudgetLimits(inputTokenBudget)));
  const tools=new AgentToolRegistry();
- tools.register(createHealthContextTool({retrieval,listMembers:async householdId=>{
-  const members:{id:string;label:string}[]=[];let after:string|undefined;
-  do {const page=await database.repositories.members.listIncludingHistory(householdId,{limit:200,...(after?{after}:{})});
-   members.push(...page.items.filter(member=>member.status==='active').map(member=>({id:member.id,label:member.preferredName})));after=page.nextCursor??undefined;
-  }while(after);
-  return members;
- }}));
+ tools.register(createWorkerHealthContextTool(database,retrieval));
  const ttsRoute=config.routes.text_to_speech,ttsProvider=ttsRoute?registry.get(ttsRoute.preferred)?.provider as Partial<TtsSynthesizer>|undefined:undefined;
  if(!ttsProvider||typeof ttsProvider.synthesize!=='function')throw new Error('Production text-to-speech Provider is unavailable');
  return{

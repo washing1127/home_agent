@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { expect, test, vi } from 'vitest';
 import { ProviderRegistry, parseHarnessProfile } from '@home-health/application';
-import { ModelTurnOutputSchema, parseOrThrow } from '../../../contracts/src/index';
+import { ModelTurnOutputSchema, parseModelTurnOutput, parseOrThrow } from '../../../contracts/src/index';
 import {
   DeepSeekModelProvider,
   DeepSeekVisionProvider,
@@ -286,10 +286,78 @@ test('production media tools inspect, transcode Android audio and render individ
   expect(calls.find(value => value.executable === 'pdftoppm')?.args).toEqual(expect.arrayContaining(['-f', '2', '-l', '2', '-singlefile', '-png']));
 });
 
-test.each(['{broken', '{"kind":"final_response"}'])('malformed model output is retryable without accepting partial facts: %s', async content => {
+test.each([['{broken', 'provider_invalid_json'], ['{"kind":"final_response"}', 'provider_invalid_schema']])('malformed model output is retryable without accepting partial facts: %s', async (content, code) => {
   const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: async () => response({choices:[{message:{content}}]}) });
   const result = await provider.decideNextStep({operation:'decide_next_step',input:'{}'},attempt());
-  expect(result).toMatchObject({ok:false,error:{code:'provider_invalid_json',retryable:true,switchProviderAllowed:false}});
+  expect(result).toMatchObject({ok:false,error:{code,retryable:true,switchProviderAllowed:false}});
   expect(result).not.toHaveProperty('value');
   expect(JSON.stringify(result)).not.toContain(content);
+});
+
+
+test('final response transport accepts misplaced reference fields without changing model prose or nutrition', async () => {
+  const text = ' 虚构回复：今天记下来了。\n\n可以继续聊。 ';
+  const nutritionEstimates = [{ eventRef: 'diet-fictional', energyKcal: 123, proteinGrams: 5, carbohydrateGrams: 20, fatGrams: 3, assumptions: '虚构估算' }];
+  for (const operation of ['decide_next_step', 'compose_final_response'] as const) {
+    for (const nestedField of [undefined, 'evidenceRefs', 'receiptRefs'] as const) {
+      const refs = { evidenceRefs: ['evidence-fictional'], receiptRefs: ['receipt-fictional'] };
+      const content = JSON.stringify({ protocol: 'home-health-agent/model-turn/v1', schemaVersion: 1, kind: 'final_response', nutritionEstimates,
+        message: { text, ...(nestedField ? { [nestedField]: refs[nestedField] } : {}) },
+        ...Object.fromEntries(Object.entries(refs).filter(([key]) => key !== nestedField)),
+      });
+      const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: async () => response({ choices: [{ message: { content } }] }) });
+      const result = await provider.decideNextStep({ operation, input: '{}' }, attempt());
+      expect(result).toMatchObject({ ok: true, value: { output: content, structured: { message: { text, ...refs }, nutritionEstimates } } });
+      if (result.ok) expect(() => parseOrThrow(ModelTurnOutputSchema, result.value.structured)).not.toThrow();
+    }
+  }
+});
+
+test.each([
+  { message: { text: '虚构回复', evidenceRefs: [], receiptRefs: [] }, evidenceRefs: [] },
+  { message: { text: '虚构回复' }, evidenceRefs: ['same', 'same'], receiptRefs: [] },
+  { message: { text: '虚构回复' }, evidenceRefs: 'bad', receiptRefs: [] },
+  { message: { text: '虚构回复' }, evidenceRefs: [], receiptRefs: [], proposals: [] },
+  { message: { text: '虚构回复' }, evidenceRefs: [] },
+  { protocol: 'home-health-agent:model-turn/v1', message: { text: '虚构回复' }, evidenceRefs: [], receiptRefs: [] },
+  { kind: 'action_proposals', proposals: [], message: { text: '虚构回复' }, evidenceRefs: [], receiptRefs: [] },
+  { kind: 'tool_requests', requests: [], message: { text: '虚构回复' }, evidenceRefs: [], receiptRefs: [] },
+])('transport compatibility rejects conflicting, invalid and executable outputs: %j', async fields => {
+  const content = JSON.stringify({ protocol: 'home-health-agent/model-turn/v1', schemaVersion: 1, kind: 'final_response', ...fields });
+  const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: async () => response({ choices: [{ message: { content } }] }) });
+  expect(await provider.decideNextStep({ operation: 'decide_next_step', input: '{}' }, attempt())).toMatchObject({ ok: false, error: { code: 'provider_invalid_schema' } });
+});
+
+
+test('final response accepts nutrition assumption lines without rewriting prose or raw output', async () => {
+  const text = '本次估算保留原始说法。';
+  const estimate = { eventRef: 'diet-fictional', energyKcal: 123, proteinGrams: 5, carbohydrateGrams: 20, fatGrams: 3, assumptions: ['假设一', '假设二'] };
+  const content = JSON.stringify({ protocol: 'home-health-agent/model-turn/v1', schemaVersion: 1, kind: 'final_response', message: { text, evidenceRefs: [], receiptRefs: [] }, nutritionEstimates: [estimate] });
+  const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: async () => response({ choices: [{ message: { content } }] }) });
+  expect(await provider.composeFinalResponse({ operation: 'compose_final_response', input: '{}' }, attempt())).toMatchObject({ ok: true, value: { output: content, structured: { message: { text }, nutritionEstimates: [{ ...estimate, assumptions: '假设一\n假设二' }] } } });
+});
+
+test.each([
+  { assumptions: ['假设', 3] }, { assumptions: ['x'.repeat(501)] }, { assumptions: [] },
+  { assumptions: ['假设'], unexpected: true }, { assumptions: ['假设'], energyKcal: -1 },
+])('nutrition transport does not accept malformed values: %j', async fields => {
+  const content = JSON.stringify({ protocol: 'home-health-agent/model-turn/v1', schemaVersion: 1, kind: 'final_response', message: { text: '虚构回复', evidenceRefs: [], receiptRefs: [] }, nutritionEstimates: [{ eventRef: 'diet-fictional', energyKcal: 123, proteinGrams: 5, carbohydrateGrams: 20, fatGrams: 3, ...fields }] });
+  const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: async () => response({ choices: [{ message: { content } }] }) });
+  expect(await provider.composeFinalResponse({ operation: 'compose_final_response', input: '{}' }, attempt())).toMatchObject({ ok: false, error: { code: 'provider_invalid_schema' } });
+});
+
+
+test('adapted references still face trusted run reference validation', async () => {
+  const content = JSON.stringify({ protocol: 'home-health-agent/model-turn/v1', schemaVersion: 1, kind: 'final_response', message: { text: '虚构回复' }, evidenceRefs: ['unknown-source'], receiptRefs: ['unknown-receipt'] });
+  const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: async () => response({ choices: [{ message: { content } }] }) });
+  const result = await provider.composeFinalResponse({ operation: 'compose_final_response', input: '{}' }, attempt());
+  expect(result.ok).toBe(true);
+  if (!result.ok) throw new Error('Expected transport adaptation');
+  expect(() => parseModelTurnOutput(result.value.structured, { memberRefs: new Set(), evidenceRefs: new Set(), receiptRefs: new Set(), confirmationRefs: new Set(), confirmationActionTypes: new Map(), targetRefs: new Set() })).toThrow(expect.objectContaining({ code: 'EVIDENCE_REFERENCE_INVALID' }));
+});
+
+test('generic provider invoke does not adapt application-shaped arbitrary JSON', async () => {
+  const structured = { kind: 'final_response', message: { text: '虚构文本' }, evidenceRefs: [], receiptRefs: [], nutritionEstimates: [{ assumptions: ['一', '二'] }] };
+  const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: async () => response({ choices: [{ message: { content: JSON.stringify(structured) } }] }) });
+  expect(await provider.invoke({}, attempt())).toMatchObject({ ok: true, value: structured });
 });

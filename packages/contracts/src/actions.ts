@@ -59,6 +59,12 @@ export const TemporalValueSchema = StrictObject({
   timezone: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
 });
 
+/** Local dates are supported only by health-event occurrence times. */
+export const HealthEventTimeSchema = StrictObject({
+  ...TemporalValueSchema.properties,
+  localDate: Type.Optional(Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$', maxLength: 10, description: '事件所属的当地日历日期；仅用于 day 精度，并显式提供 timezone。服务端计算索引边界，不代表事件发生在零点。' })),
+});
+
 export const QuantityValueSchema = StrictObject({
   value: Type.Optional(Type.Number()),
   min: Type.Optional(Type.Number()),
@@ -90,7 +96,7 @@ export const RecordHealthEventPayloadSchema = StrictObject({
     Type.Literal('medical'),
     Type.Literal('plan'),
   ]),
-  occurredAt: TemporalValueSchema,
+  occurredAt: HealthEventTimeSchema,
   eventState: Type.Union([
     Type.Literal('planned'),
     Type.Literal('ongoing'),
@@ -112,14 +118,14 @@ const CompositeHealthEventPayloadSchema = StrictObject({
   commonEvent: StrictObject({
     relatedMemberRefs: MemberRefsSchema,
     eventKind: Type.String({ minLength: 1, maxLength: 64 }),
-    occurredAt: TemporalValueSchema,
+    occurredAt: HealthEventTimeSchema,
     statementKind: Type.String({ minLength: 1, maxLength: 64 }),
     detailsSchemaVersion: Type.Literal(1),
     details: JsonValueRef,
   }),
   memberDetails: Type.Array(StrictObject({
     memberRef: SafeIdentifierSchema,
-    occurredAt: Type.Optional(TemporalValueSchema),
+    occurredAt: Type.Optional(HealthEventTimeSchema),
     detailSchemaVersion: Type.Literal(1),
     details: JsonValueRef,
   }), { minItems: 1, maxItems: 32 }),
@@ -130,7 +136,7 @@ const CorrectHealthEventPayloadSchema = StrictObject({
   correctionReason: Type.String({ minLength: 1, maxLength: 512 }),
   replace: StrictObject({
     relatedMemberRefs: Type.Optional(MemberRefsSchema),
-    occurredAt: Type.Optional(TemporalValueSchema),
+    occurredAt: Type.Optional(HealthEventTimeSchema),
     eventState: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })),
     details: Type.Optional(JsonValueRef),
   }),

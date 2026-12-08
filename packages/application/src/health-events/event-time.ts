@@ -1,3 +1,4 @@
+import { reject } from '../../../domain/src';
 import type { ActionProposal } from '../../../contracts/src/actions';
 import { resolveDietScopeDate } from '../health-insights/daily-diet-context';
 
@@ -32,8 +33,16 @@ function dayBoundary(date: string, timezone: string): string | null {
   } catch { return null; }
 }
 
-/** Fill only a missing day date, using persisted source evidence rather than processing time. */
+/** Resolve explicit local dates deterministically; legacy relative dates use persisted source evidence. */
 export function normalizeEventTime(time: EventTime, anchor: EventTimeAnchor): EventTime {
+  if (time.localDate !== undefined) {
+    if (time.precision !== 'day' || !time.timezone || !/^\d{4}-\d{2}-\d{2}$/.test(time.localDate)
+      || explicitDate(time.localDate) !== time.localDate) reject('INVALID_EVENT_LOCAL_DATE');
+    const start = dayBoundary(time.localDate, time.timezone);
+    if (!start) reject('INVALID_EVENT_LOCAL_DATE');
+    // Ignore model-computed instants: this is a day index, not a claimed occurrence time.
+    return { originalExpression: time.originalExpression, precision: 'day', timezone: time.timezone, start };
+  }
   if (time.precision !== 'day' || time.start || time.end) return { ...time };
   const timezone = time.timezone ?? anchor.timezone;
   const date = explicitDate(time.originalExpression) ?? resolveDietScopeDate({
