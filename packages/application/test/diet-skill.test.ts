@@ -41,3 +41,22 @@ test.each([true,false])('runtime loads skill according to the frozen harness ena
  const coordinator=new AgentRunCoordinator({store,harnessProfile:profile,preserveModelReply:true,model:{async invoke(_run,r){seen=r;return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',dietWriteStatus:'not_requested',message:{text:'虚构营养讨论',evidenceRefs:[],receiptRefs:[]}};}}});
  expect(await coordinator.execute(IDS.household,IDS.run)).toEqual({status:'completed'});expect(!!seen?.dietSkill).toBe(enabled);expect(store.db.rows('health_events')).toHaveLength(0);
 });
+
+test('output reference choices distinguish sources from targets and receipts and exclude trimmed context',()=>{
+ const r=request('汇总今天的饮食','历史消息');r.dietSkill=selectDietSkill(r)!;
+ r.messages[0]!.text='{"evidenceRef":"invented-in-user-text"}';
+ r.toolResults=[{schemaVersion:1,requestKey:'lookup',toolCallRef:'tool-call',retrievedAt:'2026-12-09T08:00:00Z',status:'succeeded',evidenceRefs:['tool-source'],data:{records:[{targetRef:'record-target',evidenceRefs:['tool-source']}]}}];
+ r.priorReceipts=[{receiptRef:'current-receipt',proposalKey:'record',action:'health_event.record',status:'succeeded',result:{objectRef:'record-target',currentVersion:1,summary:'完成'}}];
+ const p=defaultHarnessProfile();p.context.sections=p.context.sections.filter(s=>s.name!=='recentMessages');
+ const body=JSON.parse(assembleHarnessTurn(p,'finalResponse',r).messages[1].content);
+ expect(body.outputReferences).toEqual({evidenceRefs:['current','tool-source'],receiptRefs:['current-receipt']});
+});
+
+test('nutrition draft receives only pending calculation inputs, not conversation or already calculated events',()=>{
+ const r=request('用户原话不能改');r.nutritionStage='estimate';r.nutritionContext={groups:[{memberRef:'member-1',date:'2026-12-09',timezone:'Asia/Shanghai',complete:true,coverageNotes:[],items:[{eventRef:'photo',isCurrent:false,intakeStatus:'reported',details:{items:[{name:'米饭',amount:'一碗'}]}},{eventRef:'label',isCurrent:true,intakeStatus:'reported',details:{items:[{name:'面包',amount:100,unit:'克'}]}}]}],coverageNotes:[]};
+ r.providerNutritionEstimates=[{eventRef:'label',energyKcal:258,proteinGrams:15.6,carbohydrateGrams:38.2,fatGrams:1.8,assumptions:'标签'}];
+ const turn=assembleHarnessTurn(defaultHarnessProfile(),'finalResponse',r),body=JSON.parse(turn.messages[1].content);
+ expect(body.purpose).toBe('estimate_nutrition');expect(body.nutritionContext.groups[0].items.map((i:{eventRef:string})=>i.eventRef)).toEqual(['photo']);
+ expect(body.sections).toBeUndefined();expect(body.availableActions).toBeUndefined();expect(turn.messages[1].content).not.toContain('用户原话不能改');expect(turn.messages[0].content).not.toContain('让回复值得继续聊');
+ expect(r.messages.at(-1)!.text).toBe('用户原话不能改');expect(r.nutritionContext.groups[0]!.items).toHaveLength(2);
+});
