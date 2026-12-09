@@ -1,3 +1,4 @@
+import {loadDietNutrition,saveDietNutrition} from './diet-nutrition-store';
 import { ToolExecutionResultSchema } from '../../../contracts/src/tools';
 import { ConversationSummarySchema, type ConversationSummary } from '../../../application/src/agent/conversation-summary';
 import { readFamilyActivity } from './family-activity-reader';
@@ -95,6 +96,8 @@ async function change(tx: Transaction<DatabaseSchema>, run: RunIdentity, from: R
 }
 export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
   const store: AgentRunStore = {
+    async loadDietNutrition(run,context){return db.transaction().execute(async tx=>{const locked=await lockRun(tx,run);requireCurrent(locked,run);return loadDietNutrition(tx,run,context,progressOf(locked.row.progress_summary_json).nutritionContext);});},
+    async saveDietNutrition(run,context,values){return db.transaction().execute(async tx=>{const locked=await lockRun(tx,run);requireCurrent(locked,run);return saveDietNutrition(tx,run,context,values,progressOf(locked.row.progress_summary_json).nutritionContext);});},
     async dailyDietContext(run,currentEventIds){await store.assertCurrent(run);return readDailyDietContext(db,{householdId:run.householdId,currentEventIds,memberRefs:Object.fromEntries(run.memberRefs)});},
     async recordModelOutput(run, output, turn) {
       await db.transaction().execute(async tx => {

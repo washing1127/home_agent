@@ -19,6 +19,13 @@ function unit(value:unknown):{dimension:string;scale:number}|undefined{
 }
 function quantity(value:unknown,unitValue:unknown):{amount:number;dimension:string}|undefined{
  const nested=object(value);if(nested)return quantity(nested.value??nested.amount??nested.quantity,nested.unit??unitValue);
+ if(typeof value==='string'){
+  const match=/^(\d+(?:\.\d+)?)\s*([a-zA-Z\u4e00-\u9fff]+)?$/u.exec(value.normalize('NFKC').trim());
+  if(!match)return undefined;
+  const embedded=match[2]?unit(match[2]):undefined,declared=unit(unitValue);
+  if(embedded&&declared&&(embedded.dimension!==declared.dimension||embedded.scale!==declared.scale))return undefined;
+  return quantity(Number(match[1]),match[2]??unitValue);
+ }
  const u=unit(unitValue);
  return typeof value==='number'&&Number.isFinite(value)&&value>0&&value<=100_000&&u?{amount:value*u.scale,dimension:u.dimension}:undefined;
 }

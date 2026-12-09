@@ -122,3 +122,30 @@ test('turn budget ending after an estimate draft does not publish it or re-execu
  expect(store.snapshot.progress.final_model_error).toBe('MODEL_TURN_BUDGET_EXCEEDED');
  await coordinator.execute(IDS.household,IDS.run);expect(store.db.rows('health_events')).toHaveLength(1);expect(store.publishedResponses).toHaveLength(1);
 });
+
+test('archived model meal is not looked up or re-estimated, and retains model provenance',async()=>{
+ const store=Object.assign(setup(),{async loadDietNutrition(){return{providerEstimates:[],modelEstimates:[estimate('meal-earlier',400)]};},async saveDietNutrition(_run:unknown,_context:unknown,values:import('../src/agent/types').DietNutritionArchive){return values;}});
+ let lookups=0;
+ const coordinator=new AgentRunCoordinator({store,preserveModelReply:true,nutrition:async(_run,scope)=>{lookups++;expect(scope.groups.flatMap(g=>g.items.map(i=>i.eventRef))).toEqual(['meal-current']);return[estimate('meal-current',250)];},model:{async invoke(_run,request){
+  if(request.purpose==='decide_next_step')return action(request);
+  expect(request.nutritionStage).toBe('final');expect(request.nutritionSummary!.groups[0]!.daily!.nutrients.energyKcal.value).toBe(650);
+  expect(request.nutritionSummary!.groups[0]!.estimates.find(e=>e.eventRef==='meal-earlier')?.source).toBe('model');return final(request,'已存档合计650。');
+ }}});
+ expect(await coordinator.execute(IDS.household,IDS.run)).toEqual({status:'completed'});expect(lookups).toBe(1);expect(store.publishedResponses[0]?.message.text).toBe('已存档合计650。');
+});
+
+test('new model calculation preserves archived meals and uses the canonical first saved result',async()=>{
+ const store=Object.assign(setup(),{async loadDietNutrition(){return{providerEstimates:[],modelEstimates:[estimate('meal-earlier',400)]};},async saveDietNutrition(_run:unknown,_context:unknown,values:import('../src/agent/types').DietNutritionArchive){return{...values,modelEstimates:values.modelEstimates.map(e=>e.eventRef==='meal-current'?estimate(e.eventRef,240):e)};}});
+ const coordinator=new AgentRunCoordinator({store,preserveModelReply:true,nutrition:async()=>[],model:{async invoke(_run,request){
+  if(request.purpose==='decide_next_step')return action(request);
+  if(request.nutritionStage==='estimate')return final(request,'内部草稿',[estimate('meal-current',250),estimate('meal-earlier',999)]);
+  expect(request.nutritionSummary!.groups[0]!.daily!.nutrients.energyKcal.value).toBe(640);return final(request,'首次存档值640。');
+ }}});
+ expect(await coordinator.execute(IDS.household,IDS.run)).toEqual({status:'completed'});expect(store.publishedResponses[0]?.message.text).toBe('首次存档值640。');
+});
+
+test('archive outage cannot erase an already committed meal',async()=>{
+ const store=Object.assign(setup(),{async loadDietNutrition(){throw new Error('fictional storage outage');},async saveDietNutrition(){throw new Error('fictional storage outage');}});
+ const coordinator=new AgentRunCoordinator({store,preserveModelReply:true,nutrition:async()=>[estimate('meal-current',250),estimate('meal-earlier',400)],model:{async invoke(_run,request){if(request.purpose==='decide_next_step')return action(request);return final(request,'本轮已记。');}}});
+ expect(await coordinator.execute(IDS.household,IDS.run)).toEqual({status:'completed'});expect(store.db.rows('health_events')).toHaveLength(1);expect(store.publishedResponses[0]?.message.text).toBe('本轮已记。');
+});

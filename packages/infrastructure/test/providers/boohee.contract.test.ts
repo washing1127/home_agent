@@ -88,3 +88,27 @@ test('network causes and response streams are bounded and sanitized',async()=>{
 test('free database adapter is created through production registry',async()=>{
  const registry=await ProviderRegistry.build({registrations:cloud.createInitialCloudProviderRegistrations({fetch:async()=>response(search())}),instances:[{instanceName:'boohee-test',providerType:'nutrition',adapterName:'boohee-food-database',enabled:true,serviceOrModel:'food-search-detail-v1',secretRefs:{apiKey:'boohee.key'},capabilities:{supportsAbort:true,supportsProviderIdempotency:false,supportsResultLookup:false,reportsUsage:false,reportsCost:false,supportsMealAnalysis:true},limits:{cacheTtlMs:86400000,maxCacheEntries:256}}],routes:{},secrets:{async getRequired(){return secret;}}});expect(await(registry.get('boohee-test')!.provider as cloud.BooheeFoodDatabaseProvider).analyzeMeal(meal,attempt())).toMatchObject({ok:true});
 });
+
+test('persistent public catalog survives provider recreation and never stores eaten portions',async()=>{
+ const entries=new Map<string,unknown>(),writes:unknown[]=[];
+ const catalogCache={async get(key:string){return entries.get(key);},async put(key:string,value:unknown,expiresAt:Date){entries.set(key,structuredClone(value));writes.push({key,value,expiresAt});}};
+ const fetcher=vi.fn(async()=>response(search()));
+ expect(await make(fetcher,{catalogCache}).analyzeMeal(meal,attempt())).toMatchObject({ok:true,value:{energyKcal:232}});
+ expect(await make(fetcher,{catalogCache}).analyzeMeal({...meal,amount:100},attempt())).toMatchObject({ok:true,value:{energyKcal:116}});
+ expect(fetcher).toHaveBeenCalledTimes(1);expect(writes).toHaveLength(1);
+ const stored=JSON.stringify(writes);expect(stored).not.toContain('householdId');expect(stored).not.toContain('amount');expect(stored).not.toContain(secret.reveal());
+});
+test('corrupt persistent data is ignored and replaced only by validated catalog values',async()=>{
+ const put=vi.fn(async()=>undefined),fetcher=vi.fn(async()=>response(search()));
+ const catalogCache={async get(){return[{code:'rice',name:'虚构米饭',nutrients:{energyKcal:-1},units:[],secret:'bad'}];},put};
+ expect(await make(fetcher,{catalogCache}).analyzeMeal(meal,attempt())).toMatchObject({ok:true,value:{energyKcal:232}});expect(fetcher).toHaveBeenCalledTimes(1);expect(put).toHaveBeenCalledTimes(1);
+});
+test('persistent cache read/write failures do not discard a successful food lookup',async()=>{
+ const catalogCache={async get(){throw new Error('cache unavailable');},async put(){throw new Error('cache unavailable');}};
+ expect(await make(async()=>response(search()),{catalogCache}).analyzeMeal(meal,attempt())).toMatchObject({ok:true,value:{energyKcal:232}});
+});
+test('empty and unsuccessful catalog responses never enter persistent cache',async()=>{
+ const put=vi.fn(async()=>undefined),catalogCache={async get(){return undefined;},put};
+ for(const payload of [search([]),{code:1101053,data:null},search([food({calories:-1})])])expect(await make(async()=>response(payload),{catalogCache}).analyzeMeal(meal,attempt())).toMatchObject({ok:false});
+ expect(put).not.toHaveBeenCalled();
+});

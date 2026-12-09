@@ -12,7 +12,7 @@ import type {ProviderAttemptContext,ProviderResult} from '../providers/types';
 export const MealNutrientsSchema=Type.Omit(NutritionEstimateSchema,['eventRef']);
 type Nutrients=Static<typeof MealNutrientsSchema>;
 const object=(value:unknown):Record<string,unknown>|undefined=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:undefined;
-export type FoodPortion={foodName:string;amount:number;unit:string};
+export type FoodPortion={foodName:string;amount:number;unit:string;estimated?:boolean};
 function portion(value:unknown,unit?:unknown):{amount:number;unit:string}|undefined{
  if(typeof value==='number'&&Number.isFinite(value)&&value>0&&typeof unit==='string'&&unit.trim()&&unit.length<=20&&!/些|少许|适量|左右|大约|不详|未知/u.test(unit))return{amount:value,unit:unit.trim()};
  if(typeof value==='string'&&value.trim()&&value.length<=80){
@@ -34,9 +34,13 @@ export function foodPortions(details:JsonValue):FoodPortion[]{
  for(const raw of items){
   const item=object(raw);if(!item||hasUnresolvedIntake(item))return[];
   const name=dietFoodName(item);
-  const amount=portion(dietFoodAmount(item),dietFoodUnit(item));
+  const reported=portion(dietFoodAmount(item),dietFoodUnit(item));
+  const estimatedGrams=typeof item.estimatedGrams==='number'&&Number.isFinite(item.estimatedGrams)&&item.estimatedGrams>0&&item.estimatedGrams<=100_000?item.estimatedGrams:undefined;
+  const reportedMass=reported&&['g','kg','克','千克','公斤'].includes(reported.unit);
+  const inferred=!reportedMass&&estimatedGrams!==undefined;
+  const amount=inferred?{amount:estimatedGrams,unit:'克'}:reported;
   if(typeof name!=='string'||!name.trim()||name.trim().length>30||!amount)return[];
-  result.push({foodName:name.trim(),...amount});
+  result.push({foodName:name.trim(),...amount,...(inferred||item.estimate===true?{estimated:true}:{})});
  }
  return result;
 }
@@ -58,7 +62,7 @@ export async function estimateProviderNutrition(run:TrustedRunContext,context:Da
   for(let offset=0;offset<prepared.length;offset+=4){
    values.push(...await Promise.all(prepared.slice(offset,offset+4).map(async(food,index)=>{
     if(food.label)return food.label.values;
-    try{const value=await invoke(food.portion!,item.eventRef+':'+(offset+index));return value?parseOrThrow(MealNutrientsSchema,value):undefined;}catch{return undefined;}
+    try{const value=await invoke(food.portion!,item.eventRef+':'+(offset+index));if(!value)return undefined;const parsed=parseOrThrow(MealNutrientsSchema,value);return food.portion!.estimated?{...parsed,assumptions:('份量为估算，并非用户称量；'+parsed.assumptions).slice(0,500)}:parsed;}catch{return undefined;}
    })));
   }
   if(values.some(value=>!value))continue;
@@ -71,7 +75,7 @@ export function createRoutedNutritionEstimator(router:ProviderRouter){
  return async(run:TrustedRunContext,context:DailyDietContext):Promise<NutritionEstimate[]>=>{
   const deadlineAt=new Date(Math.min(run.deadlineAt.getTime()-15_000,Date.now()+20_000)).toISOString();
   return estimateProviderNutrition(run,context,async(food,key)=>{
-   const result=await router.execute<Nutrients>({providerType:'nutrition',request:food,requestSchema:StrictObject({foodName:Type.String({minLength:1,maxLength:30}),amount:Type.Number({exclusiveMinimum:0,maximum:100_000}),unit:Type.String({minLength:1,maxLength:20})}),responseSchema:MealNutrientsSchema,
+   const result=await router.execute<Nutrients>({providerType:'nutrition',request:{foodName:food.foodName,amount:food.amount,unit:food.unit},requestSchema:StrictObject({foodName:Type.String({minLength:1,maxLength:30}),amount:Type.Number({exclusiveMinimum:0,maximum:100_000}),unit:Type.String({minLength:1,maxLength:20})}),responseSchema:MealNutrientsSchema,
     context:{householdId:run.householdId,runId:run.runId,...(run.lease?{taskRecordId:run.lease.taskRecordId}:{}),configSnapshotId:router.dependencies.registry.snapshotId,purpose:'meal-nutrition/v1',idempotencyKey:run.runId+':nutrition:'+key,deadlineAt,signal:run.signal,trace:{requestId:run.runId}},
     invoke:async(provider,request,_attempt,_signal,attemptContext)=>(provider as {analyzeMeal(request:FoodPortion,context:ProviderAttemptContext):Promise<ProviderResult<Nutrients>>}).analyzeMeal(request as FoodPortion,attemptContext),
    });return result.ok?result.value:undefined;

@@ -1,3 +1,4 @@
+import type {BooheeCatalogCache} from './boohee-catalog';
 import { Type } from '@sinclair/typebox';
 import type { ProviderRegistration } from '@home-health/application';
 import { BooheeFoodDatabaseProvider, type BooheeFoodDatabaseOptions } from './boohee';
@@ -20,6 +21,7 @@ const capability = (extra: Record<string, ReturnType<typeof Type.Boolean>>) => T
 export type InitialCloudRegistrationDependencies = Readonly<{
   fetch?: typeof globalThis.fetch;
   modelTraceDirectory?: string;
+  foodCatalogCache?: BooheeCatalogCache;
   webPush?: WebPushProviderDependencies;
 }>;
 
@@ -41,7 +43,7 @@ export function createInitialCloudProviderRegistrations(dependencies: InitialClo
     }, { additionalProperties: false }),
     create: ({ config, secrets }) => {
       if ((config.endpoint !== undefined && config.endpoint !== 'https://api.boohee.com') || config.serviceOrModel !== 'food-search-detail-v1') throw new Error('Unsupported Boohee service configuration.');
-      return new BooheeFoodDatabaseProvider({ instanceName: config.instanceName, apiKey: secrets.apiKey!, ...(dependencies.fetch ? { fetch: dependencies.fetch } : {}), ...readBooheeLimits(config.limits) });
+      return new BooheeFoodDatabaseProvider({ instanceName: config.instanceName, apiKey: secrets.apiKey!, ...(dependencies.foodCatalogCache?{catalogCache:dependencies.foodCatalogCache}:{}), ...(dependencies.fetch ? { fetch: dependencies.fetch } : {}), ...readBooheeLimits(config.limits) });
     },
   };
   return [model, vision, document, asr, tts, notification, nutrition];

@@ -30,6 +30,8 @@ import * as m0026 from '../../../../db/migrations/0026_tts_cache';
 import * as m0027 from '../../../../db/migrations/0027_username_password_auth';
 import * as m0028 from '../../../../db/migrations/0028_pwa_ui_preferences';
 import * as m0029 from '../../../../db/migrations/0029_avatar_asset_uploader_identity';
+import * as m0030 from '../../../../db/migrations/0030_diet_nutrition_snapshots';
+import * as m0031 from '../../../../db/migrations/0031_food_catalog_cache';
 export async function migrateDatabase(database: Kysely<DatabaseSchema>): Promise<void> {
   const migrator = new Migrator({ db: database, provider: { async getMigrations() { return {
     '0001_extensions': m0001,
@@ -61,6 +63,8 @@ export async function migrateDatabase(database: Kysely<DatabaseSchema>): Promise
     '0027_username_password_auth': m0027,
     '0028_pwa_ui_preferences': m0028,
     '0029_avatar_asset_uploader_identity': m0029,
+    '0030_diet_nutrition_snapshots': m0030,
+    '0031_food_catalog_cache': m0031,
   }; } } });
   const result = await migrator.migrateToLatest();
   if (result.error) throw result.error;

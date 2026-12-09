@@ -58,7 +58,7 @@ export async function createProductionWorkerOptions(config:ApplicationConfig,dat
  const secretFiles:Record<string,{kind:'file';relativePath:string}>={};
  for(const instance of config.providers){for(const logicalName of Object.values(instance.secretRefs)){const relativePath=logicalName==='provider.deepseek.api_key'?'deepseek_api_key':logicalName==='provider.siliconflow.api_key'?'siliconflow_api_key':logicalName==='provider.boohee.api_key'?'boohee_api_key':undefined;if(!relativePath)throw new Error(`Unsupported production Provider Secret '${logicalName}'`);secretFiles[logicalName]={kind:'file',relativePath};}}
  const secrets=new FileEnvironmentSecretResolver({controlledRoot:paths.secretsRoot,sources:secretFiles});
- const registrations=createInitialCloudProviderRegistrations(paths.modelTraceDirectory ? { modelTraceDirectory: paths.modelTraceDirectory } : {}).filter(item=>item.providerType!=='notification');
+ const registrations=createInitialCloudProviderRegistrations({foodCatalogCache:database.foodCatalogCache,...(paths.modelTraceDirectory ? { modelTraceDirectory: paths.modelTraceDirectory } : {})}).filter(item=>item.providerType!=='notification');
  const registry=await ProviderRegistry.build({registrations,instances:config.providers,routes:config.routes,secrets,snapshotId:'production'});
  const router=new ProviderRouter({registry,audit:database.providerCallAudit});
  const inputTokenBudget=Math.min(resolveModelInputTokenBudget(config),harnessProfile.limits.maxInputTokens);

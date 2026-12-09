@@ -1,3 +1,5 @@
+import {emptyNutritionArchive,preferNutritionArchive,validateNutritionArchive,remainingNutritionContext,mergeModelEstimates} from '../nutrition/archive';
+import type {DietNutritionArchive} from './types';
 import {estimateProviderNutrition} from '../nutrition/provider-estimates';
 import { buildNutritionSummary } from '../nutrition/summary';
 import { prepareConversationContext } from './prepare-conversation-context';
@@ -149,6 +151,13 @@ export class AgentRunCoordinator {
       const maxTurns = Math.min(this.dependencies.maxTurns ?? profile?.limits.maxTurns ?? 12, profile?.limits.maxTurns ?? 16);
       let nutritionLoaded=false,nutritionExpected=false;
       let queriedDietIds=queriedDietEventIds(run,request.toolResults);
+      const persistNutrition=async(values:DietNutritionArchive):Promise<DietNutritionArchive>=>{
+        if(!request.nutritionContext||!store.saveDietNutrition)return values;
+        try{
+          const stored=validateNutritionArchive(request.nutritionContext,await store.saveDietNutrition(run,request.nutritionContext,values));
+          return preferNutritionArchive(stored,values);
+        }catch{return values;} // Committed food facts survive an unavailable derived-data store.
+      };
       const loadNutrition=async()=>{
         if(nutritionLoaded)return;
         nutritionLoaded=true;
@@ -167,25 +176,39 @@ export class AgentRunCoordinator {
           }catch{ /* Nutrition cannot undo committed facts. */ }
           await assertCurrent();
           if(request.nutritionContext){
+            let archive=emptyNutritionArchive();
+            try{if(store.loadDietNutrition)archive=validateNutritionArchive(request.nutritionContext,await store.loadDietNutrition(run,request.nutritionContext));}catch{ /* An unavailable archive does not lose the meal. */ }
+            const pending=remainingNutritionContext(request.nutritionContext,archive);
             try{
               const reusable=JSON.stringify(previousNutritionContext)===JSON.stringify(request.nutritionContext)?progress.providerNutritionEstimates:undefined;
-              request.providerNutritionEstimates=parseOrThrow(NutritionEstimatesSchema,reusable??(this.dependencies.nutrition?await this.dependencies.nutrition(run,request.nutritionContext):await estimateProviderNutrition(run,request.nutritionContext,async()=>undefined)));
+              request.providerNutritionEstimates=parseOrThrow(NutritionEstimatesSchema,reusable??(pending.groups.length?(this.dependencies.nutrition?await this.dependencies.nutrition(run,pending):await estimateProviderNutrition(run,pending,async()=>undefined)):[]));
               run.progress=progress={...progress,providerNutritionEstimates:request.providerNutritionEstimates};
               await store.saveProgress(run,progress);
             }catch{
               // Explicit labels remain usable even when the external food provider is unavailable.
-              request.providerNutritionEstimates=await estimateProviderNutrition(run,request.nutritionContext,async()=>undefined);
+              request.providerNutritionEstimates=await estimateProviderNutrition(run,pending,async()=>undefined);
               run.progress=progress={...progress,providerNutritionEstimates:request.providerNutritionEstimates};
               await store.saveProgress(run,progress);
             }
+            const combined=await persistNutrition(preferNutritionArchive(archive,{providerEstimates:request.providerNutritionEstimates??[],modelEstimates:[]}));
+            request.providerNutritionEstimates=combined.providerEstimates;
+            request.savedNutritionModelEstimates=combined.modelEstimates;
+            run.progress=progress={...progress,providerNutritionEstimates:combined.providerEstimates};
+            await store.saveProgress(run,progress);
             await assertCurrent();
           }
         }
       };
       const complete = async (response: FinalResponse): Promise<{ status: RunStatus }> => {
         await loadNutrition();
+        if(request.nutritionContext&&!this.dependencies.preserveModelReply&&response.nutritionEstimates){
+          const checked=buildNutritionSummary(request.nutritionContext,response.nutritionEstimates,request.providerNutritionEstimates??[]);
+          const model=mergeModelEstimates(request.savedNutritionModelEstimates??[],checked.modelEstimatesAccepted?response.nutritionEstimates:[]).filter(item=>!request.providerNutritionEstimates?.some(value=>value.eventRef===item.eventRef));
+          const stored=await persistNutrition({providerEstimates:request.providerNutritionEstimates??[],modelEstimates:model});
+          request.providerNutritionEstimates=stored.providerEstimates;request.savedNutritionModelEstimates=stored.modelEstimates;
+        }
         if(nutritionExpected && !this.dependencies.preserveModelReply){
-          const nutrition=renderNutritionReplyResult(request.nutritionContext,response.nutritionEstimates,request.members,{providerEstimates:request.providerNutritionEstimates??[],...(request.identity?{operatorMemberRef:request.identity.operatorMemberRef}:{}),now:this.dependencies.now?.()??new Date()});
+          const nutrition=renderNutritionReplyResult(request.nutritionContext,mergeModelEstimates(request.savedNutritionModelEstimates??[],response.nutritionEstimates??[]),request.members,{providerEstimates:request.providerNutritionEstimates??[],...(request.identity?{operatorMemberRef:request.identity.operatorMemberRef}:{}),now:this.dependencies.now?.()??new Date()});
           const covered=request.nutritionContext?.currentEntriesComplete===true&&nutrition.includesAllCurrentRecords;
           const otherReceipts=covered?run.receipts.filter(receipt=>{
             const proposal=(progress.proposals??[]).find(item=>item.proposalKey===receipt.proposalKey&&item.action===receipt.action);
@@ -212,9 +235,9 @@ export class AgentRunCoordinator {
         if(composing){
           await loadNutrition();
           if(this.dependencies.preserveModelReply&&request.nutritionContext?.groups.length){
-            request.nutritionSummary=buildNutritionSummary(request.nutritionContext,progress.nutritionModelEstimates??[],request.providerNutritionEstimates??[]);
+            request.nutritionSummary=buildNutritionSummary(request.nutritionContext,mergeModelEstimates(request.savedNutritionModelEstimates??[],progress.nutritionModelEstimates??[]),request.providerNutritionEstimates??[]);
             const authoritative=new Map((request.providerNutritionEstimates??[]).map(value=>[value.eventRef,value]));
-            const missing=request.nutritionContext.groups.some(group=>group.items.some(item=>item.intakeStatus!=='unknown'&&!authoritative.has(item.eventRef)));
+            const missing=request.nutritionContext.groups.some(group=>group.items.some(item=>item.intakeStatus!=='unknown'&&!authoritative.has(item.eventRef)&&!request.savedNutritionModelEstimates?.some(value=>value.eventRef===item.eventRef)));
             request.nutritionStage=missing&&progress.nutritionModelEstimates===undefined?'estimate':'final';
           }
         }
@@ -280,7 +303,7 @@ export class AgentRunCoordinator {
           if(healthResults.length){
             queriedDietIds=queriedDietEventIds(run,request.toolResults);
             nutritionLoaded=false;
-            delete request.nutritionContext;delete request.providerNutritionEstimates;delete request.nutritionSummary;delete request.nutritionStage;
+            delete request.nutritionContext;delete request.savedNutritionModelEstimates;delete request.providerNutritionEstimates;delete request.nutritionSummary;delete request.nutritionStage;
           }
           run.progress=progress={...run.progress,toolResults:structuredClone(request.toolResults)};
           await store.saveProgress(run,run.progress); await transition('calling_model'); continue;
@@ -293,7 +316,10 @@ export class AgentRunCoordinator {
         if (request.nutritionStage==='estimate'&&!usedFallback&&request.nutritionContext){
           const summary=buildNutritionSummary(request.nutritionContext,output.nutritionEstimates??[],request.providerNutritionEstimates??[]);
           const validated=summary.modelEstimatesAccepted?output.nutritionEstimates??[]:[];
-          run.progress=progress={...progress,nutritionModelEstimates:validated};
+          const model=mergeModelEstimates(request.savedNutritionModelEstimates??[],validated).filter(item=>!request.providerNutritionEstimates?.some(value=>value.eventRef===item.eventRef));
+          const stored=await persistNutrition({providerEstimates:request.providerNutritionEstimates??[],modelEstimates:model});
+          request.providerNutritionEstimates=stored.providerEstimates;request.savedNutritionModelEstimates=stored.modelEstimates;
+          run.progress=progress={...progress,providerNutritionEstimates:stored.providerEstimates,nutritionModelEstimates:stored.modelEstimates};
           await store.saveProgress(run,progress);
           continue;
         }

@@ -1,3 +1,4 @@
+import {createFoodCatalogCacheStore} from './food-catalog-cache-store';
 import { Kysely, PostgresDialect } from 'kysely';
 import { randomBytes } from 'node:crypto';
 import { v7 } from 'uuid';
@@ -52,6 +53,7 @@ export function createDatabase(connectionString: string, options: { queryCursorS
     taskRecovery: createTaskRecoveryStore(db),
     taskRuntime: createTaskRuntimeStore(db),
     providerCallAudit: createProviderCallAuditStore(db),
+    foodCatalogCache: createFoodCatalogCacheStore(db),
     agentRuns: createAgentRunStore(db),
     agentModelAudit: createAgentModelAuditStore(db),
     retrieval: createRetrievalRepository(db),

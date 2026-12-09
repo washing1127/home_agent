@@ -47,7 +47,10 @@ export type TrustedRunContext = RunSnapshot & {
   allowedActions: Set<ActionType>;
   assertCurrent(): Promise<void>;
 };
+export type DietNutritionArchive = {providerEstimates:NutritionEstimate[];modelEstimates:NutritionEstimate[]};
 export interface AgentRunStore {
+  loadDietNutrition?(run:TrustedRunContext,context:DailyDietContext):Promise<DietNutritionArchive>;
+  saveDietNutrition?(run:TrustedRunContext,context:DailyDietContext,values:DietNutritionArchive):Promise<DietNutritionArchive>;
   dailyDietContext?(run:TrustedRunContext,currentEventIds:readonly string[]):Promise<DailyDietContext>;
   recordModelOutput?(run: TrustedRunContext, output: unknown, turn: number): Promise<void>;
   rejectActions?(run: RunIdentity, code: string): Promise<void>;
@@ -85,6 +88,7 @@ export type ModelTurnRequest = {
   pendingConfirmations: { confirmationRef: string; action: ActionType; status: 'not_effective'; payload: JsonValue }[];
   availableTools: { name: string; version: number; inputSchema: JsonValue }[];
   availableActions: { name: ActionType; version: 1; payloadSchema: JsonValue }[];
+  savedNutritionModelEstimates?:NutritionEstimate[];
   priorReceipts: ExecutionReceipt[];
   previousRunReceipts?: ExecutionReceipt[];
   toolResults: ToolExecutionResult[];

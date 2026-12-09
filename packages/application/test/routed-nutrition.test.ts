@@ -45,3 +45,13 @@ test('nested and Chinese actual intake qualifiers remain unresolved',()=>{
 test('provider reads the same list and Chinese portion aliases as compact receipts',()=>{
  for(const key of ['items','foods','食物'])expect(foodPortions({[key]:[{food:'虚构米饭',amount:2,unit:'碗'},{名称:'虚构配菜',份量:80,单位:'克'}]})).toEqual([{foodName:'虚构米饭',amount:2,unit:'碗'},{foodName:'虚构配菜',amount:80,unit:'克'}]);
 });
+
+test('explicit estimated grams can use catalog data but remain labelled as estimated portions',async()=>{
+ const details={items:[{name:'米饭',amount:'一小满碗',estimatedGrams:150},{name:'鱼',amount:80,unit:'克',estimate:true}]};
+ expect(foodPortions(details)).toEqual([{foodName:'米饭',amount:150,unit:'克',estimated:true},{foodName:'鱼',amount:80,unit:'克',estimated:true}]);
+ const scope={...context,groups:[{...context.groups[0]!,items:[{...context.groups[0]!.items[0]!,details}]}]};
+ const result=await estimateProviderNutrition(runContext(),scope,async()=>value);
+ expect(result).toHaveLength(1);expect(result[0]!.assumptions).toContain('份量为估算');
+ expect(foodPortions({food:'米饭',amount:100,unit:'克',estimatedGrams:150})).toEqual([{foodName:'米饭',amount:100,unit:'克'}]);
+ expect(foodPortions({food:'米饭',estimatedGrams:-10})).toEqual([]);
+});

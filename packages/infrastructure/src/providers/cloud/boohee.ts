@@ -1,9 +1,10 @@
+import {parseBooheeCatalog,type BooheeCatalogCache} from './boohee-catalog';
 import { Type, type Static } from '@sinclair/typebox';
 import { parseOrThrow, type ProviderAttemptContext, type ProviderError, type ProviderResult, type SecretValueLike } from '@home-health/application';
 
 export type BooheeMealAnalysisResult = Readonly<{ energyKcal:number|null; proteinGrams:number|null; carbohydrateGrams:number|null; fatGrams:number|null; assumptions:string }>;
 export type BooheeFoodDatabaseRequest = Readonly<{ foodName:string; amount:number; unit:string }>;
-export type BooheeFoodDatabaseOptions = Readonly<{ instanceName:string; apiKey:SecretValueLike; fetch?:typeof globalThis.fetch; maxResponseBytes?:number; timeoutMs?:number; cacheTtlMs?:number; maxCacheEntries?:number }>;
+export type BooheeFoodDatabaseOptions = Readonly<{ instanceName:string; apiKey:SecretValueLike; fetch?:typeof globalThis.fetch; catalogCache?:BooheeCatalogCache; maxResponseBytes?:number; timeoutMs?:number; cacheTtlMs?:number; maxCacheEntries?:number }>;
 type Nutrients = Omit<BooheeMealAnalysisResult,'assumptions'>;
 type CatalogFood = {code:string;name:string;nutrients:Nutrients;units:{name:string;edibleGrams:number|null}[]};
 type Flight = {controller:AbortController;users:number;settled:boolean;promise:Promise<unknown>};
@@ -67,7 +68,7 @@ export class BooheeFoodDatabaseProvider {
   const totals={...nutrients};
   for(const key of keys){const nutrient=nutrients[key];if(nutrient===null)continue;const value=nutrient*serving.grams/100;if(!Number.isFinite(value)||value>limits[key])throw new ProviderFault(invalidResponse());totals[key]=round(value);}
   const portion=String(round(input.amount))+input.unit.trim();
-  const basis=serving.referenceGrams===undefined?'按明确重量':`按薄荷每${input.unit.trim()}可食部参考重量${round(serving.referenceGrams)}克`;
+  const basis=serving.referenceGrams===undefined?'按提供重量':`按薄荷每${input.unit.trim()}可食部参考重量${round(serving.referenceGrams)}克`;
   return{...totals,assumptions:`${selected.name}：${portion}，${basis}换算为${round(serving.grams)}克；使用薄荷每100克营养值估算，实际烹调和份量可能不同。${keys.some(key=>totals[key]===null)?'部分营养数据缺失。':''}`};
  }
  #catalog<T>(key:string,signal:AbortSignal,load:(signal:AbortSignal)=>Promise<T>):Promise<T>{
@@ -78,7 +79,17 @@ export class BooheeFoodDatabaseProvider {
   if(!flight){
    if(this.#flights.size>=this.#maxEntries)return Promise.reject(new ProviderFault({category:'rate_limited',code:'boohee_pending_limit',retryable:true,switchProviderAllowed:true,safeMessage:'Nutrition catalog request capacity reached.'}));
    const created:Flight={controller:new AbortController(),users:0,settled:false,promise:Promise.resolve(undefined)};flight=created;this.#flights.set(key,created);
-   created.promise=Promise.resolve().then(()=>{if(created.controller.signal.aborted)throw new ProviderFault(cancelled());return load(created.controller.signal);}).then(value=>{
+   created.promise=Promise.resolve().then(async()=>{
+    if(created.controller.signal.aborted)throw new ProviderFault(cancelled());
+    try{const cached=await this.#options.catalogCache?.get(key);if(cached!==undefined){const parsed=parseBooheeCatalog(key,cached);if(!Array.isArray(parsed)||parsed.length)return parsed;}}catch{/* A stale or unavailable cache is a miss. */}
+    if(created.controller.signal.aborted)throw new ProviderFault(cancelled());
+    const value=await load(created.controller.signal);
+    const validated=parseBooheeCatalog(key,value);
+    if(!created.controller.signal.aborted&&(!Array.isArray(validated)||validated.length)){
+     try{await this.#options.catalogCache?.put(key,validated,new Date(Date.now()+30*86_400_000));}catch{/* Cache writes cannot discard successful catalog responses. */}
+    }
+    return validated;
+   }).then(value=>{
     if(!created.controller.signal.aborted){while(this.#cache.size>=this.#maxEntries)this.#cache.delete(this.#cache.keys().next().value!);this.#cache.set(key,{expiresAt:Date.now()+this.#ttl,value});}return value;
    }).finally(()=>{created.settled=true;if(this.#flights.get(key)===created)this.#flights.delete(key);});
    void created.promise.catch(()=>undefined);
