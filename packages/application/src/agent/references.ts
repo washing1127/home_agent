@@ -14,6 +14,10 @@ export function resolveReferences(value: unknown, run: TrustedRunContext): unkno
     if (!map) return [key, resolveReferences(child, run)];
     const code = map === run.memberRefs ? 'MEMBER_REFERENCE_INVALID' : map === run.evidenceRefs ? 'EVIDENCE_REFERENCE_INVALID' : map === run.confirmationRefs ? 'CONFIRMATION_REFERENCE_INVALID' : 'TARGET_REFERENCE_INVALID';
     const resolve = (ref: unknown) => { if (typeof ref !== 'string' || !map.has(ref)) throw protocolError(code); return map.get(ref)!; };
-    return [key, Array.isArray(child) ? child.map(resolve) : resolve(child)];
+    if (!Array.isArray(child)) return [key, resolve(child)];
+    const resolved = child.map(resolve);
+    // Chat and retrieval aliases can refer to the same source item. Validate all
+    // aliases first, then keep each source once without changing its order.
+    return [key, key === 'sourceRefs' ? [...new Set(resolved)] : resolved];
   }));
 }

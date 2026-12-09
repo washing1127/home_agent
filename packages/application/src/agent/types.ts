@@ -27,11 +27,11 @@ export type InputSnapshot = {
   timezone?: string;
   previousRunReceipts?: ExecutionReceipt[];
   previousRunBindings?: Record<string, string>;
-  messages: { createdAt?: string; id: string; sourceId: string; text: string; role: 'user' | 'assistant' }[];
+  messages: { parentMessageId?: string; createdAt?: string; id: string; sourceId: string; text: string; role: 'user' | 'assistant' }[];
   members: ReferenceEntry[];
   confirmations: { id: string; action: ActionType; payload: JsonValue }[];
 };
-export type RunProgress = { nutritionModelEstimates?:NutritionEstimate[]; toolResults?: ToolExecutionResult[]; conversationSummary?: ConversationSummary; conversationSummaryStatus?: 'generated'|'reused'|'unavailable'|'empty'; nutritionContext?:DailyDietContext; providerNutritionEstimates?:NutritionEstimate[]; harness?: HarnessSnapshot; harnessModelTurns?: number; harnessToolRequests?: number; modelCallId?: string; toolAttempts?: number; inputSnapshot?: InputSnapshot; objectBindings?: Record<string, string>; confirmationBindings?: Record<string, string>; toolEvidenceBindings?:Record<string,string>; retrievalContext?: RetrievedContextItem[]; retrievalTargetBindings?:Record<string,string>; retrievalEvidenceBindings?:Record<string,string>; retrievalCoverage?:{truncated:boolean;truncationReasons:string[];candidateCount:number;expandedCount:number;includedCount:number}; finalResponse?: FinalResponse; attemptErrors?: { code: string; at: string }[]; receipts: ExecutionReceipt[]; proposals?: ActionProposal[]; fallback_template_used?: boolean; fallback_template_version?: number; final_model_error?: string };
+export type RunProgress = { dietRepairAttempts?:number; dietRepairReason?: 'DIET_STATUS_REQUIRED' | 'DIET_RECEIPT_REQUIRED'; nutritionModelEstimates?:NutritionEstimate[]; toolResults?: ToolExecutionResult[]; conversationSummary?: ConversationSummary; conversationSummaryStatus?: 'generated'|'reused'|'unavailable'|'empty'; nutritionContext?:DailyDietContext; providerNutritionEstimates?:NutritionEstimate[]; harness?: HarnessSnapshot; harnessModelTurns?: number; harnessToolRequests?: number; modelCallId?: string; toolAttempts?: number; inputSnapshot?: InputSnapshot; objectBindings?: Record<string, string>; confirmationBindings?: Record<string, string>; toolEvidenceBindings?:Record<string,string>; retrievalContext?: RetrievedContextItem[]; retrievalTargetBindings?:Record<string,string>; retrievalEvidenceBindings?:Record<string,string>; retrievalCoverage?:{truncated:boolean;truncationReasons:string[];candidateCount:number;expandedCount:number;includedCount:number}; finalResponse?: FinalResponse; attemptErrors?: { code: string; at: string }[]; receipts: ExecutionReceipt[]; proposals?: ActionProposal[]; fallback_template_used?: boolean; fallback_template_version?: number; final_model_error?: string };
 export type TrustedRunContext = RunSnapshot & {
   harnessCoverage?: HarnessSectionReport[];
   signal: AbortSignal;
@@ -66,6 +66,8 @@ export interface AgentRunStore {
   services(run: RunIdentity): ServiceDependencies;
 }
 export type ModelTurnRequest = {
+  dietSkill?: {id:'diet';version:1;reason:string};
+  dietRetryReason?: 'DIET_STATUS_REQUIRED' | 'DIET_RECEIPT_REQUIRED';
   conversationSummary?: {text:string;incomplete:boolean};
   conversationCoverage?: {summaryStatus:string;incomplete:boolean};
   familyUpdates?: {id: 'family-updates'; version:1; mode:'overview'|'detail'; activity:(ReturnType<typeof summarizeFamilyActivity>&{memberRef:string})[]};
@@ -78,7 +80,7 @@ export type ModelTurnRequest = {
   memberScope?: { status: 'resolved' | 'ambiguous' | 'unresolved'; targetMemberRefs: string[]; requestedTerms: string[] };
   protocol: 'home-health-agent/model-turn/v1';
   purpose: 'decide_next_step' | 'compose_final_response';
-  messages: { createdAt?: string; role: 'user' | 'assistant'; text: string; evidenceRef: string; trust: 'untrusted_data' }[];
+  messages: { parentMessageRef?: string; createdAt?: string; role: 'user' | 'assistant'; text: string; evidenceRef: string; trust: 'untrusted_data' }[];
   members: { memberRef: string; label: string }[];
   pendingConfirmations: { confirmationRef: string; action: ActionType; status: 'not_effective'; payload: JsonValue }[];
   availableTools: { name: string; version: number; inputSchema: JsonValue }[];

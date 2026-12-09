@@ -154,7 +154,7 @@ test('查询取得的目标进入真实更正服务，重复执行不产生额�
  const [result]=await new ToolExecutor(registry).executeBatch(run,[{reasonCode:'correction_lookup',requestKey:'lookup-correction',tool:'health_context.search',toolVersion:1,arguments:{relatedMemberRefs:['child'],query:'食欲'}}]);
  if(result?.status!=='succeeded')throw new Error('query failed');
  const item=(result.data as {records:{targetRef:string;evidenceRefs:string[];currentVersion:number}[]}).records[0]!;
- const correction={proposalKey:'correct-intake',action:'health_event.correct' as const,actionVersion:1 as const,sourceRefs:['source'],payload:{target:{targetRef:item.targetRef,expectedVersion:item.currentVersion},correctionReason:'用户明确更正',replace:{details:{text:'今天食欲较差'}}}};
+ const correction={proposalKey:'correct-intake',action:'health_event.correct' as const,actionVersion:1 as const,sourceRefs:['source',...item.evidenceRefs],payload:{target:{targetRef:item.targetRef,expectedVersion:item.currentVersion},correctionReason:'用户明确更正',replace:{details:{text:'今天食欲较差'}}}};
  expect((await actions.executeBatch(run,[correction]))[0]?.status).toBe('succeeded');
  expect((await actions.executeBatch(run,[correction]))[0]?.status).toBe('succeeded');
  expect(db.rows('health_events')[0]!.eventDataJson).toEqual({text:'今天食欲较差'});

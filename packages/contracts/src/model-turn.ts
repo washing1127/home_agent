@@ -39,6 +39,7 @@ export const FinalResponseOutputSchema = StrictObject({
   protocol: Type.Literal(MODEL_TURN_PROTOCOL),
   kind: Type.Literal('final_response'),
   schemaVersion: Type.Literal(MODEL_TURN_SCHEMA_VERSION),
+  dietWriteStatus: Type.Optional(Type.Union([Type.Literal('not_requested'), Type.Literal('cancelled'), Type.Literal('needs_clarification'), Type.Literal('recorded'), Type.Literal('failed')])),
   nutritionEstimates: Type.Optional(NutritionEstimatesSchema),
   nutritionAdvice: Type.Optional(Type.String({maxLength:600})),
   message: StrictObject({

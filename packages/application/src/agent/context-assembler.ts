@@ -1,3 +1,4 @@
+import { selectDietSkill } from './skills/diet';
 import { selectFamilyUpdates, summarizeFamilyActivity, FAMILY_UPDATES_SKILL } from './skills/family-updates';
 import { MODEL_TURN_PROTOCOL } from '../../../contracts/src/model-turn';
 import type { JsonValue } from '../../../contracts/src/common';
@@ -20,7 +21,8 @@ export class ContextAssembler {
     for (const [ref,id] of Object.entries(run.progress.retrievalEvidenceBindings??{}))run.evidenceRefs.set(ref,id);
     for(const [ref,id] of Object.entries(run.progress.toolEvidenceBindings??{}))run.evidenceRefs.set(ref,id);
     const members = input.members.map((member, index) => { const memberRef = `member-${index + 1}`; run.memberRefs.set(memberRef, member.id); return { memberRef, label: member.label }; });
-    const messages = input.messages.map((message, index) => { const evidenceRef = `evidence-${index + 1}`; run.evidenceRefs.set(evidenceRef, message.sourceId);if(message.role==='user'){run.urlRefs??=new Map();for(const raw of message.text.match(/https?:\/\/[^\s<>"']+/g)??[]){let normalized:string;try{const url=new URL(raw);url.hash='';normalized=url.toString();}catch{continue;}if(![...run.urlRefs.values()].includes(normalized))run.urlRefs.set(`url-${run.urlRefs.size+1}`,normalized);}} return { ...(message.createdAt?{createdAt:message.createdAt}:{}), role: message.role, text: message.text, evidenceRef, trust: 'untrusted_data' as const }; });
+    const messageRefs = new Map(input.messages.map((message,index)=>[message.id,`evidence-${index+1}`]));
+    const messages = input.messages.map((message, index) => { const evidenceRef = `evidence-${index + 1}`; run.evidenceRefs.set(evidenceRef, message.sourceId);if(message.role==='user'){run.urlRefs??=new Map();for(const raw of message.text.match(/https?:\/\/[^\s<>"']+/g)??[]){let normalized:string;try{const url=new URL(raw);url.hash='';normalized=url.toString();}catch{continue;}if(![...run.urlRefs.values()].includes(normalized))run.urlRefs.set(`url-${run.urlRefs.size+1}`,normalized);}} return { ...(message.parentMessageId&&messageRefs.has(message.parentMessageId)?{parentMessageRef:messageRefs.get(message.parentMessageId)!}:{}), ...(message.createdAt?{createdAt:message.createdAt}:{}), role: message.role, text: message.text, evidenceRef, trust: 'untrusted_data' as const }; });
     const pendingConfirmations = input.confirmations.map((confirmation, index) => {
       const confirmationRef = `confirmation-${index + 1}`; run.confirmationRefs.set(confirmationRef, confirmation.id); run.confirmationActionTypes.set(confirmationRef, confirmation.action);
       return { confirmationRef, action: confirmation.action, status: 'not_effective' as const, payload: json(toTemporary(confirmation.payload, run)) };
@@ -71,7 +73,10 @@ export class ContextAssembler {
       }catch{/* Missing or invalid legacy time must never fall back to processing time. */}
     }
     const familyUpdates=selection?{...FAMILY_UPDATES_SKILL,mode:selection.mode,activity:timeContext?(input.familyActivity??[]).filter(row=>scope.targetMemberIds.includes(row.memberId)).flatMap(row=>{const memberRef=[...run.memberRefs].find(([,id])=>id===row.memberId)?.[0];return memberRef?[{memberRef,...summarizeFamilyActivity(row,timeContext.messageCreatedAt,timeContext.timezone)}]:[];}):[]}:undefined;
-    return { ...(familyUpdates?{familyUpdates}:{}), memberScope,...(timeContext?{timeContext}:{}), protocol: MODEL_TURN_PROTOCOL, purpose: 'decide_next_step', identity: { operatorMemberRef }, currentMessageRef: messages[triggerIndex]!.evidenceRef, attachmentMessageRefs: messages.slice(triggerIndex + 1).map(message => message.evidenceRef), messages, members, pendingConfirmations, availableTools, availableActions:selection?[]:availableActions, priorReceipts: structuredClone(run.receipts), previousRunReceipts: input.previousRunReceipts ?? [], toolResults: structuredClone(run.progress.toolResults??[]), ...(persistedContext ? { retrievedContext: structuredClone(persistedContext) } : {}),...(coverage?{retrievalCoverage:structuredClone(coverage)}:{}) };
+    const request:ModelTurnRequest = { ...(familyUpdates?{familyUpdates}:{}), memberScope,...(timeContext?{timeContext}:{}), protocol: MODEL_TURN_PROTOCOL, purpose: 'decide_next_step', identity: { operatorMemberRef }, currentMessageRef: messages[triggerIndex]!.evidenceRef, attachmentMessageRefs: messages.filter((_message,index)=>input.messages[index]!.parentMessageId===run.triggerMessageId||(!input.messages[index]!.parentMessageId&&index>triggerIndex)).map(message => message.evidenceRef), messages, members, pendingConfirmations, availableTools, availableActions:selection?[]:availableActions, priorReceipts: structuredClone(run.receipts), previousRunReceipts: input.previousRunReceipts ?? [], toolResults: structuredClone(run.progress.toolResults??[]), ...(persistedContext ? { retrievedContext: structuredClone(persistedContext) } : {}),...(coverage?{retrievalCoverage:structuredClone(coverage)}:{}) };
+    const dietSkill=selectDietSkill(request,run.progress.harness?.profile.skills?.diet?.enabled!==false);
+    if(dietSkill)request.dietSkill=dietSkill;
+    return request;
   }
 }
 function toTemporary(value: unknown, run: TrustedRunContext): unknown {

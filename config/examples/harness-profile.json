@@ -44,6 +44,9 @@
   "skills": {
     "familyUpdates": {
       "enabled": true
+    },
+    "diet": {
+      "enabled": true
     }
   },
   "tools": {

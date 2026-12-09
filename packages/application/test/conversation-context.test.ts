@@ -25,3 +25,15 @@ test('summary that cannot fit configured JSON section never advances the checkpo
  const coordinator=new AgentRunCoordinator({store,harnessProfile:profile,conversationSummarizer:{async summarize(input){return{status:'generated',summary:{version:1,fingerprint:'a'.repeat(64),text:'"'.repeat(200),sourceMessageIds:input.messages.map(m=>m.id),coveredThroughMessageId:input.messages.at(-1)!.id,incomplete:false}};}},model:{async invoke(){return final;}}});
  expect(await coordinator.execute(IDS.household,IDS.run)).toMatchObject({status:'completed'});expect(store.snapshot.progress.conversationSummary).toBeUndefined();expect(store.snapshot.progress.conversationSummaryStatus).toBe('unavailable');
 });
+
+test('omitted photo evidence is summarized inside its parent, never used as a message anchor',async()=>{
+ const {store,profile}=setup(),input=await store.inputs();
+ input.messages.splice(1,0,{id:'photo-derivative',sourceId:'photo-source',parentMessageId:'old-user',createdAt:input.messages[0]!.createdAt!,role:'user',text:'虚构图片识别：米饭一碗'});
+ store.inputs=async()=>input;
+ let captured:ConversationSummaryInput|undefined;
+ const coordinator=new AgentRunCoordinator({store,harnessProfile:profile,conversationSummarizer:{async summarize(value){captured=value;return{status:'generated',summary:{version:1,fingerprint:'a'.repeat(64),text:'虚构摘要',sourceMessageIds:value.messages.map(m=>m.id),coveredThroughMessageId:value.messages.at(-1)!.id,incomplete:false}};}},model:{async invoke(){return final;}}});
+ await coordinator.execute(IDS.household,IDS.run);
+ expect(captured?.messages.map(message=>message.id)).toEqual(['old-user','old-assistant']);
+ expect(JSON.parse(captured!.messages[0]!.text)).toMatchObject({attachmentEvidence:[{evidenceRef:'evidence-2',text:'虚构图片识别：米饭一碗',createdAt:'2026-12-01T16:01:00Z'}]});
+ expect(store.snapshot.progress.conversationSummary?.coveredThroughMessageId).toBe('old-assistant');
+});

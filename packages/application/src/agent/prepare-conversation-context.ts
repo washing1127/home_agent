@@ -17,7 +17,11 @@ export async function prepareConversationContext(run:TrustedRunContext,request:M
     const recent=body.sections.find(section=>section.name==='recentMessages')?.data as ModelTurnRequest['messages']|undefined;
     const retained=new Set(recent?.map(message=>message.evidenceRef)??[]);
     const omittedRefs=new Set(request.messages.filter(message=>message.evidenceRef!==request.currentMessageRef&&!request.attachmentMessageRefs?.includes(message.evidenceRef)&&!retained.has(message.evidenceRef)).map(message=>message.evidenceRef));
-    const omitted=input.messages.filter((_message,index)=>omittedRefs.has(request.messages[index]!.evidenceRef)).map(({id,role,text,createdAt})=>({id,role,text,...(createdAt?{createdAt}:{})}));
+    const omitted=input.messages.filter((message,index)=>!message.parentMessageId&&omittedRefs.has(request.messages[index]!.evidenceRef)).map(({id,role,text,createdAt})=>{
+      // Summary anchors must remain real message IDs; attachment evidence belongs to its parent.
+      const attachmentEvidence=input.messages.flatMap((child,index)=>child.parentMessageId===id&&omittedRefs.has(request.messages[index]!.evidenceRef)?[{evidenceRef:request.messages[index]!.evidenceRef,text:child.text,...(child.createdAt?{createdAt:child.createdAt}:{})}]:[]);
+      return {id,role,text:attachmentEvidence.length?JSON.stringify({originalText:text,attachmentEvidence}):text,...(createdAt?{createdAt}:{})};
+    });
     let summary=prior,status:'generated'|'reused'|'unavailable'|'empty'=prior?'reused':'empty';
     if(omitted.length){
       if(summarizer){

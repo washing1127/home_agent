@@ -23,7 +23,7 @@ test.each(['model','boohee','boohee-final-failure'] as const)('real persisted %s
    expect(request.nutritionContext?.groups[0]?.items).toHaveLength(meal);
    if(mode!=='model')expect(request.providerNutritionEstimates).toHaveLength(meal);
    if(mode==='boohee-final-failure')throw new Error('fictional final model failure');
-   return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',nutritionAdvice:'提醒一下：这餐蔬菜较少，下一餐可以搭配一些蔬菜。',nutritionEstimates:request.nutritionContext!.groups[0]!.items.map(item=>({eventRef:item.eventRef,energyKcal:mode==='model'?200:999,proteinGrams:5,carbohydrateGrams:40,fatGrams:2,assumptions:'虚构测试份量'})),message:{text:'虚构记录结果',receiptRefs:request.priorReceipts.map(receipt=>receipt.receiptRef),evidenceRefs:[]}};
+   return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',dietWriteStatus:'recorded',nutritionAdvice:'提醒一下：这餐蔬菜较少，下一餐可以搭配一些蔬菜。',nutritionEstimates:request.nutritionContext!.groups[0]!.items.map(item=>({eventRef:item.eventRef,energyKcal:mode==='model'?200:999,proteinGrams:5,carbohydrateGrams:40,fatGrams:2,assumptions:'虚构测试份量'})),message:{text:'虚构记录结果',receiptRefs:request.priorReceipts.map(receipt=>receipt.receiptRef),evidenceRefs:[]}};
   }}});
   expect(await coordinator.execute(household.id,sent.run.id)).toEqual({status:'completed'});
   expect(await coordinator.execute(household.id,sent.run.id)).toEqual({status:'completed'});
@@ -65,9 +65,9 @@ test('自然回复流程：标签早餐、照片午餐、加餐和标签面包�
    calls++;
    if(request.purpose==='decide_next_step')return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'action_proposals',proposals:[{proposalKey:'meal',action:'health_event.record',actionVersion:1,sourceRefs:[request.currentMessageRef!],payload:{relatedMemberRefs:[request.identity!.operatorMemberRef],eventKind:'diet',eventState:'occurred',statementKind:'self_report',detailsSchemaVersion:1,occurredAt:{originalExpression:'今天',localDate:'2026-12-06',precision:'day',timezone:'Asia/Shanghai'},details:JSON.parse(JSON.stringify(item.details))}}]};
    const receipts=request.priorReceipts.map(value=>value.receiptRef);
-   if(request.nutritionStage==='estimate')return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',message:{text:'内部估算草稿',receiptRefs:receipts,evidenceRefs:[]},nutritionEstimates:request.nutritionContext!.groups.flatMap(group=>group.items.filter(value=>!request.providerNutritionEstimates?.some(known=>known.eventRef===value.eventRef)).map(value=>({eventRef:value.eventRef,energyKcal:JSON.stringify(value.details).includes('豆腐')?550:215,proteinGrams:25,fatGrams:6,carbohydrateGrams:40,assumptions:'虚构份量估算，非实测克重'})))};
+   if(request.nutritionStage==='estimate')return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',dietWriteStatus:'recorded',message:{text:'内部估算草稿',receiptRefs:receipts,evidenceRefs:[]},nutritionEstimates:request.nutritionContext!.groups.flatMap(group=>group.items.filter(value=>!request.providerNutritionEstimates?.some(known=>known.eventRef===value.eventRef)).map(value=>({eventRef:value.eventRef,energyKcal:JSON.stringify(value.details).includes('豆腐')?550:215,proteinGrams:25,fatGrams:6,carbohydrateGrams:40,assumptions:'虚构份量估算，非实测克重'})))};
    expect(request.nutritionSummary!.groups[0]!.daily!.nutrients.energyKcal.value).toBe(item.expected);
-   return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',message:{text:`今天已记录的摄入约${item.expected}千卡。`,receiptRefs:receipts,evidenceRefs:[]}};
+   return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',dietWriteStatus:'recorded',message:{text:`今天已记录的摄入约${item.expected}千卡。`,receiptRefs:receipts,evidenceRefs:[]}};
   }}});
   const outcome=await coordinator.execute(household.id,sent.run.id);
   expect(outcome,JSON.stringify((await database.agentRuns.load(household.id,sent.run.id)).progress)).toEqual({status:'completed'});
