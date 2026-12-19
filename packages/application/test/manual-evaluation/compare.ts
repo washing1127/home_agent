@@ -94,7 +94,7 @@ export async function compare(send:Transport, review?:(pair:number, arm:Arm, tex
       run.deadlineAt = new Date(Date.now()+55000);
       let reply:string|undefined;
       try {
-        const output = await engine.invoke(run,{...request,retryBlank:arm==='retry'},1);
+        const output = await engine.invoke(run,arm==='retry'?{...request,formatRetry:'blank'}:request,1);
         row.result = output.kind;
         if (output.kind === 'final_response') {
           if (request.dietSkill && !output.dietWriteStatus) row.result = 'missing_diet_status';

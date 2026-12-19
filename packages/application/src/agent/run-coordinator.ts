@@ -50,6 +50,16 @@ export function receiptFallback(run: TrustedRunContext): FinalResponse {
   }).join('\n');
   return { protocol: MODEL_TURN_PROTOCOL, kind: 'final_response', schemaVersion: 1, message: { text: text || '处理暂时未完成，请稍后再试。', evidenceRefs: [], receiptRefs: run.receipts.map(receipt => receipt.receiptRef) } };
 }
+// Only send a fixed diagnostic. Never replay unvalidated output as conversation history.
+function formatRetryFor(code: string | undefined): ModelTurnRequest['formatRetry'] {
+  switch (code) {
+    case 'provider_blank_response': return 'blank';
+    case 'provider_invalid_json': return 'json';
+    case 'provider_invalid_schema': return 'schema';
+    default: return undefined;
+  }
+}
+
 function validateFinalReply(output: unknown, run: TrustedRunContext): FinalResponse {
   const validated = parseModelTurnOutput(output, references(run));
   if (validated.kind !== 'final_response') throw protocolError('FINAL_RESPONSE_REQUIRED');
@@ -233,7 +243,7 @@ export class AgentRunCoordinator {
         await store.publishValidatedReply(run, output); replyPublished = true;
         await assertCurrent(); await store.saveResponse(run, output, progress, status); return { status };
       };
-      let retryBlank = progress.attemptErrors?.at(-1)?.code === 'provider_blank_response';
+      let formatRetry = formatRetryFor(progress.attemptErrors?.at(-1)?.code);
       let retriedComposition = false;
       for (let turn = (profile ? run.progress.harnessModelTurns ?? 0 : 0) + 1; turn <= maxTurns; turn++) {
         await assertCurrent();
@@ -263,8 +273,8 @@ export class AgentRunCoordinator {
           delete run.progress.modelCallId;
           let audited = false;
           const auditRawOutput = async (value: unknown) => { await assertCurrent(); await store.recordModelOutput?.(run, value, turn); audited = true; };
-          const modelInput = profile && retryBlank ? { ...request, retryBlank: true } : request;
-          retryBlank = false;
+          const modelInput = profile && formatRetry ? { ...request, formatRetry } : request;
+          formatRetry = undefined;
           const raw = await abortable(this.dependencies.model.invoke(run, modelInput, turn, undefined, auditRawOutput), run.signal);
           await assertCurrent(); if (!audited) await auditRawOutput(raw);
           output = parseModelTurnOutput(raw, references(run));
@@ -325,9 +335,9 @@ export class AgentRunCoordinator {
           if (!composing) throw error;
           // Only repeat the read-only draft, within the existing turn and time limits.
           if (profile && this.dependencies.preserveModelReply && !retriedComposition && turn < maxTurns &&
-              error instanceof SafeError && ['MODEL_OUTPUT_INVALID', 'RECEIPT_REFERENCE_INVALID',
-                'RECEIPT_REFERENCE_COVERAGE_INVALID', 'provider_invalid_json', 'provider_invalid_schema', 'provider_blank_response'].includes(error.code)) {
-            retryBlank = error.code === 'provider_blank_response';
+              error instanceof SafeError && (formatRetryFor(error.code) || ['MODEL_OUTPUT_INVALID',
+                'RECEIPT_REFERENCE_INVALID', 'RECEIPT_REFERENCE_COVERAGE_INVALID'].includes(error.code))) {
+            formatRetry = formatRetryFor(error.code);
             retriedComposition = true;
             continue;
           }

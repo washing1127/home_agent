@@ -34,15 +34,15 @@ export async function fictionalScenario(id: string) {
 }
 
 // Only the transport is scripted. Retry, validation and publication use the normal run path.
-export async function replayProtocol(outputs: readonly string[], profile: HarnessProfile = defaultHarnessProfile()) {
-  const {store, tools, retrieval} = await fictionalScenario('second-turn-blank');
-  const attempts: {system: string; data: string}[] = [];
+export async function replayProtocol(outputs: readonly string[], profile: HarnessProfile = defaultHarnessProfile(), scenario = 'second-turn-blank') {
+  const {store, tools, retrieval} = await fictionalScenario(scenario);
+  const attempts: {system: string; data: string; dialogue: string; published: number}[] = [];
   const provider = new DeepSeekModelProvider({
     instanceName: 'fake', model: 'deepseek-chat', apiKey: {reveal: () => 'offline'},
     fetch: async (_url, init) => {
       const {messages} = JSON.parse(String(init?.body)) as {messages: {role:string;content:string}[]};
       const content = outputs[attempts.length];
-      attempts.push({system: messages[0]!.content, data: JSON.stringify(messages.slice(1))});
+      attempts.push({published:store.publishedResponses.length, dialogue:JSON.stringify(messages.slice(2)), system: messages[0]!.content, data: JSON.stringify(messages.slice(1))});
       return new Response(JSON.stringify({choices: [{message: {content}}]}));
     },
   });
@@ -61,6 +61,9 @@ export async function replayProtocol(outputs: readonly string[], profile: Harnes
   return {
     calls: attempts.length, errors, publications, events: store.db.rows('health_events').length,
     status,
+    publicationsBeforeCall: attempts.map(item => item.published),
+    sameDialogue: attempts.length > 1 && attempts.every(item => item.dialogue === attempts[0]!.dialogue),
+    dietRepair: attempts.some(item => item.system.includes('上次漏了 dietWriteStatus')),
     sameContext: attempts.length > 1 && attempts.every(item => item.data === attempts[0]!.data),
     changedInstruction: attempts.length > 1 && attempts[0]!.system !== attempts[1]!.system,
   };

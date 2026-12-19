@@ -109,13 +109,18 @@ export async function evaluateOffline(profile: HarnessProfile) {
   const recovered = await replayProtocol([' \n ', validReply],tested);
   const persistent = await replayProtocol([' ', '\t'],tested);
   const badJson = await replayProtocol(['{bad',validReply],tested);
-  const checks = [recovered,persistent,badJson].every(r =>
+  const withStatus = JSON.stringify({...JSON.parse(validReply),dietWriteStatus:'not_requested'});
+  const missingDiet = tested.skills?.diet?.enabled === false ? null : await replayProtocol([validReply,withStatus],tested,'topic-clarification');
+  const dietChecks = missingDiet === null || (missingDiet.calls === 2 && missingDiet.dietRepair && missingDiet.sameDialogue &&
+    missingDiet.status === 'completed' && missingDiet.events === 0 &&
+    missingDiet.publicationsBeforeCall[1] === 0 && missingDiet.publications.at(-1) === 1);
+  const checks = dietChecks && [recovered,persistent,badJson].every(r =>
     r.calls === 2 && r.sameContext && r.events === 0 && r.publications[0] === 0) &&
     recovered.changedInstruction && recovered.errors[0] === 'provider_blank_response' &&
     persistent.changedInstruction && persistent.errors.join(',') === 'provider_blank_response,provider_blank_response' &&
     persistent.status === 'failed_retryable' && persistent.publications[1] === 0 &&
-    !badJson.changedInstruction && badJson.errors[0] === 'provider_invalid_json' &&
+    badJson.changedInstruction && badJson.errors[0] === 'provider_invalid_json' &&
     [recovered,badJson].every(r => r.status === 'completed' && r.publications[1] === 1);
-  return {mode:'offline', realTurns:null, context: checks ? context : {...context,decision:'blocked',patch:null}, protocol:{checks,recovered,persistent,badJson},
+  return {mode:'offline', realTurns:null, context: checks ? context : {...context,decision:'blocked',patch:null}, protocol:{checks,recovered,persistent,badJson,missingDiet},
     passed:checks && context.decision === 'keep'};
 }

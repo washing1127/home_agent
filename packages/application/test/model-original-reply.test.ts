@@ -18,14 +18,16 @@ test.each([false,true])('preserve exact model prose after recording with nutriti
  expect(store.responses[0]?.message.text).toBe(original);expect(store.db.rows('health_events')).toHaveLength(1);
 });
 
-test.each(['receipt','blank'])('a bad %s draft retries only composition and never publishes the invalid draft',async fault=>{
+test.each(['receipt','blank','json','schema'])('a bad %s draft retries only composition and never publishes the invalid draft',async fault=>{
  const store=new FakeAgentStore();
  let drafts=0;
  const agent=new AgentRunCoordinator({store,preserveModelReply:true,harnessProfile:defaultHarnessProfile(),model:{async invoke(_run,request){
   if(request.purpose==='decide_next_step')return {protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'action_proposals',proposals:[{...proposal(),payload:{...proposal().payload,relatedMemberRefs:[request.members[1]!.memberRef]},sourceRefs:[request.messages[0]!.evidenceRef]}]};
   drafts++;
-  if (fault === 'blank' && drafts === 1) throw new SafeError({code:'provider_blank_response',category:'provider',retryable:true,userMessage:'空白回复'});
-  expect(Boolean(request.retryBlank)).toBe(fault === 'blank' && drafts === 2);
+  if (fault !== 'receipt' && drafts === 1) throw new SafeError({
+    code:fault === 'blank'?'provider_blank_response':'provider_invalid_'+fault,
+    category:'provider',retryable:true,userMessage:'无效回复'});
+  expect(request.formatRetry).toBe(fault === 'receipt'?undefined:fault);
   return {protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',message:{text:drafts===1?'无效草稿':'已记好。',evidenceRefs:[],receiptRefs:drafts===1?['receipt-typo']:request.priorReceipts.map(r=>r.receiptRef)}};
  }}});
  expect(await agent.execute(IDS.household,IDS.run)).toMatchObject({status:'completed'});

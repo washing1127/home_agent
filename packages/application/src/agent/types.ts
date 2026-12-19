@@ -70,7 +70,7 @@ export interface AgentRunStore {
   services(run: RunIdentity): ServiceDependencies;
 }
 export type ModelTurnRequest = {
-  retryBlank?: boolean;
+  formatRetry?: 'blank' | 'json' | 'schema';
   dietSkill?: {id:'diet';version:1;reason:string};
   dietRetryReason?: 'DIET_STATUS_REQUIRED' | 'DIET_RECEIPT_REQUIRED';
   conversationSummary?: {text:string;incomplete:boolean};
