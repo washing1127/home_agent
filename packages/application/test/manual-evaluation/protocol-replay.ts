@@ -16,16 +16,26 @@ export const validReply = JSON.stringify({
   message: { text: '这仍然是假设。', evidenceRefs: [], receiptRefs: [] },
 });
 
-// Only the transport is scripted. Retry, validation and publication use the normal run path.
-export async function replayProtocol(outputs: readonly string[], profile: HarnessProfile = defaultHarnessProfile()) {
+export async function fictionalScenario(id: string) {
   const store = new FakeAgentStore();
   const snapshot = await store.inputs();
-  const example = dialogueCases.find(item => item.id === 'second-turn-blank')!.request;
-  snapshot.messages = example.messages.map(({role,text}, index) => ({
-    role, text, id: index === example.messages.length-1 ? IDS.message : 'old-'+index,
+  const example = dialogueCases.find(item => item.id === id)!.request;
+  snapshot.messages = example.messages.map(({role,text,createdAt}, index) => ({
+    role, text, ...(createdAt ? {createdAt} : {}), id: index === example.messages.length-1 ? IDS.message : 'old-'+index,
     sourceId: 'source-'+index,
   }));
   store.inputs = async () => snapshot;
+  const tools = new AgentToolRegistry();
+  const empty = async () => ({items:[], hasMore:false});
+  const retrieval = new RetrievalService({search:empty, expand:empty}, new DefaultRetrievalStrategy(),
+    new ContextBudgetStrategy({maxCandidates:50, maxDetails:20, maxBytes:1024000, maxTokens:256000}));
+  tools.register(createHealthContextTool({retrieval, listMembers:async () => snapshot.members}));
+  return {store, tools, retrieval};
+}
+
+// Only the transport is scripted. Retry, validation and publication use the normal run path.
+export async function replayProtocol(outputs: readonly string[], profile: HarnessProfile = defaultHarnessProfile()) {
+  const {store, tools, retrieval} = await fictionalScenario('second-turn-blank');
   const attempts: {system: string; data: string}[] = [];
   const provider = new DeepSeekModelProvider({
     instanceName: 'fake', model: 'deepseek-chat', apiKey: {reveal: () => 'offline'},
@@ -37,11 +47,6 @@ export async function replayProtocol(outputs: readonly string[], profile: Harnes
     },
   });
   const model = await evaluationEngine(provider);
-  const tools = new AgentToolRegistry();
-  const empty = async () => ({items:[], hasMore:false});
-  const retrieval = new RetrievalService({search:empty, expand:empty}, new DefaultRetrievalStrategy(),
-    new ContextBudgetStrategy({maxCandidates:50, maxDetails:20, maxBytes:1024000, maxTokens:256000}));
-  tools.register(createHealthContextTool({retrieval, listMembers:async () => snapshot.members}));
   const errors: string[] = [];
   const publications: number[] = [];
   let status: string = 'not_run';

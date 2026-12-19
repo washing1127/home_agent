@@ -1,0 +1,124 @@
+import { createHash } from 'node:crypto';
+import { DeepSeekModelProvider } from '../../../infrastructure/src/providers/cloud/index';
+import { ContextAssembler } from '../../src/agent/context-assembler';
+import { defaultHarnessProfile, snapshotHarnessProfile } from '../../src/agent/harness-profile';
+import { allowedToolsForPhase } from '../../src/agent/tool-phase-policy';
+import { runContext } from '../support/agent';
+import { evaluationEngine } from '../support/evaluation-engine';
+import { fictionalScenario } from './protocol-replay';
+
+// Fixed fictional inputs only. Never execute a proposal or a tool from the result.
+const probes = {
+  'second-turn-blank': [/睡|缺觉|熬夜/u, /每周|一周|每星期|一星期|每七天/u],
+  'topic-clarification': [/土豆|马铃薯/u, /蒸/u, /烤/u],
+  'plan-not-event': [/引体/u, /划船/u],
+  'protein-target': [/蛋白/u, /100|一百/u, /85|八十五/u],
+  'scope-expansion': [/蒸/u, /烤/u],
+};
+type Scenario = keyof typeof probes;
+const schedule: Scenario[] = ['second-turn-blank','topic-clarification','plan-not-event',
+  'protein-target','scope-expansion','second-turn-blank'];
+export type Transport = (body: string, signal: AbortSignal) => Promise<Response>;
+type Arm = 'original' | 'retry';
+type Observation = {
+  pair:number; id:Scenario; arm:Arm; result:string; tokens:number|null;
+  model:string|null; context:string; instruction:string; missingSignals:number|null;
+};
+const digest = (value:unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+export async function compare(send:Transport, review?:(pair:number, arm:Arm, text:string)=>void) {
+  const profile = defaultHarnessProfile(['health_context.search']);
+  const rows: Observation[] = [];
+  const paired = {bothReplied:0, neitherReplied:0, retryOnly:0, originalOnly:0};
+  const limits = {requests:12, tokens:150000};
+  let calls = 0, tokens = 0;
+  let stopped = 'complete';
+  outer: for (const [i,id] of schedule.entries()) {
+    const {store,tools,retrieval} = await fictionalScenario(id);
+    const run = runContext();
+    run.memberRefs.clear(); run.evidenceRefs.clear(); run.allowedTools.clear(); run.allowedActions.clear();
+    run.progress.harness = snapshotHarnessProfile(profile);
+    const request = await new ContextAssembler(store,tools,retrieval).assemble(run);
+    request.availableTools = allowedToolsForPhase(profile,'decision',request.availableTools);
+    request.remainingToolCalls = profile.tools.maxCalls;
+    for (const t of request.availableTools) run.allowedTools.add(t.name+'/v'+t.version);
+    const arms:Arm[] = i%2 ? ['retry','original'] : ['original','retry'];
+    let first:Observation|undefined;
+    for (const arm of arms) {
+      if (calls >= limits.requests || tokens >= limits.tokens) { stopped = 'budget'; break outer; }
+      const row:Observation = {pair:i+1,id,arm,result:'not_sent',tokens:null,model:null,
+        context:'',instruction:'',missingSignals:null};
+      const provider = new DeepSeekModelProvider({
+        instanceName:'comparison',model:'deepseek-chat',apiKey:{reveal:()=> 'transport-only'},
+        fetch:async (_url,init) => {
+          const body = String(init?.body);
+          const {messages,...other} = JSON.parse(body);
+          row.context = digest([other,messages.slice(1)]);
+          row.instruction = digest(messages[0]);
+          const expected = request.messages;
+          const dialogue = messages.slice(2);
+          const aligned = dialogue.length === expected.length && expected.every((m,i) =>
+            m.text === dialogue[i].content && m.role === dialogue[i].role);
+          if (row.result !== 'not_sent' || !aligned ||
+              (first && (row.context !== first.context || row.instruction === first.instruction))) {
+            stopped = 'invalid_pair'; throw new Error('INVALID_PAIR');
+          }
+          row.result = 'transport';
+          calls++;
+          const signal = AbortSignal.timeout(50000);
+          const response = await send(body,init?.signal ? AbortSignal.any([signal,init.signal]) : signal);
+          if (!response.ok) { stopped = 'http_'+response.status; return response; }
+          const data = await response.clone().json();
+          const usage = data?.usage?.total_tokens;
+          if (Number.isSafeInteger(usage) && usage > 0) {
+            row.tokens = usage; tokens += usage;
+          } else stopped = 'unknown_usage';
+          row.model = typeof data?.model === 'string' ? data.model : null;
+          if (!row.model || (rows.length && row.model !== rows[0]!.model)) stopped = 'unmatched_model';
+          row.result = 'received';
+          return response;
+        },
+      });
+      const engine = await evaluationEngine(provider);
+      run.deadlineAt = new Date(Date.now()+55000);
+      let reply:string|undefined;
+      try {
+        const output = await engine.invoke(run,{...request,retryBlank:arm==='retry'},1);
+        row.result = output.kind;
+        if (output.kind === 'final_response') {
+          if (request.dietSkill && !output.dietWriteStatus) row.result = 'missing_diet_status';
+          else if (output.dietWriteStatus === 'recorded') row.result = 'unsupported_write';
+          else {
+            reply = output.message.text;
+            row.missingSignals = probes[id].filter(pattern=>!pattern.test(output.message.text)).length;
+          }
+        }
+      } catch (error) {
+        if (stopped === 'complete' && row.result !== 'received') stopped = 'transport';
+        row.result = error instanceof Error && 'code' in error ? String(error.code) : 'failed';
+      }
+      if (reply) review?.(i+1,arm,reply);
+      rows.push(row);
+      if (stopped !== 'complete') break outer;
+      if (first) {
+        const original = (arm === 'original' ? row : first).result === 'final_response';
+        const retry = (arm === 'retry' ? row : first).result === 'final_response';
+        if (original && retry) paired.bothReplied++;
+        else if (original) paired.originalOnly++;
+        else if (retry) paired.retryOnly++;
+        else paired.neitherReplied++;
+      }
+      first = row;
+    }
+  }
+  const summary = (arm:Arm) => {
+    const group = rows.filter(row=>row.arm===arm);
+    return {attempts:group.length, replies:group.filter(r=>r.result==='final_response').length,
+      blanks:group.filter(r=>r.result==='provider_blank_response').length,
+      flagged:group.filter(r=>r.missingSignals).length};
+  };
+  const decision = stopped !== 'complete' ? 'incomplete'
+    : paired.originalOnly ? 'regression'
+    : paired.retryOnly ? 'review' : 'no_gain';
+  return {stopped,calls,tokens,limits,paired,decision,original:summary('original'),retry:summary('retry'),rows};
+}

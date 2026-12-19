@@ -8,6 +8,7 @@
     "node": ">=24 <25"
   },
   "scripts": {
+    "eval:compare": "tsx packages/application/test/manual-evaluation/run-compare.ts",
     "eval:dialogue": "tsx packages/application/test/manual-evaluation/run.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
