@@ -8,6 +8,7 @@
     "node": ">=24 <25"
   },
   "scripts": {
+    "eval:dialogue": "tsx packages/application/test/manual-evaluation/run.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
     "test": "TZ=Asia/Shanghai vitest run --coverage",

@@ -286,7 +286,7 @@ test('production media tools inspect, transcode Android audio and render individ
   expect(calls.find(value => value.executable === 'pdftoppm')?.args).toEqual(expect.arrayContaining(['-f', '2', '-l', '2', '-singlefile', '-png']));
 });
 
-test.each([['{broken', 'provider_invalid_json'], ['{"kind":"final_response"}', 'provider_invalid_schema']])('malformed model output is retryable without accepting partial facts: %s', async (content, code) => {
+test.each([['  \r\n\t ', 'provider_blank_response'], ['{broken', 'provider_invalid_json'], ['{"kind":"final_response"}', 'provider_invalid_schema']])('malformed model output is retryable without accepting partial facts: %s', async (content, code) => {
   const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: async () => response({choices:[{message:{content}}]}) });
   const result = await provider.decideNextStep({operation:'decide_next_step',input:'{}'},attempt());
   expect(result).toMatchObject({ok:false,error:{code,retryable:true,switchProviderAllowed:false}});

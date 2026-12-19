@@ -233,6 +233,7 @@ export class AgentRunCoordinator {
         await store.publishValidatedReply(run, output); replyPublished = true;
         await assertCurrent(); await store.saveResponse(run, output, progress, status); return { status };
       };
+      let retryBlank = progress.attemptErrors?.at(-1)?.code === 'provider_blank_response';
       let retriedComposition = false;
       for (let turn = (profile ? run.progress.harnessModelTurns ?? 0 : 0) + 1; turn <= maxTurns; turn++) {
         await assertCurrent();
@@ -262,7 +263,9 @@ export class AgentRunCoordinator {
           delete run.progress.modelCallId;
           let audited = false;
           const auditRawOutput = async (value: unknown) => { await assertCurrent(); await store.recordModelOutput?.(run, value, turn); audited = true; };
-          const raw = await abortable(this.dependencies.model.invoke(run, request, turn, undefined, auditRawOutput), run.signal);
+          const modelInput = profile && retryBlank ? { ...request, retryBlank: true } : request;
+          retryBlank = false;
+          const raw = await abortable(this.dependencies.model.invoke(run, modelInput, turn, undefined, auditRawOutput), run.signal);
           await assertCurrent(); if (!audited) await auditRawOutput(raw);
           output = parseModelTurnOutput(raw, references(run));
           if (composing && output.kind !== 'final_response') throw protocolError('FINAL_RESPONSE_REQUIRED');
@@ -323,7 +326,8 @@ export class AgentRunCoordinator {
           // Only repeat the read-only draft, within the existing turn and time limits.
           if (profile && this.dependencies.preserveModelReply && !retriedComposition && turn < maxTurns &&
               error instanceof SafeError && ['MODEL_OUTPUT_INVALID', 'RECEIPT_REFERENCE_INVALID',
-                'RECEIPT_REFERENCE_COVERAGE_INVALID', 'provider_invalid_json', 'provider_invalid_schema'].includes(error.code)) {
+                'RECEIPT_REFERENCE_COVERAGE_INVALID', 'provider_invalid_json', 'provider_invalid_schema', 'provider_blank_response'].includes(error.code)) {
+            retryBlank = error.code === 'provider_blank_response';
             retriedComposition = true;
             continue;
           }

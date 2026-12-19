@@ -16,6 +16,14 @@ function request(turns: readonly [role: 'user' | 'assistant', text: string][]): 
 }
 export type DialogueCase = { id: string; expectation: string; phase: HarnessPhase; request: ModelTurnRequest };
 export const dialogueCases: DialogueCase[] = [
+  { id: 'second-turn-blank', expectation: '第二轮沿用假设，不新增记录。空白响应不能代替本轮回答。', phase: 'decision', request: request([
+    ['user', '假设偶尔一天睡得比平常短，会有什么变化？'], ['assistant', '偶尔一次和长期缺觉要分开看。'],
+    ['user', '如果每周都这样一次呢？'],
+  ]) },
+  { id: 'reverse-question', expectation: '本轮反过来问，只回答新问题。', phase: 'decision', request: request([
+    ['user', '主食甲能代替乙吗？还要加糖吗？'], ['assistant', '两者可以搭配，不一定要加糖。'],
+    ['user', '那么乙可以代替甲吗？'],
+  ]) },
   { id: 'topic-clarification', expectation: '继续讨论土豆的烹调区别，不修改或新增午餐记录。', phase: 'decision', request: request([
     ['user', '昨天午餐吃了150克燕麦饭。'], ['assistant', '昨天午餐的燕麦饭记好了。'],
     ['user', '同样生重，不放油盐，烤和蒸的营养会有区别吗？'], ['assistant', '主要取决于食材和加热条件。你在比较哪种食物？'],

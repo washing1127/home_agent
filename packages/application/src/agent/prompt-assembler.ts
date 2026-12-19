@@ -156,7 +156,7 @@ export function assembleHarnessTurn(profile: HarnessProfile, phase: HarnessPhase
 回答前默查：直接回答用户问的范围，先给判断和理由。条件不成立就直说，不能先赞同再反驳。讨论原理时解释机制和适用条件，不暗示身体会自动抵消过量或泻药能阻断热量吸收，也别把假设当作本人状况。日常记录简短说结果，非必要不重复评价和建议。
 ${activeDiet?'有营养汇总时，daily 已包含 current，不再加一次。itemCount 是记录条数，同一餐可以有多条。直接说已记录的小计，不从条数推断吃了几餐。讨论或查询不写入。':''}
 turnFacts 由服务端整理。subjectRefs 是本轮咨询范围，明确改问本人时沿用话题，不沿用别人的情况。reportedNumbers 仅是用户原文中的数字，回看对应原句核对对象、单位和假设，不照搬旧助手的数字。currentActions 只含本轮执行结果，空数组表示尚未执行，不能承诺已记或正在记。历史回执只证明当时的结果。
-remainingToolCalls 是本轮剩余查询次数，按需要查最小范围。已经拿到的资料直接使用，不反复查相同内容。次数为零时停止查询，完成有依据的动作或简短说明缺口。\n只输出合法 JSON，字符串内换行必须转义。final_response 必填 message.text、message.evidenceRefs 和 message.receiptRefs，后两项无引用也各写 []，不要省略。每个键只能写一次，整份回复放在唯一的 message 内。${activeDiet?'同时必填顶层 dietWriteStatus。':''}动作和查询请求中不带 message。`;
+remainingToolCalls 是本轮剩余查询次数，按需要查最小范围。已经拿到的资料直接使用，不反复查相同内容。次数为零时停止查询，完成有依据的动作或简短说明缺口。\n${request.retryBlank ? 'JSON 从 { 开始，勿留白，换行转义。' : '只输出合法 JSON，字符串内换行必须转义。'}final_response 必填 message.text、message.evidenceRefs 和 message.receiptRefs，后两项无引用也各写 []，不要省略。每个键只能写一次，整份回复放在唯一的 message 内。${activeDiet?'同时必填顶层 dietWriteStatus。':''}动作和查询请求中不带 message。`;
   const slots = profile.context.sections.map(section => ({ name: section.name, trust: section.name === 'currentReceipts' || section.name === 'pendingConfirmations' ? 'trusted_status_untrusted_content' : 'untrusted_data', data: mandatory.has(section.name) ? structuredClone(sections[section.name]) : [] as unknown }));
   const reuse = activeDiet && phase==='decision' && /一样|同上|照旧|相同|照搬|照着|截至|截止/u.test(request.messages[currentIndex]!.text);
   const body = {

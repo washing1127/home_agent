@@ -106,6 +106,12 @@ export class DeepSeekModelProvider implements ModelProvider {
       if (!trace) parsedBody = await json(response);
       const body = object(parsedBody), choices = Array.isArray(body?.choices) ? body.choices : [], message = object(object(choices[0])?.message), output = message?.content;
       if (typeof output !== 'string') return await complete(failure('model', this.options.instanceName, this.options.model, startedAt, { category: 'invalid_response', code: 'provider_invalid_response', retryable: false, switchProviderAllowed: false, safeMessage: 'Provider returned an invalid response.' }));
+      if (validateTurn && !output.trim()) {
+        return await complete(failure('model', this.options.instanceName, this.options.model, startedAt, {
+          category: 'invalid_response', code: 'provider_blank_response', retryable: true,
+          switchProviderAllowed: false, safeMessage: 'Provider returned blank content.',
+        }));
+      }
       // Syntax and protocol failures are separate diagnostics; both use the existing retry budget.
       let parsed: unknown;
       try { parsed = parseModelJson(output); }

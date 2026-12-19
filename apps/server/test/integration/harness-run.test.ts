@@ -203,3 +203,24 @@ test('same lunch uses a worker lookup for yesterday and writes today once',async
   expect(events.rows).toHaveLength(2);
   expect(new Set(events.rows.map(row=>String(row.occurred_start_at))).size).toBe(2);
 });
+
+test('a blank response survives worker restart as a retry signal, preserving the dialogue', async () => {
+  const run = await pending('如果偶尔少睡一小时，会怎样？');
+  const captured: ModelRequest[] = [];
+  const model = await engine(request => {
+    captured.push(request);
+    if (captured.length > 1) return success(final());
+    const failed = failure();
+    if (!failed.ok) failed.error = {...failed.error,category:'invalid_response',code:'provider_blank_response'};
+    return failed;
+  });
+  const execute = () => new AgentRunCoordinator({store:database.agentRuns,model,
+    preserveModelReply:true,harnessProfile:defaultHarnessProfile()}).execute(run.householdId,run.runId);
+  expect(await execute()).toEqual({status:'failed_retryable'});
+  expect((await database.agentRuns.load(run.householdId,run.runId)).progress.attemptErrors?.at(-1)?.code).toBe('provider_blank_response');
+  expect(await execute()).toEqual({status:'completed'});
+  expect(captured).toHaveLength(2);
+  expect(captured[1]!.dialogue).toEqual(captured[0]!.dialogue);
+  expect(captured[1]!.systemPrompt).toContain('JSON 从 { 开始');
+  expect(captured[0]!.systemPrompt).not.toContain('JSON 从 { 开始');
+});

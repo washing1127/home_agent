@@ -5,8 +5,7 @@ import {ContextAssembler} from '../src/agent/context-assembler';
 import {AgentToolRegistry} from '../src/tools/registry';
 import {FakeAgentStore} from './support/agent-store';
 import { expect, test } from 'vitest';
-import { Type } from '@sinclair/typebox';
-import { ProviderRegistry, ProviderRouter } from '../src/providers';
+import { evaluationEngine } from './support/evaluation-engine';
 import { FakeModelProvider, FakeProgram } from '../../infrastructure/src/providers/fake';
 import { runContext } from './support/agent';
 import { MODEL_TURN_PROTOCOL } from '../../contracts/src/model-turn';
@@ -14,11 +13,7 @@ import type { ModelTurnRequest } from '../src/agent/types';
 const response = { protocol: MODEL_TURN_PROTOCOL, schemaVersion: 1, kind: 'final_response', message: { text: '虚构回复', evidenceRefs: [], receiptRefs: [] } };
 const request: ModelTurnRequest = { protocol: MODEL_TURN_PROTOCOL, purpose: 'decide_next_step', messages: [], members: [], pendingConfirmations: [], availableTools: [], availableActions: [], priorReceipts: [], toolResults: [] };
 async function engine(program: FakeProgram, provider: ModelProvider | FakeModelProvider = new FakeModelProvider(program)) {
-  const registry = await ProviderRegistry.build({ registrations: [{ providerType: 'model', adapterName: 'fake-model', adapterVersion: '1', capabilitiesSchema: Type.Object({}, { additionalProperties: false }), limitsSchema: Type.Object({}, { additionalProperties: false }), requiredSecretSlots: [], create: () => provider }], instances: [{ instanceName: 'fake', providerType: 'model', adapterName: 'fake-model', enabled: true, serviceOrModel: 'fake-v1', secretRefs: {}, capabilities: {}, limits: {} }], routes: { model: { preferred: 'fake', fallbacks: [], retry: { maxAttemptsPerProvider: 1, baseDelayMs: 1, maxDelayMs: 1 }, circuit: { failureThreshold: 3, cooldownMs: 10, probeLimit: 1 } } }, secrets: { async getRequired() { throw new Error('No secrets'); } } });
-  const router = new ProviderRouter({ registry, audit: { async begin(input) { return input.callId; }, async finish() { return true; } } });
-  const path = '../src/agent/model-turn-engine'; const runtime = await import(path).catch(() => undefined) as typeof import('../src/agent/model-turn-engine') | undefined;
-  expect(runtime, 'ModelTurnEngine must exist').toBeDefined();
-  return new runtime!.ModelTurnEngine(router, { async begin() { return 'test-model-call'; }, async finish() {} });
+  return evaluationEngine(provider);
 }
 test('引擎通过现有Provider路由调用并严格解析三选一输出', async () => {
   const program = new FakeProgram([{ kind: 'success', value: { output: JSON.stringify(response) } }]); const model = await engine(program);
