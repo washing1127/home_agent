@@ -23,3 +23,12 @@ test('unsupported negated target is unresolved instead of selecting the negated 
 test.each(['我吃了两个包子','我喝了一杯牛奶','我睡了七小时','我的体重是64公斤'])('ordinary self-report keeps own retrieval: %s',query=>{expect(scope(query)).toMatchObject({status:'resolved',targetMemberIds:['adult']});});
 test.each(['想知道家庭管理员最近怎么样','能告诉我家庭测试儿童的体重吗','今天帮家庭测试儿童记录体重17公斤'])('embedded full household name remains retrievable: %s',query=>{const id=query.includes('家庭管理员')?'admin':'child';expect(scope(query)).toMatchObject({status:'resolved',targetMemberIds:[id]});});
 test('embedded full name does not hide another explicitly requested unknown person',()=>{expect(scope('家庭管理员和小明最近怎样')).toMatchObject({status:'unresolved',targetMemberIds:[]});});
+
+test.each(['那我呢？','那我自己有必要吃吗','那我还需要补充嘛','我也要吃吗？'])('explicit personal follow-up resolves only the operator: %s',text=>{
+ expect(scope(text)).toMatchObject({status:'resolved',targetMemberIds:['adult']});
+});
+test('a follow-up about someone else does not inherit a personal scope',()=>{
+ expect(scope('那我家儿童有必要吃吗').targetMemberIds).toEqual(['child']);
+ expect(scope('有必要吃吗').targetMemberIds).toEqual([]);
+ expect(scope('那我需要给她吃吗').targetMemberIds).not.toEqual(['adult']);
+});

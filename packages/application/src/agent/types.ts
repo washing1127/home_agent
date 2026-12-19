@@ -31,7 +31,7 @@ export type InputSnapshot = {
   members: ReferenceEntry[];
   confirmations: { id: string; action: ActionType; payload: JsonValue }[];
 };
-type RecordingReview = 'measurements' | 'meal' | 'exercise';
+type RecordingReview = 'measurements' | 'meal' | 'exercise' | 'mealDetails' | 'mealDate';
 export type RunProgress = { recordingReview?:RecordingReview; dietRepairAttempts?:number; dietRepairReason?: 'DIET_STATUS_REQUIRED' | 'DIET_RECEIPT_REQUIRED'; nutritionModelEstimates?:NutritionEstimate[]; toolResults?: ToolExecutionResult[]; conversationSummary?: ConversationSummary; conversationSummaryStatus?: 'generated'|'reused'|'unavailable'|'empty'; nutritionContext?:DailyDietContext; providerNutritionEstimates?:NutritionEstimate[]; harness?: HarnessSnapshot; harnessModelTurns?: number; harnessToolRequests?: number; modelCallId?: string; toolAttempts?: number; inputSnapshot?: InputSnapshot; objectBindings?: Record<string, string>; confirmationBindings?: Record<string, string>; toolEvidenceBindings?:Record<string,string>; retrievalContext?: RetrievedContextItem[]; retrievalTargetBindings?:Record<string,string>; retrievalEvidenceBindings?:Record<string,string>; retrievalCoverage?:{truncated:boolean;truncationReasons:string[];candidateCount:number;expandedCount:number;includedCount:number}; finalResponse?: FinalResponse; attemptErrors?: { code: string; at: string }[]; receipts: ExecutionReceipt[]; proposals?: ActionProposal[]; fallback_template_used?: boolean; fallback_template_version?: number; final_model_error?: string };
 export type TrustedRunContext = RunSnapshot & {
   harnessCoverage?: HarnessSectionReport[];

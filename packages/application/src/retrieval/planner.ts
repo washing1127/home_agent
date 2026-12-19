@@ -13,6 +13,7 @@ export function resolveMemberScope(input:Pick<PlanningInput,'actorMemberId'|'que
  const coordinatedSelf=/(?:我|自己|本人)(?:和|与|及|、)(?:其他|其余)|(?:其他(?:家庭)?成员|其余(?:家庭)?成员|其他家人|其他人)(?:和|与|及|、)(?:我|自己|本人)/u.test(query);
  if(others||everyone)return result('resolved',input.members.filter(member=>!((others&&!coordinatedSelf)||excludeSelf)||member.id!==input.actorMemberId).map(member=>member.id),[others&&!coordinatedSelf?'其他成员':'全家']);
  query=query.replace(/^(?:(?:请)?(?:帮我|给我)?(?:看看|看一下|查询一下|查询|查一下|查查|问一下|问问|请问)|我想(?:问问|问|看看|看|了解)|请问)\s*/u,'');
+ query=query.replace(/^那(?=我|本人|自己)/u,'');
  query=query.replace(/^(?:我家|我们家|家里)(?:的)?/u,'');
  // Full roster names may appear after an introductory phrase or after a date.
  // Keep the older full-name behavior, but never silently drop an unknown
@@ -20,10 +21,12 @@ export function resolveMemberScope(input:Pick<PlanningInput,'actorMemberId'|'que
  const mentioned=input.members.filter(member=>member.label&&query.includes(member.label)).filter(member=>!input.members.some(other=>other.id!==member.id&&other.label.length>member.label.length&&other.label.includes(member.label)&&query.includes(other.label)));
  const withoutNames=mentioned.reduce((text,member)=>text.replaceAll(member.label,''),query);
  if(mentioned.length&&!/(?:和|与|及|、|还有)/u.test(withoutNames))return result('resolved',mentioned.map(member=>member.id),mentioned.map(member=>member.label));
+ // A short personal follow-up changes the subject, even if the topic stays the same.
+ if(/^(?:我(?:自己)?|本人|自己)(?:呢|(?:还|也)?(?:有必要|需要|要不要|要|应该|能不能|可以)(?:吃|喝|补充|补|服用|用|继续吃|继续喝)?[吗嘛么呢]?)[:：，,。？?！!]*$/u.test(query))return result('resolved',[input.actorMemberId],['自己']);
  // Clear first-person reports are not unresolved person names.
  if(/^我(?:自己)?(?:吃(?:了|过|的)|喝(?:了|过|的)|睡(?:了|得|过)|称(?:了|重)|量了|测了|跑了|走了|练了)/u.test(query))return result('resolved',[input.actorMemberId],['自己']);
 
- const boundary=/(?:最近|近期|近况|怎么样|怎样|咋样|如何|情况|今天|昨天|昨晚|今早|上周|这周|这几天|体温|血压|体重|身高|测量|睡眠|睡觉|饮食|早餐|午餐|晚餐|运动|训练|体检|就诊|症状|有没有|有什么)/u.exec(query);
+ const boundary=/(?:(?<=.)有必要吃|最近|近期|近况|怎么样|怎样|咋样|如何|情况|今天|昨天|昨晚|今早|上周|这周|这几天|体温|血压|体重|身高|测量|睡眠|睡觉|饮食|早餐|午餐|晚餐|运动|训练|体检|就诊|症状|有没有|有什么)/u.exec(query);
  const subject=(boundary?query.slice(0,boundary.index):query).replace(/[的，,：:？?。\s]+$/gu,'').trim();
  if(!subject||/^(?:请)?(?:结合|根据|记录|记一下|记下|帮我记录|帮我记)/u.test(subject))return result('resolved',[input.actorMemberId],['自己']);
  const terms=subject.split(/和|与|及|、|还有/u).map(term=>term.trim()).filter(Boolean);

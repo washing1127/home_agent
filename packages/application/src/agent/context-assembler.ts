@@ -29,8 +29,10 @@ export class ContextAssembler {
     });
     const availableTools = this.tools.entries().map(tool => { run.allowedTools.add(`${tool.name}/v${tool.version}`); return { name: tool.name, version: tool.version, inputSchema: JSON.parse(JSON.stringify(tool.inputSchema)) as JsonValue }; });
     const availableActions = [...createActionRegistry(this.store.services(run)).values()].map(action => { run.allowedActions.add(action.name); return { name: action.name, version: action.version, payloadSchema: JSON.parse(JSON.stringify(action.payloadSchema)) as JsonValue }; });
-    const queryText=[...input.messages].reverse().find(message=>message.role==='user')?.text??'';
-    const priorTexts=input.messages.filter(message=>message.role==='user'&&message.id!==run.triggerMessageId).map(message=>message.text);
+    const triggerIndex = input.messages.findIndex(message => message.id === run.triggerMessageId);
+    if (triggerIndex < 0) throw new Error('HARNESS_TRIGGER_MESSAGE_MISSING');
+    const queryText=input.messages[triggerIndex]!.text;
+    const priorTexts=input.messages.slice(0,triggerIndex).filter(message=>message.role==='user'&&!message.parentMessageId).map(message=>message.text);
     const selection=run.progress.harness?.profile.skills?.familyUpdates?.enabled===false?undefined:selectFamilyUpdates(queryText,priorTexts,input.members.map(m=>m.label));
     if(selection)run.allowedActions.clear();
     let scope=resolveMemberScope({actorMemberId:run.actor.operatorMemberId,queryText,members:input.members});
@@ -67,8 +69,6 @@ export class ContextAssembler {
     const persistedContext=run.progress.retrievalContext;const coverage=run.progress.retrievalCoverage;
     const operatorMemberRef = [...run.memberRefs].find(([, id]) => id === run.actor.operatorMemberId)?.[0];
     if (!operatorMemberRef) throw new Error('HARNESS_OPERATOR_REFERENCE_MISSING');
-    const triggerIndex = input.messages.findIndex(message => message.id === run.triggerMessageId);
-    if (triggerIndex < 0) throw new Error('HARNESS_TRIGGER_MESSAGE_MISSING');
     const messageCreatedAt=input.messages[triggerIndex]!.createdAt;
     let timeContext:ModelTurnRequest['timeContext'];
     if(messageCreatedAt&&Number.isFinite(Date.parse(messageCreatedAt))){

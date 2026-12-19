@@ -31,3 +31,26 @@ test('family overview permits read-only tool requests in decision phase only',()
  expect(decision).not.toContain('只返回kind="final_response"');expect(decision).toContain('tool_requests');
  expect(assembleHarnessTurn(p,'finalResponse',value).messages[0].content).toContain('只返回kind="final_response"');
 });
+
+test('number reminders follow visible user evidence only, without inheriting assistant guesses',()=>{
+ const r=request([msg('user','深蹲 42.5kg 做了 6 次',1),msg('assistant','刚才的 55kg',2),msg('user','下一次呢？',3)]);
+ r.timeContext={localDate:'2028-03-01',timezone:'Asia/Shanghai',messageCreatedAt:'2028-02-29T16:03:00Z'};
+ const profile=defaultHarnessProfile();
+ const read=()=>JSON.parse(assembleHarnessTurn(profile,'decision',r).messages[1].content);
+ const body=read();
+ expect(body.turnFacts).toMatchObject({previousDate:'2028-02-29',currentActions:[]});
+ const recent=body.sections.find((s:{name:string})=>s.name==='recentMessages').data;
+ expect(recent[0].reportedNumbers).toEqual(['42.5kg','6次']);
+ expect(recent[1].reportedNumbers).toBeUndefined();
+ profile.context.sections.find(s=>s.name==='recentMessages')!.maxTokens=10;
+ expect(JSON.stringify(read())).not.toContain('42.5');
+});
+
+test('turn facts separate past successful actions from the rejected current attempt',()=>{
+ const r=request([msg('user','那我呢？',1)]);
+ r.memberScope={status:'resolved',targetMemberRefs:['member-1'],requestedTerms:['自己']};
+ r.previousRunReceipts=[{action:'health_event.record',status:'succeeded',receiptRef:'old',proposalKey:'past'}];
+ r.priorReceipts=[{action:'health_event.correct',status:'rejected',receiptRef:'new',proposalKey:'current'}];
+ const body=JSON.parse(assembleHarnessTurn(defaultHarnessProfile(),'finalResponse',r).messages[1].content);
+ expect(body.turnFacts).toEqual({subjectRefs:['member-1'],currentActions:[{action:'health_event.correct',status:'rejected'}]});
+});

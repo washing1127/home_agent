@@ -1,3 +1,4 @@
+import {reportedNumbers,turnFacts} from './turn-facts';
 import { DIET_INSTRUCTIONS, DIET_NUTRITION_INSTRUCTIONS, DIET_WORKFLOW_INSTRUCTIONS } from './skills/diet';
 import {readLabelNutrition} from '../nutrition/label-nutrition';
 import {dietFoodItems,dietFoodName} from '../nutrition/food-fields';
@@ -7,6 +8,14 @@ import { FAMILY_UPDATES_INSTRUCTIONS, eventLocalDate } from './skills/family-upd
 import { SafeError } from '../../../contracts/src/errors';
 import { renderHarnessPrompt, type HarnessProfile } from './harness-profile';
 import type { ModelTurnRequest } from './types';
+
+const reviewInstructions: Record<NonNullable<ModelTurnRequest['recordingReview']>,string> = {
+  mealDate:'上次拟记日期与当前消息的日期冲突。核对 turnFacts 和用户原话，保留其他明确动作。尚未执行，不能确定就追问。',
+  mealDetails:'上次的餐食明细缺失或与可核实的原餐不符。先核对本人、日期、餐次、食物和份量。缺少原餐时按日期查询。能核实才提交具体 items，保留其他明确动作，不能核实就说明缺口。尚未执行。',
+  exercise:'上一版没有训练动作，尚未执行。核对是否同时有实练数据和另一个问题。已完成的训练用 exercise 提交，保留其他明确动作，收到回执再回答问题。计划或举例不写入。',
+  meal:'上一版没有饮食动作，尚未执行。连续报餐中只给食物名和份量就是报餐，“那款”通常说明品种，不用再证明已经吃过。明确时给出饮食动作并保留其他动作。若只是提问、讨论或可能重复，不要新增。',
+  measurements:'上一版尚未执行。逐日核对本轮称重，若明确报告多天，每个日期各提一项 measurement，保留其他明确动作。讨论、假设、重复或有歧义不新增。',
+};
 
 export type HarnessPhase = 'decision' | 'finalResponse';
 export type ContextSectionName = HarnessProfile['context']['sections'][number]['name'];
@@ -82,10 +91,11 @@ export function assembleHarnessTurn(profile: HarnessProfile, phase: HarnessPhase
   const history = request.messages.filter((message, index) => index !== currentIndex && !request.attachmentMessageRefs?.includes(message.evidenceRef));
   const previousTurn = new Set(dialogueGroups(history).at(-1));
   const sections: Record<ContextSectionName, unknown> = {
-    currentMessage: { ...request.messages[currentIndex], ...(attachments.length ? { attachments } : {}) },
+    currentMessage: { ...request.messages[currentIndex], ...reportedNumbers(request.messages[currentIndex]!.text), ...(attachments.length ? { attachments } : {}) },
     recentMessages: history.map(message => ({
       ...message,
       ...(previousTurn.has(message) ? {previousTurn:true} : {}),
+      ...(previousTurn.has(message) && message.role==='user' && !message.parentMessageRef ? reportedNumbers(message.text) : {}),
       sentAtLocal:sentAtLocal(message.createdAt),
     })),
     members: request.members,
@@ -102,6 +112,7 @@ export function assembleHarnessTurn(profile: HarnessProfile, phase: HarnessPhase
 历史消息 sentAtLocal 是家庭当地发送时间，“今天、昨天”相对各自原话解析。特别核对计划和实练的日期。运动名称不熟悉时保留原称，不改成另一个动作。用户觉得过重的负荷不要照搬。换算先报结果，猜错时直接纠正。
 回答前默查：直接回答用户问的范围，先给判断和理由。条件不成立就直说，不能先赞同再反驳。讨论原理时解释机制和适用条件，不暗示身体会自动抵消过量或泻药能阻断热量吸收，也别把假设当作本人状况。日常记录简短说结果，非必要不重复评价和建议。
 ${activeDiet?'有营养汇总时，daily 已包含 current，不再加一次。itemCount 是记录条数，同一餐可以有多条。直接说已记录的小计，不从条数推断吃了几餐。讨论或查询不写入。':''}
+turnFacts 由服务端整理。subjectRefs 是本轮咨询范围，明确改问本人时沿用话题，不沿用别人的情况。reportedNumbers 仅是用户原文中的数字，回看对应原句核对对象、单位和假设，不照搬旧助手的数字。currentActions 只含本轮执行结果，空数组表示尚未执行，不能承诺已记或正在记。历史回执只证明当时的结果。
 remainingToolCalls 是本轮剩余查询次数，按需要查最小范围。已经拿到的资料直接使用，不反复查相同内容。次数为零时停止查询，完成有依据的动作或简短说明缺口。\n只输出合法 JSON，字符串内换行必须转义。final_response 必填 message.text、message.evidenceRefs 和 message.receiptRefs，后两项无引用也各写 []，不要省略。每个键只能写一次，整份回复放在唯一的 message 内。${activeDiet?'同时必填顶层 dietWriteStatus。':''}动作和查询请求中不带 message。`;
   const slots = profile.context.sections.map(section => ({ name: section.name, trust: section.name === 'currentReceipts' || section.name === 'pendingConfirmations' ? 'trusted_status_untrusted_content' : 'untrusted_data', data: mandatory.has(section.name) ? structuredClone(sections[section.name]) : [] as unknown }));
   const reuse = activeDiet && phase==='decision' && /一样|同上|照旧|相同|照搬|照着|截至|截止/u.test(request.messages[currentIndex]!.text);
@@ -131,10 +142,11 @@ remainingToolCalls 是本轮剩余查询次数，按需要查最小范围。已�
       localTime,
       instruction:'商量要不要吃不入账。改口或重报同一种食物的份量先核对原记录，不能重复累加。按用户原话逐项核对。还有明确要记的体重、训练或食物时必须返回 action_proposals，不能返回 final_response。其余部分可在动作后追问。报餐默认 day + localDate + timezone，不把发送时刻当作进食时刻。复用本人饮食要保留 items、份量和标签，排除截止范围外的餐食。',
     }} : {}),
-    ...(phase==='decision' && request.recordingReview ? {
-      recordingReview: request.recordingReview==='exercise'
-        ? '上一版没有训练动作，尚未执行。核对是否同时有实练数据和另一个问题。已完成的训练用 exercise 提交，保留其他明确动作，收到回执再回答问题。计划或举例不写入。'
-        : request.recordingReview==='meal' ? '上一版没有饮食动作，尚未执行。连续报餐中只给食物名和份量就是报餐，“那款”通常说明品种，不用再证明已经吃过。明确时给出饮食动作并保留其他动作。若只是提问、讨论或可能重复，不要新增。' : '上一版尚未执行。逐日核对本轮称重，若明确报告多天，每个日期各提一项 measurement，保留其他明确动作。讨论、假设、重复或有歧义不新增。'
+    turnFacts:turnFacts(request),
+    ...(request.recordingReview && phase==='decision' ? {recordingReview:reviewInstructions[request.recordingReview]} : {}),
+    ...(phase==='finalResponse' && !request.priorReceipts.length &&
+      (request.recordingReview==='mealDate'||request.recordingReview==='mealDetails') ? {
+      recordingReview:'本轮没有写入。说明无法核实的日期或餐食明细，请用户只补缺失信息。不要声称已记，也不要承诺稍后自动完成。'
     } : {}),
     ...(phase==='finalResponse' && request.toolResults.length && !request.priorReceipts.length ? {
       readOnlyResult:'本轮仅查询，没有执行写入。根据已有结果回答，说明未找到或尚未完成的部分，禁止宣称已经写入、更正或撤回。'

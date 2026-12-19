@@ -1,3 +1,4 @@
+import {mealConflict} from './turn-facts';
 import {withinReportedMass} from '../nutrition/reported-mass';
 import { recordingReview } from './recording-review';
 import {emptyNutritionArchive,preferNutritionArchive,validateNutritionArchive,remainingNutritionContext,mergeModelEstimates} from '../nutrition/archive';
@@ -265,8 +266,18 @@ export class AgentRunCoordinator {
           await assertCurrent(); if (!audited) await auditRawOutput(raw);
           output = parseModelTurnOutput(raw, references(run));
           if (composing && output.kind !== 'final_response') throw protocolError('FINAL_RESPONSE_REQUIRED');
-          if (profile && !composing && turn + 1 < maxTurns) {
-            const review = recordingReview(request, output);
+          if (profile && !composing) {
+            const conflict = output.kind==='action_proposals' ? mealConflict(request,output.proposals) : undefined;
+            if (conflict && (request.recordingReview || turn + 1 >= maxTurns)) {
+              await store.rejectActions?.(run, 'MEAL_FACT_CONFLICT');
+              if (turn >= maxTurns) throw protocolError('MEAL_FACT_CONFLICT');
+              run.progress = progress = {...progress, recordingReview:conflict};
+              await store.saveProgress(run, progress);
+              request = {...request, recordingReview:conflict};
+              await transition('composing_response');
+              continue;
+            }
+            const review = conflict ?? (turn + 1 < maxTurns ? recordingReview(request, output) : undefined);
             if (review) {
               if (output.kind === 'action_proposals') await store.rejectActions?.(run, 'RECORDING_RECHECK');
               run.progress = progress = {...progress, recordingReview:review};
