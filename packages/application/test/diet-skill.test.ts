@@ -60,3 +60,26 @@ test('nutrition draft receives only pending calculation inputs, not conversation
  expect(body.sections).toBeUndefined();expect(body.availableActions).toBeUndefined();expect(turn.messages[1].content).not.toContain('用户原话不能改');expect(turn.messages[0].content).not.toContain('让回复值得继续聊');
  expect(r.messages.at(-1)!.text).toBe('用户原话不能改');expect(r.nutritionContext.groups[0]!.items).toHaveLength(2);
 });
+
+test.each(['哪顿？','你说昨天有一顿不确定，是哪一顿？'])('checks a meal claim against the preceding exchange: %s',text=>{
+ const r=request(text,'昨天我吃了一碗面');
+ r.messages.splice(1,0,{role:'assistant',text:'有一顿没算进去。',evidenceRef:'reply',trust:'untrusted_data'});
+ expect(selectDietSkill(r)?.reason).toBe('recent_context');
+ expect(selectDietSkill(request(text,'刚刚聊的是出行'))).toBeUndefined();
+});
+
+test('a medication follow-up does not use the preceding meal as dietary evidence',()=>{
+ expect(selectDietSkill(request('哪顿服药？','午餐吃了米饭'))).toBeUndefined();
+ expect(selectDietSkill(request('哪顿？','昨晚吃了降压药'))).toBeUndefined();
+});
+
+test('a second challenge still refers to the disputed meal after a mistaken guess',()=>{
+ const r=request('你说前天有一顿不确定的，哪一顿？','前天吃了燕麦');
+ const exchange=[
+  {role:'assistant' as const,text:'有一顿没算进去。'},
+  {role:'user' as const,text:'哪顿？'},
+  {role:'assistant' as const,text:'你问的是燕麦吗？'},
+ ];
+ r.messages.splice(1,0,...exchange.map((m,i)=>({...m,evidenceRef:'turn-'+i,trust:'untrusted_data' as const})));
+ expect(selectDietSkill(r)?.reason).toBe('recent_context');
+});

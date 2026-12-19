@@ -43,4 +43,18 @@ export const dialogueCases: DialogueCase[] = [
     ...request([['user', '一直在规律训练，想慢慢减脂。'], ['assistant', '好，我们看一段时间的变化。'], ['user', '今早称了68.4公斤，哈哈终于看到这个数了！']]),
     purpose: 'compose_final_response', priorReceipts: [{ receiptRef: 'receipt-1', proposalKey: 'measurement-1', action: 'health_event.record', status: 'succeeded', result: { eventKind: 'measurement', summary: '虚构成人甲，2026-12-08，晨起体重68.4公斤。' } }],
   } },
+  { id: 'unsupported-family-claim', expectation: '收回无法核实的饮食说法，不把自己的记录归给家人，也不声称主动查询过。', phase:'decision', request:{
+    ...request([['user','其他人最近怎么样？'],['assistant','有几条日常饮食记录。'],['user','谁记的，记了什么？']]),
+    members:[{memberRef:'member-1',label:'虚构成人甲'},{memberRef:'member-2',label:'虚构成人乙'}],
+    memberScope:{status:'resolved',targetMemberRefs:['member-2'],requestedTerms:['其他成员']},
+    familyUpdates:{id:'family-updates',version:1,mode:'detail',activity:[]},retrievedContext:[],availableActions:[],
+  }},
+  { id: 'unsupported-meal-claim', expectation: '直接说明无法定位漏算的餐次，收回猜测，不要求补报晚餐。', phase:'decision', request:{
+    ...request([['user','昨天吃了燕麦。'],['assistant','昨天还有一顿没算。'],['user','哪顿？']]),
+    dietSkill:{id:'diet',version:1,reason:'recent_context'},retrievedContext:[],
+  }},
+  { id: 'protein-target', expectation: '按假设目标算出差距为15克，不把小计说成全天摄入，不把假设保存成目标。', phase:'decision', request:{
+    ...request([['user','假设我今天的目标是100克蛋白质，目前吃了85克。'],['assistant','今天蛋白质够了。'],['user','按刚才的目标还差多少蛋白质？']]),
+    dietSkill:{id:'diet',version:1,reason:'current_context'},
+  }},
 ];

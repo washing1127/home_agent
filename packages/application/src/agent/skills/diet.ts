@@ -6,9 +6,25 @@ export function selectDietSkill(request:ModelTurnRequest,enabled=true):ModelTurn
  const current=request.messages.find(m=>m.evidenceRef===request.currentMessageRef)??request.messages.findLast(m=>m.role==='user');
  if(!current)return undefined;
  const food=/早餐|午餐|晚餐|晚饭|早饭|午饭|加餐|夜宵|饮食|营养|热量|千卡|碳水|蛋白|脂肪|克重|份量|吃|面包|米饭|鸡蛋|香蕉|餐盘|食物|\b(?:food|meal|rice|vegetables|cafeteria|banana|bread)\b/iu;
- if(/吃药|用药|服药|降压药|降糖药|抗生素|阿司匹林/u.test(current.text)&&!food.test(current.text.replace(/吃/gu,'')))return undefined;
+ const medicationOnly=(text:string)=>/吃药|用药|服药|降压药|降糖药|抗生素|阿司匹林/u.test(text)&&!food.test(text.replace(/吃/gu,''));
+ if(medicationOnly(current.text))return undefined;
  if(food.test(current.text))return{id:'diet',version:1,reason:'current_context'};
  if(request.messages.some(m=>request.attachmentMessageRefs?.includes(m.evidenceRef)&&food.test(m.text)))return{id:'diet',version:1,reason:'attachment'};
+ const mealQuestion=/哪(?:一)?(?:顿|餐)|哪次加餐/u;
+ if(mealQuestion.test(current.text)){
+  // Follow consecutive challenges only. A different user topic ends the chain.
+  let end=request.messages.indexOf(current);
+  for(let i=end-1;i>=0;i--){
+   const message=request.messages[i]!;
+   if(message.role!=='user'||message.parentMessageRef)continue;
+   if(medicationOnly(message.text))break;
+   if(request.messages.slice(i,end).some(m=>food.test(m.text)||/一顿|这顿|那顿|摄入/u.test(m.text))){
+    return {id:'diet',version:1,reason:'recent_context'};
+   }
+   if(!mealQuestion.test(message.text))break;
+   end=i;
+  }
+ }
  const shortFollowup=/^(?:不方便|不知道|不清楚|没称|没量|随便估|按图|估一下|就这样|不用记|不要记|不记|取消|不是我的|是我的|对|嗯|好|可以|不用|不对|改成|改为|改一下|更正|汇总|合计|总共|多少|这个|那个|这顿|刚才|\d)/u;
  if(current.text.length<=100&&(shortFollowup.test(current.text.trim())||/汇总|合计|累计|总摄入/u.test(current.text))){
   const index=request.messages.indexOf(current),prior=request.messages.slice(0,index);
@@ -33,6 +49,8 @@ export const DIET_NUTRITION_INSTRUCTIONS=`
 intakeStatus=reported代表已报告本人摄入，不代表克数精确；按一碗、一根、照片大小等合理估算并注明假设。只有本人份额或食物内容真正未知时才保留缺口。intakeStatus=unknown的四项营养必须null。null不等于0。餐数只是已有记录数，不是预期餐数，不据缺某餐推断没吃。
 nutritionStage=estimate时仅产生内部估算草稿：返回final_response，顶层nutritionEstimates必须覆盖尚无providerNutritionEstimates的所有可估算eventRef（包括历史项），每项为{eventRef,energyKcal,proteinGrams,carbohydrateGrams,fatGrams,assumptions}，单位千卡/克。不重复引用，不混用成员。不要因缺精确克重而跳过有大致份量的reported餐。message.text只写“营养估算草稿”，message.evidenceRefs用空数组，message.receiptRefs只放currentReceipts中提供的receiptRef（无则空数组）。receiptRef是执行回执，绝不能放到evidenceRefs；eventRef只用于nutritionEstimates。此稿不会发布；此步不能只写一段解释而漏掉nutritionEstimates。
 营养存档保留每条饮食当前版本的首次有效计算结果；没有补充或更正时沿用，不凭旧助手的数字重新估算。nutritionStage=final时程序已用估值算好nutritionSummary：本次用current，当日用daily，数值在nutrients各项value；daily=null不能给当日合计，partial或missingCount>0只说明可估部分。用这些数值组织回答，不重新心算、不再生成nutritionEstimates。source=authoritative仅说明来源优先，不代表测量绝对准确。没有nutritionContext则不生成nutritionEstimates。
+partial只说明统计范围有限。incompleteEventRefs列出本组缺少至少一项估值的记录，按eventRef核对明细和具体缺项，某项缺值不代表整餐没算。日期不明的历史记录不能归到当天，不据此猜餐次、数量或要求补报。追问哪顿没算时，先查对应成员和日期的饮食，核对存档与标签，不照抄旧回复。
+判断蛋白质等是否达标时，先核对个人目标、单位和同一天已记录的量。用户只问某个目标时按假设比较，不自动认定为长期目标。仅有小计时可以说距目标还差多少，不断言全天已经足够或需要补吃。
 `;
 export const DIET_WORKFLOW_INSTRUCTIONS=`
 标签记录格式：items各项保存原始食用份量和nutritionLabel:{basis:"per100g"|"per100ml"|"perServing"|"consumed",energyKj或energyKcal,proteinGrams,fatGrams,carbohydrateGrams}。每份标签需servingAmount/servingUnit，只有明确口径才填basis；由程序换算，不擅自重写原标签。

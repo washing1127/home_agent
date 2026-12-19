@@ -108,3 +108,14 @@ test('overview activity includes gaps, not a roll call of recently active member
  const body=JSON.parse(assemble(parseHarnessProfile(example,[]),'decision',value).messages[1].content);
  expect(body.familyActivity).toHaveLength(1);expect(body.familyActivity[0]).toMatchObject({memberRef:'member-1',lastChatLocalDate:'2026-09-01'});expect(body.familyActivity[0]).not.toHaveProperty('lastChatAt');
 });
+
+test('last reply stays readable without becoming a factual citation',async()=>{
+ const assemble=await assembler(),value=request();
+ value.messages.splice(1,0,{role:'assistant',text:'有几条饮食记录。',evidenceRef:'old-claim',trust:'untrusted_data'});
+ value.messages[2]!.text='谁记的？';
+ const turn=assemble(parseHarnessProfile(example,[]),'decision',value);
+ const body=JSON.parse(turn.messages[1].content);
+ expect(body.sections).toContainEqual(expect.objectContaining({name:'recentMessages',data:value.messages.slice(0,2)}));
+ expect(body.outputReferences.evidenceRefs).toEqual(expect.arrayContaining(['evidence-1','evidence-2']));
+ expect(body.outputReferences.evidenceRefs).not.toContain('old-claim');
+});

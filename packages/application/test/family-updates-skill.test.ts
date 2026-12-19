@@ -28,3 +28,9 @@ test('skill asks for noteworthy changes, not routine numbers or blanket health a
 test.each(['他今天体重75公斤','他今天吃了两个包子'])('a new factual report does not inherit overview mode: %s',text=>{expect(selectFamilyUpdates(text,['孩子最近怎样？'],roster)).toBeUndefined();});
 
 test.each(['其他人最近怎么样？顺便记一下我的体重','孩子最近怎样，并记录今天的早餐'])('mixed write request stays on the ordinary agent path: %s',text=>{expect(selectFamilyUpdates(text,[],roster)).toBeUndefined();});
+
+test('record follow-ups stop at a topic change or a new report',()=>{
+ expect(selectFamilyUpdates('每个人都查一下',['家人最近怎样？','换个话题，周末去哪玩？'],roster)).toBeUndefined();
+ expect(selectFamilyUpdates('谁记的？',['家人最近怎样？','我今天吃了苹果'],roster)).toBeUndefined();
+ expect(selectFamilyUpdates('每个都看一下，顺便记下今天的体重',['家人最近怎样？'],roster)).toBeUndefined();
+});

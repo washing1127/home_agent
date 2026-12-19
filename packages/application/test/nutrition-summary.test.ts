@@ -102,3 +102,13 @@ test('maximum supported context totals remain finite and oversized contexts are 
  expect(summary.groups[0]!.daily?.nutrients.carbohydrateGrams.value).toBe(640_000);
  expect(()=>buildNutritionSummary(context([group({items}),group({date:'2026-12-07',items:[item('overflow')]})]),values,[])).toThrow();
 });
+
+test('distinguishes an undated history gap from known items missing a nutrient',()=>{
+ const incomplete=context([group({complete:false,coverageNotes:['另有日期不明的记录']})]);
+ const full=buildNutritionSummary(incomplete,[estimate('snack'),estimate('breakfast')],[]);
+ expect(full.groups[0]!.daily?.partial).toBe(true);
+ expect(full.groups[0]!.daily?.incompleteEventRefs).toEqual([]);
+ const partial=buildNutritionSummary(incomplete,[{...estimate('snack'),fatGrams:null}],[]);
+ expect(partial.groups[0]!.daily?.incompleteEventRefs).toEqual(['breakfast','snack']);
+ expect(partial.groups[0]!.current.incompleteEventRefs).toEqual(['snack']);
+});

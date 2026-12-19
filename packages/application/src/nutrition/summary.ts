@@ -14,6 +14,7 @@ export interface NutritionTotals {
  /** Counts diet records, not expected meals or servings. */
  readonly itemCount:number;
  readonly unknownIntakeCount:number;
+ readonly incompleteEventRefs:readonly string[];
  readonly partial:boolean;
  readonly nutrients:Readonly<Record<NutrientKey,NutrientTotal>>;
 }
@@ -56,7 +57,9 @@ function totals(items:readonly DailyDietItem[],estimates:ReadonlyMap<string,Nutr
   const result:NutrientTotal={value:values.length?Math.round(values.reduce((sum,value)=>sum+value,0)*10)/10:null,countedCount:values.length,missingCount:items.length-values.length};
   return[key,result];
  })) as Record<NutrientKey,NutrientTotal>;
- return {itemCount:items.length,unknownIntakeCount:items.filter(item=>item.intakeStatus==='unknown').length,partial:!coverageComplete||NUTRIENT_KEYS.some(key=>nutrients[key].missingCount>0),nutrients};
+ const incompleteEventRefs=items.filter(item=>item.intakeStatus==='unknown'||
+  NUTRIENT_KEYS.some(key=>estimates.get(item.eventRef)?.[key]==null)).map(item=>item.eventRef);
+ return {incompleteEventRefs,itemCount:items.length,unknownIntakeCount:items.filter(item=>item.intakeStatus==='unknown').length,partial:!coverageComplete||NUTRIENT_KEYS.some(key=>nutrients[key].missingCount>0),nutrients};
 }
 
 /** Builds a bounded arithmetic snapshot for the next model turn; never changes records or prose. */

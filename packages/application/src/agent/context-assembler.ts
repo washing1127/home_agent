@@ -35,17 +35,22 @@ export class ContextAssembler {
     if(selection)run.allowedActions.clear();
     let scope=resolveMemberScope({actorMemberId:run.actor.operatorMemberId,queryText,members:input.members});
     if(selection&&/谁.{0,20}(?:聊|消息|联系)/u.test(queryText))scope={status:'resolved',targetMemberIds:input.members.map(member=>member.id),requestedTerms:['家庭成员活动']};
-    if(selection&&(scope.status==='unresolved'||selection.inherited)&&/^(?:他|她|具体|详细|细说|展开|多少|哪天|什么时候|体重|饮食|睡眠|吃|训练)/u.test(queryText)&&priorTexts.length){
+    let retrievalText=queryText;
+    const continuesScope=selection?.reuseQuery||((scope.status==='unresolved'||selection?.inherited)&&/^(?:他|她|具体|详细|细说|展开|多少|哪天|什么时候|体重|饮食|睡眠|吃|训练)/u.test(queryText));
+    if(selection&&continuesScope&&priorTexts.length){
       for(const priorText of [...priorTexts].reverse()){
         if(!selectFamilyUpdates(priorText,[],input.members.map(m=>m.label)))continue;
         const priorScope=resolveMemberScope({actorMemberId:run.actor.operatorMemberId,queryText:priorText,members:input.members});
-        if(priorScope.status==='resolved'&&(!/^(?:他|她)(?!们)/u.test(queryText)||priorScope.targetMemberIds.length===1))scope=priorScope;
+        if(priorScope.status==='resolved'&&(!/^(?:他|她)(?!们)/u.test(queryText)||priorScope.targetMemberIds.length===1)){
+          scope=priorScope;
+          if(selection.reuseQuery)retrievalText=priorText;
+        }
         break;
       }
     }
     const memberScope={status:scope.status,targetMemberRefs:scope.targetMemberIds.flatMap(id=>{const ref=[...run.memberRefs].find(([,value])=>value===id)?.[0];return ref?[ref]:[];}),requestedTerms:scope.requestedTerms};
     if(run.progress.retrievalContext&&this.retrieval){const valid=await this.retrieval.revalidateSnapshot(run.householdId,run.progress.retrievalTargetBindings??{},run.progress.retrievalContext);if(valid.length!==run.progress.retrievalContext.length){run.progress.retrievalContext=valid;run.progress.retrievalCoverage={...(run.progress.retrievalCoverage??{truncated:false,truncationReasons:[],candidateCount:valid.length,expandedCount:valid.length,includedCount:valid.length}),truncated:true,truncationReasons:[...(run.progress.retrievalCoverage?.truncationReasons??[]),'stale_snapshot'],includedCount:valid.length};await this.store.saveProgress(run,run.progress);}}
-    const retrievedContext = run.progress.retrievalContext ? undefined : this.retrieval ? await this.retrieval.retrieve({...new RetrievalPlanner().plan({householdId:run.householdId,actorMemberId:run.actor.operatorMemberId,queryText,members:input.members,now:this.now()}),targetMemberIds:scope.targetMemberIds}) : undefined;
+    const retrievedContext = run.progress.retrievalContext ? undefined : this.retrieval ? await this.retrieval.retrieve({...new RetrievalPlanner().plan({householdId:run.householdId,actorMemberId:run.actor.operatorMemberId,queryText:retrievalText,members:input.members,now:this.now()}),targetMemberIds:scope.targetMemberIds}) : undefined;
     let retrievalEvidenceIndex = 0;
     const contextItems = retrievedContext?.items.map((item, itemIndex) => {
       const targetRef = `retrieval-object-${itemIndex + 1}`; run.targetRefs.set(targetRef, item.candidate.id);

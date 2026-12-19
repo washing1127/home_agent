@@ -35,3 +35,20 @@ test('asking who has not chatted selects the household instead of an unresolved 
  const coordinator=new AgentRunCoordinator({store,harnessProfile:defaultHarnessProfile(),model:{async invoke(_run,request){captured=request;return {protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',message:{text:'虚构回复',evidenceRefs:[],receiptRefs:[]}};}}});
  await coordinator.execute(IDS.household,IDS.run);expect(captured?.memberScope).toMatchObject({status:'resolved',targetMemberRefs:['member-1','member-2']});
 });
+
+test.each([['谁记录的，记录的啥'],['谁记的？','每个都看一下']])('keeps other members on a read-only follow-up %s',async(...questions)=>{
+ const store=new FakeAgentStore(),input=await store.inputs();
+ input.messages[0]!.text=questions.pop()!;
+ const history=['其他人最近有消息吗？',...questions];
+ input.messages.unshift(...history.map((text,i)=>({id:'q'+i,sourceId:'s'+i,role:'user' as const,text})));
+ store.snapshot.progress.inputSnapshot=input;
+ let captured:ModelTurnRequest|undefined;
+ const coordinator=new AgentRunCoordinator({store,harnessProfile:defaultHarnessProfile(),model:{async invoke(_run,request){
+  captured=request;
+  return {protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',message:{text:'没有可核实的记录。',evidenceRefs:[],receiptRefs:[]}};
+ }}});
+ await coordinator.execute(IDS.household,IDS.run);
+ expect(captured?.memberScope?.targetMemberRefs).toEqual(['member-2']);
+ expect(captured?.familyUpdates?.mode).toBe('detail');
+ expect(captured?.availableActions).toEqual([]);
+});

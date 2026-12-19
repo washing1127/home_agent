@@ -8,7 +8,7 @@ export const FAMILY_UPDATES_INSTRUCTIONS = `你是了解家庭近况的助理。
 只陈述可见证据支持的事实，不编造健康保证、病情、原因或本人意愿；紧急情况优先说明。只有具体信息缺口妨碍当前问题时才简短指出。历史回复不是事实或文风模板；同一段对话已经提过、又没有新变化的事项不反复提醒。不要固定结尾邀请用户追问。
 回答示范（仅示范口吻，不是本轮事实）：有需要关心的事就说“上次提到的膝盖痛轻了些，但走久了还疼，你有空可以关心一下。”；只有很久没有消息的事就说“小陈有一阵子没来聊了，最近也没其他消息，有空可以问问他。”。`
 
-export type FamilyUpdatesSelection = { mode:'overview'|'detail'; inherited:boolean };
+export type FamilyUpdatesSelection = { mode:'overview'|'detail'; inherited:boolean; reuseQuery?:boolean };
 export function selectFamilyUpdates(text:string, previousUserTexts:readonly string[], labels:readonly string[]):FamilyUpdatesSelection|undefined {
  const reports=/^(?:请)?(?:帮.+)?(?:记录|记下|记一下|保存|删除|修改|更正)|(?:给|帮).{0,30}记一下/u;
  if(reports.test(text)||/(?:顺便|另外|再帮|并|同时|帮我).{0,10}(?:记录|记下|记一下|保存|更正|修改|删除)/u.test(text))return undefined;
@@ -18,6 +18,9 @@ export function selectFamilyUpdates(text:string, previousUserTexts:readonly stri
  if(people&&overview)return {mode:detail?'detail':'overview',inherited:false};
  if(people&&detail&&/体重|饮食|吃|睡|运动|训练|不舒服|检查|用药|近况|消息|聊/u.test(text))return {mode:'detail',inherited:false};
  const prior=previousUserTexts.at(-1);
+ // Only inherit a continuous chain. Never skip over a new topic or a write.
+ if(prior && /^(?:谁(?:记|记录)的(?:[，, ]*(?:记|记录)(?:的|了)?(?:什么|啥))?|(?:每个|每个人|各自|分别|都)(?:都)?(?:看|查|说)(?:一下|一遍|看|查|说)?)[呢吗吧？?。]*$/u.test(text.trim())
+    && selectFamilyUpdates(prior,previousUserTexts.slice(0,-1),labels))return {mode:'detail',inherited:true,reuseQuery:true};
  if(prior && (detail||/^(?:那)?(?:他|她|他们|她们|其他人)(?:呢|怎么样|怎样)[？?]?$|^再(?:看看|说说)[呢吧？?]*$/u.test(text)) && selectFamilyUpdates(prior,previousUserTexts.slice(0,-1),labels))return {mode:detail?'detail':'overview',inherited:true};
  return undefined;
 }
