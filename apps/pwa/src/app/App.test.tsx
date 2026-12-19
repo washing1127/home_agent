@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen,waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, test, vi } from 'vitest';
 import { App, type PwaUiModel } from './App';
@@ -16,7 +16,10 @@ test('chat is the mobile-first home screen with compact assistant title and adja
   expect(screen.getByRole('heading', { name: '家庭助手' })).toBeDefined();
   expect(screen.getByLabelText('在线')).toBeDefined();
   expect(screen.queryByText('在线')).toBeNull();
+  expect(screen.queryByText('王阿姨')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'打开菜单'}));
   expect(screen.getByText('王阿姨')).toBeDefined();
+  fireEvent.click(screen.getByRole('button',{name:'关闭菜单'}));
   expect(screen.getByText('今天量了血压')).toBeDefined();
   expect(screen.getByText('已保存')).toBeDefined();
   expect(screen.queryByText(/今日待办|提醒|通知/)).toBeNull();
@@ -58,36 +61,49 @@ test('memory editor moves focus inside, closes on Escape, and returns focus to i
   expect(document.activeElement).toBe(opener);
 });
 
-test('sending adds a clearly transient message before the server has saved it', () => {
-  const onSend = vi.fn(),scrollTo=vi.fn();
-  vi.stubGlobal('requestAnimationFrame',(callback:FrameRequestCallback)=>{callback(0);return 1;});
-  Object.defineProperty(window,'scrollTo',{value:scrollTo,writable:true,configurable:true});
-  render(<MemoryRouter><App model={chatModel} actions={{ onSend }} /></MemoryRouter>);
-  fireEvent.change(screen.getByRole('textbox', { name: '消息' }), { target: { value: '晚饭后吃药' } });
-  fireEvent.click(screen.getByRole('button', { name: '发送' }));
-  expect(onSend).toHaveBeenCalledWith('晚饭后吃药',expect.any(String));
-  expect(screen.getByText('正在发送')).toBeDefined();
-  expect(screen.getByText('晚饭后吃药',{selector:'article > p:first-child'})).toBeDefined();
-  expect(scrollTo).toHaveBeenCalledWith({top:document.documentElement.scrollHeight,behavior:'auto'});
+test('an uploading photo can be sent immediately, a failed draft must be fixed first', () => {
+  const onSend = vi.fn(() => true);
+  const draft = (state:'uploading'|'failed') => <MemoryRouter>
+    <App model={{...chatModel, attachments:[{id:'photo',fileName:'早餐.jpg',state}]}} actions={{onSend}} />
+  </MemoryRouter>;
+  const view = render(draft('uploading'));
+  const button = screen.getByRole('button',{name:'发送'});
+  fireEvent.click(button);
+  expect(onSend).toHaveBeenCalledWith('');
+  view.rerender(draft('failed'));
+  expect(button.hasAttribute('disabled')).toBe(true);
+  expect(screen.getByRole('button',{name:'移除早餐.jpg'})).toBeDefined();
 });
 
-test('retrying an offline draft reuses its failed bubble instead of rendering a duplicate', () => {
-  const onSend=vi.fn(()=>new Promise<boolean>(()=>undefined));
-  const offline={...chatModel,session:{kind:'active' as const,memberName:'王阿姨',connection:'offline' as const}};
-  const view=render(<MemoryRouter><App model={offline} actions={{onSend}} /></MemoryRouter>);
-  fireEvent.change(screen.getByRole('textbox',{name:'消息'}),{target:{value:'虚构弱网消息'}});
+test('an offline draft stays editable until accepted once online', () => {
+  const onSend = vi.fn(()=>true);
+  const offline = {...chatModel,session:{kind:'active' as const,memberName:'王阿姨',connection:'offline' as const}};
+  const view = render(<MemoryRouter><App model={offline} actions={{onSend}} /></MemoryRouter>);
+  const input = screen.getByRole('textbox',{name:'消息'}) as HTMLTextAreaElement;
+  fireEvent.change(input,{target:{value:'虚构弱网消息'}});
   fireEvent.click(screen.getByRole('button',{name:'发送'}));
-  expect(screen.getAllByText('虚构弱网消息',{selector:'article > p:first-child'})).toHaveLength(1);
-  expect(screen.getByText('未发送')).toBeDefined();
-
+  expect(input.value).toBe('虚构弱网消息');
+  expect(screen.getByText(/尚未保存/)).toBeDefined();
+  expect(onSend).not.toHaveBeenCalled();
   view.rerender(<MemoryRouter><App model={chatModel} actions={{onSend}} /></MemoryRouter>);
   fireEvent.click(screen.getByRole('button',{name:'发送'}));
   expect(onSend).toHaveBeenCalledOnce();
-  expect(screen.getAllByText('虚构弱网消息',{selector:'article > p:first-child'})).toHaveLength(1);
-  expect(screen.getByText('正在发送')).toBeDefined();
+  expect(input.value).toBe('');
 });
 
-test('restores the draft when an apparently online send fails',async()=>{const onSend=vi.fn(async()=>{throw new Error('network lost');});render(<MemoryRouter><App model={chatModel} actions={{onSend}}/></MemoryRouter>);const input=screen.getByRole('textbox',{name:'消息'});fireEvent.change(input,{target:{value:'弱网草稿'}});fireEvent.click(screen.getByRole('button',{name:'发送'}));await waitFor(()=>expect((input as HTMLTextAreaElement).value).toBe('弱网草稿'));expect(screen.getByText('未发送')).toBeDefined();});
+test('rejected submissions preserve text and failed messages keep their own actions', () => {
+  const onRetryMessage=vi.fn(), onCancelMessage=vi.fn();
+  const model:PwaUiModel={...chatModel,messages:[{id:'failed',role:'user',text:'上一条',delivery:'send_failed'}]};
+  render(<MemoryRouter><App model={model} actions={{onSend:()=>false,onRetryMessage,onCancelMessage}}/></MemoryRouter>);
+  const input=screen.getByRole('textbox',{name:'消息'}) as HTMLTextAreaElement;
+  fireEvent.change(input,{target:{value:'弱网草稿'}});
+  fireEvent.click(screen.getByRole('button',{name:'发送'}));
+  fireEvent.click(screen.getByRole('button',{name:'重试'}));
+  expect(onRetryMessage).toHaveBeenCalledWith('failed');
+  fireEvent.click(screen.getByRole('button',{name:'放弃重试'}));
+  expect(onCancelMessage).toHaveBeenCalledWith('failed');
+  expect(input.value).toBe('弱网草稿');
+});
 
 test('signed-out people can submit password-manager populated native fields', () => {
   const onLogin=vi.fn();

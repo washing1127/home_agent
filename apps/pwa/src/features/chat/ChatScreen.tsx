@@ -6,13 +6,15 @@ import { MessageRow } from './MessageRow';
 export interface ChatScreenProps {
   readonly messages: readonly ChatMessage[];
   readonly attachments?: readonly AttachmentModel[] | undefined;
-  readonly actions?: Pick<PwaUiActions, 'onConfirm' | 'onRetryAttachment' | 'onRemoveAttachment' | 'onTtsAction'|'onEditMemory'|'onRetractMemory'> | undefined;
-  readonly memberName?: string;
-  readonly memberAvatarUrl?: string | undefined;
-  readonly assistantAvatarUrl?: string | undefined;
+  readonly processingFailures?: readonly AttachmentModel[] | undefined;
+  readonly actions?: PwaUiActions | undefined;
 }
-export function ChatScreen({ messages, attachments = [], actions, memberName='我', memberAvatarUrl, assistantAvatarUrl }: ChatScreenProps) {
+export function ChatScreen({ messages, attachments = [], processingFailures=[],actions }: ChatScreenProps) {
   const end=useRef<HTMLDivElement>(null),lastMessageId=useRef<string|undefined>(undefined);
+  const lastDraftId = attachments.at(-1)?.id;
+  useEffect(() => {
+    if (lastDraftId) end.current?.scrollIntoView?.({block:'end'});
+  }, [lastDraftId]);
   useEffect(()=>{
     const latest=messages.at(-1);
     if(latest&&latest.id!==lastMessageId.current){
@@ -22,7 +24,12 @@ export function ChatScreen({ messages, attachments = [], actions, memberName='�
     lastMessageId.current=latest?.id;
   },[messages]);
   return <section className="chat-screen" aria-label="聊天内容">
-    <div className="message-list" aria-live="off">{messages.map((message) => {const own=message.role==='user';const sender=own?{id:'self',displayName:memberName,avatarUrl:memberAvatarUrl,fallbackText:memberName.slice(0,1)||'我',kind:'member' as const}:{id:'assistant',displayName:'家庭助手',avatarUrl:assistantAvatarUrl,fallbackText:'家',kind:message.role==='system'?'system' as const:'assistant' as const};return <MessageRow key={message.id} message={message} sender={sender} isOwn={own} actions={actions}/>;})}</div>
+    <div className="message-list" aria-live="off">{messages.map(message=>
+      <MessageRow key={message.id} message={message} actions={actions}/>
+    )}</div>
+    {processingFailures.map(file=><div className="attachment" key={file.id}>
+      <span className="attachment-name">{file.fileName}</span><span>{file.error}</span>
+    </div>)}
     <AttachmentList attachments={attachments} actions={actions} />
     <div ref={end} className="chat-end" aria-hidden="true" />
   </section>;

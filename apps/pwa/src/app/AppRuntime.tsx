@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Static } from '@sinclair/typebox';
 import { MessageViewSchema, SafeError, type SessionView, type UiPreferencesView } from '@home-health/contracts';
+import { Outbox } from './Outbox';
 import { ApiClient } from '../api/http-client';
 import { createSseClient } from '../api/sse-client';
 import type { AttachmentModel, ChatMessage, ConnectionState } from '../features/chat/types';
@@ -32,10 +33,11 @@ export const messageModel = (message: Static<typeof MessageViewSchema>): ChatMes
  const extracted=message.attachments.find(attachment=>attachment.extractedText);
  const attachmentText=extracted?.extractedText
    ? `${extracted.mediaType.startsWith('audio/')?'语音转写':extracted.mediaType==='application/pdf'?'文档提取':'图片识别'}：${extracted.extractedText}${extracted.extractionTruncated?'（内容过长，已截断）':''}`
-   : '附件消息';
+   : '';
  return ({
   id: message.id,
   role,
+  files: message.attachments.map(item=>({id:item.id,serverId:item.id,fileName:item.fileName,state:'stored'})),
   text: message.content.kind === 'text' ? message.content.text : message.content.kind === 'system_event' ? '系统状态已更新' : attachmentText,
   delivery: 'saved',
   ...(message.assistantState ? { assistantState: message.assistantState as NonNullable<ChatMessage['assistantState']> } : {}),
@@ -75,13 +77,6 @@ export function startConnectivityPolling(
 
 export const connectionAfterNetworkChange=(online:boolean):ConnectionState=>online?'reconnecting':'offline';
 
-const withoutAttachmentError = (item: AttachmentModel): AttachmentModel => ({ id: item.id, fileName: item.fileName, state: item.state, ...(item.serverId ? { serverId: item.serverId } : {}), ...(item.file ? { file: item.file } : {}), ...(item.clientAttachmentKey ? { clientAttachmentKey: item.clientAttachmentKey } : {}) });
-
-export function reconcileAttachments(current:readonly AttachmentModel[],server:readonly AttachmentModel[],committedIds:ReadonlySet<string>):readonly AttachmentModel[]{
-  const authoritative=new Set([...committedIds,...server.flatMap(item=>item.serverId?[item.serverId]:[])]);
-  return[...current.filter(item=>item.file&&(!item.serverId||!authoritative.has(item.serverId))),...server];
-}
-
 export async function startTtsAudio(audio:HTMLAudioElement,onStatus:(status:NonNullable<ChatMessage['tts']>['status'])=>void):Promise<void>{
   audio.addEventListener('ended',()=>onStatus('ready'));
   audio.addEventListener('error',()=>onStatus('failed'));
@@ -94,7 +89,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   const [session, setSession] = useState<SessionView>();
   const [connection, setConnection] = useState<ConnectionState>(navigator.onLine ? 'online' : 'offline');
   const [messages, setMessages] = useState<readonly ChatMessage[]>([]);
-  const [attachments, setAttachments] = useState<readonly AttachmentModel[]>([]);
+  const [processingFailures, setProcessingFailures] = useState<readonly AttachmentModel[]>([]);
   const [sessionInvalid, setSessionInvalid] = useState(false);
   const [actionError, setActionError] = useState<string>();
   const [uiPreferences, setUiPreferences] = useState<UiPreferencesView>(defaultUiPreferences);
@@ -109,27 +104,88 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   const ttsKeys = useRef(new Map<string, string>());
   const setTts = useCallback((messageId: string, status: NonNullable<ChatMessage['tts']>['status']) => setMessages(current => current.map(message => message.id === messageId ? { ...message, tts: { status } } : message)), []);
 
+  const savedDuringLoad = useRef<ChatMessage[]>([]);
+  const resetSession=useCallback((invalid:boolean)=>{
+    sessionGeneration.current++;
+    loadGeneration.current++;
+    savedDuringLoad.current = [];
+    localStorage.removeItem('home-health:last-event-id');
+    pwaState.current=createPwaState();
+    for(const audio of audioByMessage.current.values())audio.pause();
+    audioByMessage.current.clear();
+    ttsKeys.current.clear();
+    setSession(undefined);
+    setSessionInvalid(invalid);
+    setMessages([]);
+    setProcessingFailures([]);
+    setMemoryEditor(undefined);
+    setUiPreferences(defaultUiPreferences());
+    setActionError(undefined);
+    setIdentityEpoch(current=>current+1);
+  },[]);
+
+  const outbox = useMemo(()=>new Outbox(
+    (file,key,signal)=>runtimeClient.uploadAttachment(file,key,signal),
+    (input,signal)=>runtimeClient.submitMessage(input,signal),
+    saved => {
+      savedDuringLoad.current.push(saved);
+      setMessages(current => current.some(item => item.id === saved.id) ? current : [...current, saved]);
+    },
+    () => resetSession(true),
+  ),[runtimeClient, resetSession]);
+  const {draft, pending}=useSyncExternalStore(outbox.subscribe,outbox.snapshot);
+  useEffect(()=>()=>outbox.clear(),[outbox]);
+  useEffect(()=>{
+    if(!pending.length && !draft.length)return;
+    const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=true;};
+    window.addEventListener('beforeunload',warn);
+    return ()=>window.removeEventListener('beforeunload',warn);
+  },[pending.length,draft.length]);
+
+  const clearSession = useCallback((invalid: boolean) => {
+    outbox.clear();
+    resetSession(invalid);
+  }, [outbox, resetSession]);
+
   const load = useCallback(async (active: SessionView) => {
     const generation = ++loadGeneration.current;
+    savedDuringLoad.current = [];
     runtimeClient.setCsrfToken(active.csrfToken);
     const [page, state, preferences] = await Promise.allSettled([runtimeClient.getMessages({ limit: 100 }), runtimeClient.getCurrentState(), runtimeClient.getUiPreferences()]);
     if (generation !== loadGeneration.current) return false;
+    if ([page, state, preferences].some(result => result.status === 'rejected'
+        && result.reason instanceof SafeError && result.reason.code === 'AUTH_SESSION_INVALID')) {
+      clearSession(true);
+      return false;
+    }
     if (state.status === 'fulfilled') pwaState.current.applySnapshot(state.value);
     if (preferences.status === 'fulfilled') setUiPreferences(preferences.value);
     if (page.status === 'fulfilled') {
       const confirmations = new Map(pwaState.current.view().confirmations.map(item => [item.id, item]));
-      setMessages(messageModels(page.value.items).map(mapped => {
-        const latest = mapped.confirmation ? confirmations.get(mapped.confirmation.id) : undefined;
-        return latest && mapped.confirmation ? { ...mapped, confirmation: { ...mapped.confirmation, status: confirmationStatus(latest.status) } } : mapped;
-      }));
+      const history = messageModels(page.value.items);
+      // A GET started before the send may not contain an already acknowledged message.
+      const incoming = [...history, ...savedDuringLoad.current.filter(saved => !history.some(item => item.id === saved.id))];
+      const reconciled = outbox.reconcile(new Set(page.value.items.flatMap(message=>message.attachments.map(file=>file.id))));
+      setMessages(current=>{
+        const previews=new Map([...reconciled, ...current.flatMap(message=>message.files??[])]
+          .flatMap(file=>file.serverId && file.file ? [[file.serverId,file.file] as const] : []));
+        return incoming.map(mapped=>{
+          const latest=mapped.confirmation ? confirmations.get(mapped.confirmation.id) : undefined;
+          const files=mapped.files?.map(item=>{
+            const file=previews.get(item.id);
+            return file ? {...item,file} : item;
+          })??[];
+          return {...mapped,files,...(latest && mapped.confirmation
+            ? {confirmation:{...mapped.confirmation,status:confirmationStatus(latest.status)}} : {})};
+        });
+      });
     }
-    if (state.status === 'fulfilled') {
-      const serverAttachments=state.value.attachments.map(item => ({ id: item.id, serverId: item.id, fileName: item.fileName, state: item.processingState === 'failed' ? 'failed' as const : 'stored' as const, ...(item.processingState==='failed'?{error:'原件已保存，处理失败'}:{}) }));
-      const committedIds=new Set(page.status==='fulfilled'?page.value.items.flatMap(message=>message.attachments.map(attachment=>attachment.id)):[]);
-      setAttachments(current=>reconcileAttachments(current,serverAttachments,committedIds));
-    }
+    // Snapshot attachments already belong to messages. Never put them in the composer.
+    if(state.status==='fulfilled')setProcessingFailures(state.value.attachments
+      .filter(item=>item.processingState==='failed')
+      .map(item=>({id:item.id,serverId:item.id,fileName:item.fileName,state:'failed',error:'原件已保存，处理失败'})));
     return state.status === 'fulfilled';
-  }, [runtimeClient]);
+  }, [runtimeClient,outbox,clearSession]);
 
   useEffect(() => {
     let disposed = false;
@@ -143,9 +199,9 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   useEffect(() => {
     if (!session) return;
     const storedCursor = localStorage.getItem('home-health:last-event-id') ?? undefined;
-    const sse = createSseClient({ ...(storedCursor ? { lastEventId: storedCursor } : {}), onCursor: value => localStorage.setItem('home-health:last-event-id', value), onEvent: event => { const result = pwaState.current.applyEvent(event); if (result.applied) void load(session); }, onResyncRequired: payload => { void load(session).then(ok => { if (ok) localStorage.setItem('home-health:last-event-id', payload.watermark); else setConnection('reconnecting'); }); }, onSessionRevoked: () => { setConnection('session_invalid'); setSessionInvalid(true); }, onProtocolError: () => setConnection('reconnecting'), onTransportError:()=>setConnection('reconnecting'),onOpen:()=>setConnection(navigator.onLine?'online':'offline') });
+    const sse = createSseClient({ ...(storedCursor ? { lastEventId: storedCursor } : {}), onCursor: value => localStorage.setItem('home-health:last-event-id', value), onEvent: event => { const result = pwaState.current.applyEvent(event); if (result.applied) void load(session); }, onResyncRequired: payload => { void load(session).then(ok => { if (ok) localStorage.setItem('home-health:last-event-id', payload.watermark); else setConnection('reconnecting'); }); }, onSessionRevoked: () => clearSession(true), onProtocolError: () => setConnection('reconnecting'), onTransportError:()=>setConnection('reconnecting'),onOpen:()=>setConnection(navigator.onLine?'online':'offline') });
     sse.start(); return () => sse.stop();
-  }, [load, session, sseGeneration]);
+  }, [load, session, sseGeneration, clearSession]);
 
   useEffect(() => {
     if (!session) return;
@@ -167,31 +223,22 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
     return startReconnectPolling(()=>load(session),10_000);
   },[load,session]);
 
-  const model: PwaUiModel = useMemo(() => ({ session: session ? { kind: 'active', memberName: session.memberName, connection } : sessionInvalid ? { kind: 'invalid' } : { kind: 'invite' }, messages, attachments, todos: [], uiPreferences, ...(memoryEditor?{memoryEditor}:{}), ...(actionError ? { actionError } : {}) }), [actionError, attachments, connection, memoryEditor, messages, session, sessionInvalid, uiPreferences]);
+  const model: PwaUiModel = useMemo(() => ({ session: session ? { kind: 'active', memberName: session.memberName, connection } : sessionInvalid ? { kind: 'invalid' } : { kind: 'invite' }, messages:[...messages,...pending], attachments:draft, processingFailures, todos: [], uiPreferences, ...(memoryEditor?{memoryEditor}:{}), ...(actionError ? { actionError } : {}) }), [actionError, draft, pending, processingFailures, connection, memoryEditor, messages, session, sessionInvalid, uiPreferences]);
   return <App key={identityEpoch} model={model} actions={{
     onLogin: async (username,password) => {const generation=++sessionGeneration.current;setActionError(undefined);setMemoryEditor(undefined);setUiPreferences(defaultUiPreferences());try{const active=await runtimeClient.login(username,password);if(generation!==sessionGeneration.current)return;runtimeClient.setCsrfToken(active.csrfToken);setSessionInvalid(false);setSession(active);setIdentityEpoch(current=>current+1);await load(active);}catch{if(generation===sessionGeneration.current)setActionError('用户名或密码错误。');}},
-    onLogout:async()=>{sessionGeneration.current+=1;loadGeneration.current+=1;localStorage.removeItem('home-health:last-event-id');pwaState.current=createPwaState();for(const audio of audioByMessage.current.values())audio.pause();audioByMessage.current.clear();ttsKeys.current.clear();setSession(undefined);setSessionInvalid(false);setMessages([]);setAttachments([]);setMemoryEditor(undefined);setUiPreferences(defaultUiPreferences());setActionError(undefined);setIdentityEpoch(current=>current+1);await runtimeClient.logout().catch(()=>undefined);},
-    onSend: async (text,clientMessageKey) => {
-      const attachmentIds = attachments.flatMap(item => item.state === 'stored' && item.serverId ? [item.serverId] : []);
-      const result = await runtimeClient.submitMessage({ schemaVersion: 1, clientMessageKey: clientMessageKey??crypto.randomUUID(), ...(text ? { text } : {}), ...(attachmentIds.length ? { attachmentIds } : {}) });
-      setAttachments([]);
-      setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, { id: result.message.id, role: 'user', text: result.message.originalText ?? '附件消息', delivery: 'saved' }]);
-      return true;
+    onLogout:async()=>{clearSession(false);await runtimeClient.logout().catch(()=>undefined);},
+    onSend:text=>{
+      if(text.length>16000){setActionError('消息太长，请分开发送。');return false;}
+      setActionError(undefined);
+      return outbox.send(text);
     },
-    onAddAttachment: file => {
-      if (!file) return;
-      const id = `local-${crypto.randomUUID()}`;
-      const clientAttachmentKey = crypto.randomUUID();
-      setAttachments(current => [...current, { id, fileName: file.name, file, clientAttachmentKey, state: 'uploading' }]);
-      void runtimeClient.uploadAttachment(file, clientAttachmentKey).then(result => setAttachments(current => current.map(item => item.id === id ? { ...item, serverId: result.attachmentId, state: 'stored' } : item))).catch(() => setAttachments(current => current.map(item => item.id === id ? { ...item, state: 'failed', error: '上传失败' } : item)));
+    onRetryMessage:id=>outbox.retry(id),
+    onCancelMessage:id=>outbox.cancel(id),
+    onAddAttachment:file=>{
+      if(file)setActionError(outbox.add(file)?undefined:'一条消息最多添加 10 个附件，请分开发送。');
     },
-    onRetryAttachment: id => {
-      const item = attachments.find(candidate => candidate.id === id);
-      if (!item?.file) return;
-      setAttachments(current => current.map(candidate => candidate.id === id ? { ...withoutAttachmentError(candidate), state: 'uploading' } : candidate));
-      void runtimeClient.uploadAttachment(item.file, item.clientAttachmentKey ?? crypto.randomUUID()).then(result => setAttachments(current => current.map(candidate => candidate.id === id ? { ...withoutAttachmentError(candidate), serverId: result.attachmentId, state: 'stored' } : candidate))).catch(() => setAttachments(current => current.map(candidate => candidate.id === id ? { ...candidate, state: 'failed', error: '上传失败' } : candidate)));
-    },
-    onRemoveAttachment: id => setAttachments(current => current.filter(item => item.id !== id)),
+    onRetryAttachment:id=>outbox.retryDraft(id),
+    onRemoveAttachment:id=>{outbox.remove(id);setActionError(undefined);},
     onFontScaleChange: value => { const generation=sessionGeneration.current;setActionError(undefined); void runtimeClient.updateUiPreferences({ schemaVersion: 1, fontScale: value, expectedVersion: uiPreferences.version }).then(result=>{if(generation===sessionGeneration.current)setUiPreferences(result);}).catch(() => {if(generation===sessionGeneration.current)setActionError('字体大小未能保存，请重试。');}); },
     onAvatarChange: (target,file) => { const generation=sessionGeneration.current;setActionError(undefined); void cropAvatarImageBlob(file).then(blob => commitAvatarUpload(uiPreferences, runtimeClient.uploadAvatar(target, blob, uiPreferences.version))).then(result=>{if(generation===sessionGeneration.current)setUiPreferences(result);}).catch(() => {if(generation===sessionGeneration.current)setActionError('头像上传失败，已保留原头像。');}); },
     onConfirm: (id, decision) => { setActionError(undefined); void runtimeClient.resolveConfirmation(id, crypto.randomUUID(), decision).then(() => session && load(session)).catch(() => setActionError('确认操作未完成，请重试。')); },
