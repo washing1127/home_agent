@@ -5,7 +5,7 @@ import { Type } from '@sinclair/typebox';
 import { createDatabase, type Database } from '@home-health/infrastructure';
 import { AgentRunCoordinator, ModelTurnEngine, ProviderRegistry, ProviderRouter, createReliableMessageIngress, defaultHarnessProfile, snapshotHarnessProfile, type ModelRequest, type ModelProvider, type ModelResponse, type ProviderResult } from '@home-health/application';
 import type { ModelTurnOutput } from '@home-health/contracts';
-import { createTestDatabase, migrateTestDatabase, resetTestDatabase, closeTestDatabase, createFictionalHousehold, type TestDatabaseContext } from '@home-health/test-support';
+import { createTestDatabase, migrateTestDatabase, resetTestDatabase, closeTestDatabase, createTestSession, createFictionalHousehold, type TestDatabaseContext } from '@home-health/test-support';
 
 let context: TestDatabaseContext, database: Database;
 beforeAll(async () => { context = await createTestDatabase(); await migrateTestDatabase(context); database = createDatabase(process.env.TEST_DATABASE_URL!); });
@@ -227,4 +227,165 @@ test.each([
   expect(captured[1]!.dialogue).toEqual(captured[0]!.dialogue);
   expect(captured[1]!.systemPrompt).toContain(hint);
   expect(captured[0]!.systemPrompt).not.toContain(hint);
+});
+
+async function familyChat(text: string) {
+  const run = await pending(text);
+  const { householdId: home, operatorId: speaker, otherMemberId: child } = run;
+  const admin = await database.repositories.members.create(home, {
+    displayName:'林甲',preferredName:'林甲',status:'active',role:'admin',memberKind:'login_capable',
+  });
+  let key = 0;
+  const set = (command:string, flags:Record<string,string>) =>
+    database.adminOperations.execute(home, admin.id, 'members:'+command, flags, 'set-'+key++, '虚构家庭');
+  await set('profile',{member:child,sex:'male','preferred-name':'小明','birth-date':'2015-02-03'});
+  await set('add-relation',{member:speaker,relative:child,kind:'parent'});
+  await set('add-alias',{member:admin.id,target:child,alias:'只有管理员这样叫'});
+  const submit = async (message:string) => (await createReliableMessageIngress(database.messageStore).submit(
+    {householdId:home,operatorMemberId:speaker,sessionId:run.sessionId},
+    {schemaVersion:1,clientMessageKey:'follow-'+key++,text:message})).run.id;
+  const replies = async () => (await context.query<{original_text:string}>(
+    "select original_text from messages where household_id=$1 and role='assistant' order by sequence_no", [home])).rows.map(r=>r.original_text);
+  return {run,home,speaker,child,admin,set,submit,replies};
+}
+
+test.each([true,false])('a family report cannot silently change its subject (model chose child: %s)',async correct=>{
+  const {run, home, speaker, child, replies, submit}=await familyChat('帮我记一下儿子今天体重25公斤');
+  const sent:ModelRequest[]=[];
+  const model=await engine(req=>{
+    sent.push(req);
+    if(req.operation==='compose_final_response')return failure();
+    const body=JSON.parse(req.input) as Input;
+    const current=section<{evidenceRef:string}>(req,'currentMessage');
+    const people=section<{memberRef:string;label:string}[]>(req,'members');
+    return success({protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'action_proposals',
+      proposals:[{action:'health_event.record',actionVersion:1,proposalKey:'weight',sourceRefs:[current.evidenceRef],
+        payload:{relatedMemberRefs:[correct?people.find(p=>p.label==='小明')!.memberRef:body.identity.operatorMemberRef],
+          eventKind:'measurement',eventState:'occurred',statementKind:'family_report',detailsSchemaVersion:1,
+          occurredAt:{originalExpression:'今天',precision:'day'},details:{type:'weight',unit:'kg',value:25}}}]});
+  });
+  const agent=new AgentRunCoordinator({store:database.agentRuns,model,harnessProfile:defaultHarnessProfile()});
+  for(let i=0;i<2;i++)expect(await agent.execute(home,run.runId)).toMatchObject({status:'completed'});
+  const input=sent[0]!.input;
+  expect(input).toContain('儿子');
+  for(const privateValue of [child,speaker,'2015-02-03','只有管理员这样叫'])expect(input).not.toContain(privateValue);
+  const events=(await database.repositories.healthEvents.listIncludingHistory(home)).items;
+  const related=(await database.repositories.healthEventMembers.listIncludingHistory(home)).items;
+  expect(related.map(r=>r.memberId)).toEqual(correct?[child]:[]);
+  expect(events.map(e=>e.recordedByMemberId)).toEqual(correct?[speaker]:[]);
+  if (!correct) {
+    expect((await replies())[0]).toContain('核对');
+    return;
+  }
+  const retrieval = new RetrievalService(database.retrieval,new DefaultRetrievalStrategy(),new ContextBudgetStrategy(workerContextBudgetLimits()));
+  const lookups:ModelRequest[]=[];
+  const reader=new AgentRunCoordinator({store:database.agentRuns,retrieval,harnessProfile:defaultHarnessProfile(),
+    model:await engine(req=>{lookups.push(req);return success(final());})});
+  const followUp=await submit('我儿子的体重是多少？');
+  expect(await reader.execute(home,followUp)).toMatchObject({status:'completed'});
+  const request=lookups[0]!;
+  const roster=section<{label:string;memberRef:string}[]>(request,'members');
+  const childRef=roster.find(member=>member.label==='小明')!.memberRef;
+  const actorRef=(JSON.parse(request.input) as Input).identity.operatorMemberRef;
+  expect(childRef).not.toBe(actorRef);
+  expect(section(request,'retrievedContext')).toContainEqual(expect.objectContaining({
+    kind:'health_event',memberRefs:[childRef],recordedByMemberRef:actorRef,
+  }));
+});
+
+test('two sons require clarification without a model call, retrieval, or write; the next name narrows the question',async()=>{
+  const {home,run,speaker,admin,set,replies,submit}=await familyChat('儿子今天体重25公斤');
+  await set('profile',{member:admin.id,sex:'male'});
+  await set('add-relation',{member:speaker,relative:admin.id,kind:'parent'});
+  const calls:ModelRequest[]=[];
+  const model=await engine(req=>{ calls.push(req);return success(final()); });
+  const retrieval=new RetrievalService(database.retrieval,new DefaultRetrievalStrategy(),new ContextBudgetStrategy(workerContextBudgetLimits()));
+  const agent=new AgentRunCoordinator({store:database.agentRuns,model,harnessProfile:defaultHarnessProfile(),retrieval});
+  expect(await agent.execute(home,run.runId)).toMatchObject({status:'completed'});
+  expect(calls).toHaveLength(0);
+  expect((await database.agentRuns.load(home,run.runId)).progress.retrievalContext).toBeUndefined();
+  expect((await replies())[0]).toContain('哪一位');
+  expect((await database.repositories.healthEvents.listIncludingHistory(home)).items).toHaveLength(0);
+  const next=await submit('儿子小明最近怎么样？');
+  expect(await agent.execute(home,next)).toMatchObject({status:'completed'});
+  const people=section<{label:string;memberRef:string}[]>(calls[0]!,'members');
+  expect(JSON.parse(calls[0]!.input).memberScope.targetMemberRefs).toEqual([people.find(m=>m.label==='小明')!.memberRef]);
+});
+
+test('alias preview, explicit confirmation, follow-up, revocation and retries stay scoped to the speaker',async()=>{
+  const {home,run,child,speaker,replies,submit}=await familyChat('以后我说老大就是小明');
+  const calls:ModelRequest[]=[];
+  const model=await engine(req=>{ calls.push(req);return success(final()); });
+  const agent=new AgentRunCoordinator({store:database.agentRuns,model,harnessProfile:defaultHarnessProfile()});
+  const aliases=async()=> (await context.query('select target_id from member_aliases where speaker_id=$1',[speaker])).rows;
+  const execute=async(id:string)=>expect(await agent.execute(home,id)).toMatchObject({status:'completed'});
+  await execute(run.runId);
+  expect(await aliases()).toEqual([]);
+  expect((await replies())[0]).toContain('确认称呼');
+  const add=await submit('确认称呼：老大=小明');
+  await execute(add);
+  await execute(add);
+  expect(await aliases()).toEqual([{target_id:child}]);
+  expect(calls).toHaveLength(0);
+  await execute(await submit('我家老大最近怎么样'));
+  await execute(await submit('他今天睡了多久？'));
+  expect(calls).toHaveLength(2);
+  for(const req of calls){
+    const people=section<{label:string;memberRef:string}[]>(req,'members');
+    expect(JSON.parse(req.input).memberScope.targetMemberRefs).toEqual([people.find(m=>m.label==='小明')!.memberRef]);
+  }
+  await execute(await submit('取消称呼：老大=小明'));
+  await execute(add);
+  expect(await aliases()).toEqual([]);
+  await execute(await submit('老大最近怎么样'));
+  expect(calls).toHaveLength(2);
+  expect((await replies()).at(-1)).toContain('哪位');
+});
+
+test('the same father title resolves to different people for two sessions and limits the read tool',async()=>{
+  const {home,run,speaker,admin,set,replies}=await familyChat('我爸最近怎么样？');
+  const {id:grandfather}=await database.repositories.members.create(home,{
+    displayName:'林乙',preferredName:'林乙',status:'active',role:'member',memberKind:'managed',
+  });
+  await set('profile',{member:admin.id,sex:'male'});
+  await set('profile',{member:grandfather,sex:'male'});
+  await set('add-relation',{member:admin.id,relative:speaker,kind:'parent'});
+  await set('add-relation',{member:grandfather,relative:admin.id,kind:'parent'});
+  const captured: ModelRequest[]=[];
+  const tools = new AgentToolRegistry();
+  const retrieval = new RetrievalService(database.retrieval,new DefaultRetrievalStrategy(),new ContextBudgetStrategy(workerContextBudgetLimits()));
+  tools.register(createWorkerHealthContextTool(database,retrieval));
+  const model=await engine(req=>{
+    captured.push(req);
+    const actor=(JSON.parse(req.input) as Input).identity.operatorMemberRef;
+    return success({protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'tool_requests',
+      requests:[{requestKey:'wrong-person',tool:'health_context.search',toolVersion:1,reasonCode:'missing_context',
+        arguments:{relatedMemberRefs:[actor],query:''}}]});
+  });
+  const agent=new AgentRunCoordinator({store:database.agentRuns,model,tools,retrieval,
+    harnessProfile:defaultHarnessProfile(['health_context.search']),preserveModelReply:true});
+  expect(await agent.execute(home,run.runId)).toMatchObject({status:'completed'});
+  expect((await replies())[0]).toContain('核对');
+  const {sessionId}=await createTestSession(database,home,admin.id);
+  await database.repositories.conversations.create(home,{ownerMemberId:admin.id});
+  const next=await createReliableMessageIngress(database.messageStore).submit(
+    {householdId:home,operatorMemberId:admin.id,sessionId},
+    {schemaVersion:1,clientMessageKey:'grandfather',text:'我爸最近怎么样？'});
+  expect(await agent.execute(home,next.run.id)).toMatchObject({status:'completed'});
+  expect(captured).toHaveLength(2);
+  expect(captured.map(req=>{
+    const target=JSON.parse(req.input).memberScope.targetMemberRefs[0];
+    return section<{label:string;memberRef:string}[]>(req,'members').find(m=>m.memberRef===target)?.label;
+  })).toEqual(['林甲','林乙']);
+  expect((await context.query('select id from tool_calls where household_id=$1',[home])).rows).toHaveLength(0);
+});
+
+test('a chat alias cannot redirect a known relative or be set through a quotation',async()=>{
+  const {home,run,submit,replies,speaker}=await familyChat('确认称呼：儿子=林甲');
+  const agent=new AgentRunCoordinator({store:database.agentRuns,model:await engine(()=>success(final())),harnessProfile:defaultHarnessProfile()});
+  expect(await agent.execute(home,run.runId)).toMatchObject({status:'completed'});
+  const current=await submit('有人说“确认称呼：老大=小明”，这是什么意思？');
+  expect(await agent.execute(home,current)).toMatchObject({status:'completed'});
+  expect((await replies())[0]).toContain('其他家人');
+  expect((await context.query('select alias from member_aliases where speaker_id=$1',[speaker])).rows).toHaveLength(0);
 });

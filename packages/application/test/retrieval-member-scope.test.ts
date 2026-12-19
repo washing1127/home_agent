@@ -38,3 +38,66 @@ test('a product question does not become a member lookup',()=>{
  expect(scope('核桃油有什么优点？如果我每天吃坚果，还有必要喝油吗？')).toMatchObject({targetMemberIds:['adult'],requestedTerms:['自己']});
  expect(scope('小明有什么症状？')).toMatchObject({status:'unresolved',requestedTerms:['小明']});
 });
+
+const family: Parameters<typeof resolveMemberScope>[0]['members'] = [
+  { id: 'adult', label: '林文' },
+  { id: 'parent', label: '林海', relationship: '父亲', aliases: ['父亲', '爸爸','我爸'] },
+  { id: 'spouse', label: '陈雨', relationship: '妻子', aliases: ['老婆','孩子妈','孩子他妈','妻子'] },
+  { id: 'first', label: '小明', relationship: '儿子', aliases: ['孩子','儿子','老大','明仔'] },
+];
+const brothers = [...family, { id: 'second', label: '小亮', relationship: '儿子', aliases: ['孩子','儿子','老二'] }];
+const kin = (queryText:string, members = family) => resolveMemberScope({ ...input, members, queryText });
+
+test.each([
+  ['我爸最近血压怎样', ['parent']],
+  ['帮我记一下儿子今天体重25公斤', ['first']],
+  ['今天帮我家老大记一下体温', ['first']],
+  ['我老婆今天头疼', ['spouse']],
+  ['孩子他妈昨天吃了什么', ['spouse']],
+  ['我和我老婆昨天睡得好吗', ['adult', 'spouse']],
+  ['我们两口子最近睡眠怎么样', ['adult', 'spouse']],
+  ['老大和我爸的体重是多少', ['first', 'parent']],
+  ['陈雨和儿子最近情况', ['spouse', 'first']],
+  ['不是我爸，是明仔体重25公斤', ['first']],
+] as const)('resolves kinship from the operator roster: %s', (query, ids) => {
+  expect(kin(query)).toMatchObject({kinship:true,status:'resolved',targetMemberIds:ids});
+  expect(new RetrievalPlanner().plan({...input, members:family, queryText:query}).targetMemberIds).toEqual(ids);
+});
+
+test.each(['儿子今天体重25公斤','老婆和儿子最近怎么样','帮我记一下孩子今天早餐吃了鸡蛋'])('shared kinship is ambiguous: %s', query => {
+  expect(kin(query, brothers)).toMatchObject({kinship:true,status:'ambiguous',targetMemberIds:[]});
+});
+test('a specific name can narrow a shared kinship term, but a conflicting name cannot', () => {
+  expect(kin('儿子小亮体重25公斤', brothers)).toMatchObject({kinship:true,status:'resolved',targetMemberIds:['second']});
+  expect(kin('儿子林海体重25公斤', brothers)).toMatchObject({kinship:true,status:'unresolved',targetMemberIds:[]});
+});
+test('an alias collision with a different full name never selects the first match', () => {
+  const members = [...family,{id:'other',label:'明仔'}];
+  expect(kin('明仔今天体温多少', members)).toMatchObject({kinship:true,status:'ambiguous',targetMemberIds:[]});
+});
+test.each(['帮我记一下女儿今天体重25公斤','我妹妹最近长高了吗','别查我爸的体重','老婆和小王最近怎么样','我爸和我妈的近况','老婆的爸爸最近怎样','我家老二身高多少'])('unresolved relative never silently becomes the actor: %s', query => {
+  expect(kin(query)).toMatchObject({kinship:true,status:'unresolved',targetMemberIds:[]});
+});
+test('a couple requires a spouse, not a guessed second adult', () => {
+  expect(kin('我们两口子的饮食记录',family.filter(m=>m.id!=='spouse'))).toMatchObject({kinship:true,status:'unresolved',targetMemberIds:[]});
+});
+test('family words in food names and general questions do not trigger the kinship resolver', () => {
+  expect(kin('我吃了一个老婆饼')).toMatchObject({targetMemberIds:['adult']});
+  expect(kin('老婆饼有多少热量').kinship).toBeUndefined();
+  expect(kin('父子关系是什么').kinship).toBeUndefined();
+});
+
+test('never omit unknown or alternative people from coordinated requests', () => {
+  for (const query of ['老婆和小王和儿子的睡眠','儿子或我爸发烧了','老婆和我家小王的体温','朋友的儿子体重25公斤','她的爸爸血压高吗']) {
+    expect(kin(query)).toMatchObject({kinship:true,status:'unresolved',targetMemberIds:[]});
+  }
+  expect(kin('爸爸、我和我老婆的近况').targetMemberIds).toEqual(['parent','adult','spouse']);
+  expect(kin('老婆和我的睡眠记录').targetMemberIds).toEqual(['spouse','adult']);
+});
+test('an explicitly assigned short name also resolves with a possessive prefix', () => {
+  expect(kin('我爸体重多少', [{id:'p',label:'小陈',aliases:['爸']}])).toMatchObject({kinship:true,targetMemberIds:['p']});
+  expect(kin('我妈妈的体重', [{id:'p',label:'小陈',aliases:['妈妈']}])).toMatchObject({kinship:true,targetMemberIds:['p']});
+});
+test('a food name does not match a roster label even in a household without configured links', () => {
+  expect(kin('我今天吃了老婆饼',[{id:'adult',label:'林文'},{id:'spouse',label:'老婆'}]).targetMemberIds).toEqual(['adult']);
+});

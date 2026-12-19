@@ -5,6 +5,8 @@ import { readFamilyActivity } from './family-activity-reader';
 import { selectFamilyUpdates } from '../../../application/src/agent/skills/family-updates';
 import {readDailyDietContext} from './daily-diet-context-reader';
 import {NutritionContextSchema,NutritionEstimatesSchema} from '../../../contracts/src/nutrition';
+import { readFamilyRoster } from './family-roster';
+import { changePersonalAlias } from './personal-alias-store';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import { createHash } from 'node:crypto';
 import { v7 } from 'uuid';
@@ -197,6 +199,13 @@ export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
         await change(tx, run, locked.row.status, status, reason); return status;
       });
     },
+    async changePersonalAlias(run) {
+      return db.transaction().execute(async tx => {
+        const locked = await lockRun(tx,run);
+        requireCurrent(locked,run);
+        return changePersonalAlias(tx,run,locked.conversation.owner_member_id,locked.row.trigger_message_id);
+      });
+    },
     async inputs(run) {
       return db.transaction().execute(async tx => {
         const locked = await lockRun(tx, run); requireCurrent(locked, run);
@@ -253,7 +262,7 @@ export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
         }
         const triggerAttachments=await tx.selectFrom('attachments').select('id').where('household_id','=',run.householdId).where('message_id','=',run.triggerMessageId).orderBy('id').execute();
         if(triggerAttachments.length){const ids=triggerAttachments.map(row=>row.id),active=await tx.selectFrom('task_records').select('id').where('household_id','=',run.householdId).where('target_type','=','attachment').where('target_id','in',ids).where('status','in',['pending_publish','publishing','queued','running','waiting_retry']).executeTakeFirst();if(active)throw new SafeError({code:'ATTACHMENT_PROCESSING_PENDING',category:'provider',retryable:true,userMessage:'附件仍在处理中，请稍后重试。'});const derivatives=await tx.selectFrom('attachment_derivatives as d').innerJoin('source_items as s','s.attachment_derivative_id','d.id').select(['d.id','d.text_content','s.id as source_id']).where('d.household_id','=',run.householdId).where('d.attachment_id','in',ids).where('d.status','=','completed').where('d.text_content','is not',null).orderBy('d.attachment_id').orderBy('d.part_no').execute();for(const derivative of derivatives)messages.push({id:derivative.id,sourceId:derivative.source_id,text:derivative.text_content!,role:'user' as const,parentMessageId:run.triggerMessageId,createdAt:orderedRows.find(message=>message.id===run.triggerMessageId)!.created_at.toISOString()});}
-        const members = await tx.selectFrom('members').select(['id', 'preferred_name as label']).where('household_id', '=', run.householdId).where('status', '=', 'active').orderBy('id').execute();
+        const members = await readFamilyRoster(tx,run.householdId,run.actor.operatorMemberId);
         const pending = await tx.selectFrom('confirmation_requests').selectAll().where('household_id', '=', run.householdId).where('conversation_id', '=', run.conversationId).where('operator_member_id', '=', run.actor.operatorMemberId).where('status', '=', 'pending').orderBy('id').limit(32).execute();
         const confirmations = pending.filter(row => !row.expires_at || row.expires_at > new Date()).map(row => {
           const snapshot = row.display_snapshot_json as { proposal?: unknown }; const proposal = parseOrThrow(ActionProposalSchema, snapshot.proposal);
@@ -262,10 +271,9 @@ export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
         const previous = await tx.selectFrom('agent_runs').select('progress_summary_json').where('household_id', '=', run.householdId).where('conversation_id', '=', run.conversationId).where('processing_version', '<', run.processingVersion).where('status', '=', 'superseded').orderBy('processing_version', 'desc').limit(10).execute();
         const previousRunReceipts = previous.flatMap(row => progressOf(row.progress_summary_json).receipts).slice(0, 128);
         const previousRunBindings = Object.assign({}, ...previous.map(row => progressOf(row.progress_summary_json).objectBindings ?? {})) as Record<string, string>;
-        const currentText=[...messages].reverse().find(message=>message.role==='user')?.text??'';
         const currentMessage=messages.find(message=>message.id===run.triggerMessageId);
-        const priorTexts=messages.filter(message=>message.role==='user'&&message.id!==run.triggerMessageId).map(message=>message.text);
-        const selected=run.progress.harness?.profile.skills?.familyUpdates?.enabled===false?undefined:selectFamilyUpdates(currentText,priorTexts,members.map(member=>member.label));
+        const priorTexts=messages.filter(message=>message.role==='user'&&!message.parentMessageId&&message.id!==run.triggerMessageId).map(message=>message.text);
+        const selected=run.progress.harness?.profile.skills?.familyUpdates?.enabled===false?undefined:selectFamilyUpdates(currentMessage?.text??'',priorTexts,members.flatMap(m=>[m.label,...(m.aliases??[])]));
         const familyActivity=selected&&currentMessage?.createdAt?await readFamilyActivity(tx,run.householdId,members.map(member=>member.id),currentMessage.createdAt,run.actor.timezone):undefined;
         return { ...(historyIncomplete?{historyIncomplete}:{}), ...(summaryEnabled?{historyIncomplete,...(previousConversationSummary?{previousConversationSummary}:{})}:{}), ...(familyActivity?{familyActivity}:{}), timezone: run.actor.timezone, messages, members, confirmations, previousRunReceipts, previousRunBindings };
       });

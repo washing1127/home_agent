@@ -1,13 +1,107 @@
 import type { RetrievalIntent } from './types';
-type PlanningInput={householdId:string;actorMemberId:string;queryText:string;members:readonly {id:string;label:string}[];now:Date};
-export type MemberScope = { status:'resolved'|'ambiguous'|'unresolved'; targetMemberIds:string[]; requestedTerms:string[] };
+import { FAMILY_TERMS } from '../agent/family-relationships';
+type RosterMember = { id: string; label: string; aliases?: readonly string[]; relationship?: string };
+type PlanningInput={householdId:string;actorMemberId:string;queryText:string;members:readonly RosterMember[];now:Date};
+export type MemberScope = { status:'resolved'|'ambiguous'|'unresolved'; targetMemberIds:string[]; requestedTerms:string[]; kinship?:true };
+
+// Recognize these forms even before a household has assigned a matching name. They
+// cannot establish a relationship on their own (a spouse need not be a parent).
+const titles = new Set([...FAMILY_TERMS, '孩子妈','孩子他妈','孩子她妈','孩子爸','孩子他爸','孩子她爸',
+  '老大','老二','老三','老四','大儿子','小儿子','大女儿','小女儿','父母','爸妈','岳父','岳母','公公','婆婆']);
+const couple = ['两口子','夫妻俩','夫妇俩'];
+const negated = /不要(?:查|看|问)|别(?:查|看|问)|不是|不包括|除了|除.+(?:以外|之外)/u;
+
+/** Only the logged-in speaker's roster is supplied. Treat names as literal data. */
+function resolveKinship(text: string, members: readonly RosterMember[], actor: string): MemberScope | undefined {
+  const query = text.replace(/我([爸妈哥弟姐妹])\1/gu, '$1$1');
+  const terms = new Set(titles);
+  const candidates = new Map<string, Set<string>>();
+  for (const member of members) {
+    const aliases = [...(member.aliases ?? [])];
+    if (member.relationship) aliases.push(member.relationship);
+    for (const alias of aliases) terms.add(alias);
+    for (const name of [...aliases, member.label]) {
+      if (!name) continue;
+      const ids = candidates.get(name) ?? new Set<string>();
+      candidates.set(name, ids.add(member.id));
+      if (/^[爸妈哥弟姐妹]$/u.test(name)) {
+        const key = '我'+name;
+        const matching = candidates.get(key) ?? new Set<string>();
+        candidates.set(key, matching.add(member.id));
+      }
+    }
+  }
+  const names = [...new Set([...terms, ...candidates.keys(), ...couple])]
+    .filter(name => query.includes(name)).sort((a,b) => b.length-a.length);
+  if (!names.some(name => terms.has(name) || couple.includes(name))) return undefined;
+  type Mention = { start: number; end: number; name: string; ids: string[] };
+  const mentions: Mention[] = [];
+  // Longest at each position: “孩子他妈” must not match “孩子”.
+  for (let i=0; i<query.length;) {
+    const name = names.find(n => query.startsWith(n,i));
+    if (!name) { i++; continue; }
+    const ids = couple.includes(name)
+      ? members.filter(m => ['妻子','丈夫','配偶'].includes(m.relationship ?? '')).map(m => m.id)
+      : [...(candidates.get(name) ?? [])];
+    mentions.push({start:i, end:i+name.length, name, ids});
+    i += name.length;
+  }
+  if (!mentions.some(m => terms.has(m.name) || couple.includes(m.name))) return undefined;
+  const requestedTerms = [...new Set(mentions.map(m => m.name))];
+  const fail = (status:'ambiguous'|'unresolved'='unresolved'):MemberScope =>
+    ({kinship:true,status,targetMemberIds:[],requestedTerms});
+  if (negated.test(query)) return fail();
+
+  const targets = new Set<string>();
+  for (let i=0; i<mentions.length; i++) {
+    const current = mentions[i]!;
+    const prev = mentions[i-1];
+    const next = mentions[i+1];
+    const before = query.slice(prev?.end ?? 0, current.start).trim().replace(/我(?:们)?(?:家)?的?$/u,'');
+    const after = query.slice(current.end,next?.start).trim();
+    // A third person's relative cannot be resolved from the operator's titles.
+    if (/(?:他|她|你|朋友|同事|别人|邻居)(?:们)?(?:家)?(?:的)?$/u.test(before)) return fail();
+    // An adjacent name narrows a title (“儿子小明”). Never merge two
+    // contradictory names or interpret “老婆的爸爸” from the speaker's view.
+    if (prev && !before) {
+      current.ids = current.ids.filter(id => prev.ids.includes(id));
+    }
+    if (next && !after) continue;
+    if (next && /^(?:的|或(?:者)?|还是)$/u.test(after)) return fail();
+    if (!current.ids.length) return fail();
+    if (current.ids.length > 1) return fail('ambiguous');
+    if (!prev && /(?:和|与|及|、|还有|跟)$/u.test(before)) {
+      if (!/(?:我(?:自己)?|本人|自己)(?:和|与|及|、|还有|跟)$/u.test(before)) return fail();
+      targets.add(actor);
+    }
+    if (couple.includes(current.name)) targets.add(actor);
+    targets.add(current.ids[0]!);
+    // In “我和我老婆” the second 我 belongs to the following title.
+    if (/^(?:以及|和|与|及|、|还有|跟)/u.test(after)) {
+      const parts = after.split(/以及|和|与|及|、|还有|跟/u).slice(1).map(p => p.trim());
+      const last = parts.pop()!;
+      if (parts.some(p => !/^(?:我(?:自己)?|本人|自己)$/u.test(p))) return fail();
+      if (parts.length) targets.add(actor);
+      if (next) {
+        if (!/^(?:我(?:们)?(?:家)?的?)?$/u.test(last)) return fail();
+      } else {
+        if (!/^(?:我(?:自己)?(?!家|们)|本人|自己)/u.test(last)) return fail();
+        targets.add(actor);
+      }
+    }
+  }
+  return {kinship:true,status:'resolved',targetMemberIds:[...targets],requestedTerms};
+}
+
 /** Resolve only against the supplied household roster; uncertainty never means "my records". */
 export function resolveMemberScope(input:Pick<PlanningInput,'actorMemberId'|'queryText'|'members'>):MemberScope {
  const result=(status:MemberScope['status'],targetMemberIds:string[],requestedTerms:string[]):MemberScope=>({status,targetMemberIds:[...new Set(targetMemberIds)],requestedTerms});
- let query=input.queryText.trim().replace(/^不是[^，,。]+[，,]\s*是/u,'');
+ let query=input.queryText.trim().replace(/^不是[^，,。]+[，,]\s*是/u,'').replace(/老婆饼|老公饼/gu,'饼');
+ const kinship=resolveKinship(query,input.members,input.actorMemberId);
+ if(kinship)return kinship;
  const excludeSelf=/除了我(?:自己)?|除我(?:自己)?(?:以外|之外)?/u.test(query);
  if(excludeSelf)query=query.replace(/除了我(?:自己)?(?:以外|之外)?|除我(?:自己)?(?:以外|之外)?/gu,'').replace(/^[，,\s]+/u,'');
- if(/不要(?:查|看|问)|别(?:查|看|问)|不是|不包括|除了|除.+(?:以外|之外)/u.test(query))return result('unresolved',[],[input.queryText]);
+ if(negated.test(query))return result('unresolved',[],[input.queryText]);
  const others=/其他(?:家庭)?成员|其余(?:家庭)?成员|其他家人|其他人/u.test(query);
  const everyone=/全家|所有(?:家庭)?成员|全体(?:家庭)?成员|全家人|家里人|大家/u.test(query);
  const coordinatedSelf=/(?:我|自己|本人)(?:和|与|及|、)(?:其他|其余)|(?:其他(?:家庭)?成员|其余(?:家庭)?成员|其他家人|其他人)(?:和|与|及|、)(?:我|自己|本人)/u.test(query);

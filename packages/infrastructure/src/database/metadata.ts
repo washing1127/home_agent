@@ -12,7 +12,21 @@ export const tableMetadata = {
     "status": {"type": "text", "nullable": false, "default": false, "values": ["active", "suspended"]},
     "created_at": {"type": "timestamptz", "nullable": false, "default": true},
   },
+  "member_relationships": {
+    "household_id": {"type": "uuid", "nullable": false, "default": false},
+    "subject_id": {"type": "uuid", "nullable": false, "default": false},
+    "relative_id": {"type": "uuid", "nullable": false, "default": false},
+    "kind": {"type": "text", "nullable": false, "default": false, "values": ["parent", "spouse"]},
+  },
+  "member_aliases": {
+    "household_id": {"type": "uuid", "nullable": false, "default": false},
+    "speaker_id": {"type": "uuid", "nullable": false, "default": false},
+    "target_id": {"type": "uuid", "nullable": false, "default": false},
+    "alias": {"type": "text", "nullable": false, "default": false},
+  },
   "members": {
+    "sex": {"type": "text", "nullable": true, "default": false, "values": ["male", "female"]},
+    "birth_date": {"type": "text", "nullable": true, "default": false},
     "id": {"type": "uuid", "nullable": false, "default": false},
     "household_id": {"type": "uuid", "nullable": false, "default": false},
     "member_kind": {"type": "text", "nullable": false, "default": false, "values": ["login_capable", "managed"]},

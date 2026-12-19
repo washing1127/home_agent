@@ -1,3 +1,5 @@
+import { personalAlias, aliasReply } from './personal-alias';
+import { familyScopeConflict, needsFamilyClarification } from './family-scope';
 import {mealConflict} from './turn-facts';
 import {withinReportedMass} from '../nutrition/reported-mass';
 import { recordingReview } from './recording-review';
@@ -148,7 +150,8 @@ export class AgentRunCoordinator {
       }
       let request = await new ContextAssembler(store, registry, this.dependencies.retrieval, this.dependencies.now).assemble(run);
       if(profile) request.availableTools=allowedToolsForPhase(profile,'decision',request.availableTools);
-      request=await prepareConversationContext(run,request,store,this.dependencies.conversationSummarizer);
+      const alias = personalAlias(request.messages.find(m => m.evidenceRef === request.currentMessageRef)?.text ?? '');
+      if (!alias && !needsFamilyClarification(request)) request=await prepareConversationContext(run,request,store,this.dependencies.conversationSummarizer);
       if (run.progress.recordingReview) request.recordingReview = run.progress.recordingReview;
       if(run.progress.dietRepairReason)request.dietRetryReason=run.progress.dietRepairReason;
       const actions = new ActionExecutor(store), tools = new ToolExecutor(registry, undefined, store);
@@ -243,6 +246,26 @@ export class AgentRunCoordinator {
         await store.publishValidatedReply(run, output); replyPublished = true;
         await assertCurrent(); await store.saveResponse(run, output, progress, status); return { status };
       };
+      const directReply = async (text: string) => {
+        if (run.status !== 'composing_response') await transition('composing_response');
+        return complete({ protocol: MODEL_TURN_PROTOCOL, schemaVersion: 1, kind: 'final_response',
+          message: { text, evidenceRefs: [], receiptRefs: [] } });
+      };
+      if (alias && !run.receipts.length) {
+        if (alias.mode === 'help' || request.attachmentMessageRefs?.length) {
+          return await directReply('请单独发文字，比如“确认称呼：老大=小明”或“取消称呼：老大=小明”。');
+        }
+        if (alias.mode === 'preview') {
+          return await directReply('你希望用“' + alias.alias + '”称呼' + alias.name + '吗？要保存，请回复“确认称呼：' + alias.alias + '=' + alias.name + '”。');
+        }
+        if (!store.changePersonalAlias) throw protocolError('PERSONAL_ALIAS_UNAVAILABLE');
+        return await directReply(aliasReply[await store.changePersonalAlias(run)]);
+      }
+      if (needsFamilyClarification(request) && !run.receipts.length) {
+        return await directReply(request.memberScope?.status === 'ambiguous'
+          ? '这个称呼对应好几位家人。你指的是哪一位？请告诉我名字。'
+          : '我还没法确定你说的是哪位家人。可以告诉我名字吗？');
+      }
       let formatRetry = formatRetryFor(progress.attemptErrors?.at(-1)?.code);
       let retriedComposition = false;
       for (let turn = (profile ? run.progress.harnessModelTurns ?? 0 : 0) + 1; turn <= maxTurns; turn++) {
@@ -279,6 +302,10 @@ export class AgentRunCoordinator {
           await assertCurrent(); if (!audited) await auditRawOutput(raw);
           output = parseModelTurnOutput(raw, references(run));
           if (composing && output.kind !== 'final_response') throw protocolError('FINAL_RESPONSE_REQUIRED');
+          if (!composing && familyScopeConflict(request, output)) {
+            if (output.kind === 'action_proposals') await store.rejectActions?.(run, 'FAMILY_SUBJECT_MISMATCH');
+            return await directReply('我没能核对上这位家人的身份。请用名字说一下你指的是谁。');
+          }
           if (profile && !composing) {
             const conflict = output.kind==='action_proposals' ? mealConflict(request,output.proposals) : undefined;
             if (conflict && (request.recordingReview || turn + 1 >= maxTurns)) {

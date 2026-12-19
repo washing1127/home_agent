@@ -21,6 +21,8 @@ export interface MembersTable {
   role: 'admin' | 'member';
   display_name: string;
   preferred_name: string;
+  sex: 'male' | 'female' | null;
+  birth_date: string | null;
   status: 'active' | 'inactive';
   updated_at: Generated<Date>;
   created_at: Generated<Date>;
@@ -980,6 +982,8 @@ export interface SummarySourcesTable {
 export interface DatabaseSchema {
   households: HouseholdsTable;
   members: MembersTable;
+  member_relationships: { household_id: string; subject_id: string; relative_id: string; kind: 'parent' | 'spouse' };
+  member_aliases: { household_id: string; speaker_id: string; target_id: string; alias: string };
   avatar_assets: AvatarAssetsTable;
   member_avatar_settings: MemberAvatarSettingsTable;
   member_ui_preferences: MemberUiPreferencesTable;

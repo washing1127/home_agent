@@ -19,7 +19,7 @@ export type FinalResponse = Extract<ModelTurnOutput, { kind: 'final_response' }>
 export type TaskLease = { taskRecordId: string; workerId: string; version: number };
 export type RunIdentity = { lease?: TaskLease; actionExecutionId?: string; householdId: string; runId: string; conversationId: string; processingVersion: string };
 export type RunSnapshot = RunIdentity & { replyPublished?: boolean; status: RunStatus; actor: ActorContext; triggerMessageId: string; progress: RunProgress };
-export type ReferenceEntry = { id: string; label: string };
+export type ReferenceEntry = { id: string; label: string; relationship?: string; aliases?: string[] };
 export type InputSnapshot = {
   previousConversationSummary?: ConversationSummary;
   historyIncomplete?: boolean;
@@ -50,6 +50,7 @@ export type TrustedRunContext = RunSnapshot & {
 };
 export type DietNutritionArchive = {providerEstimates:NutritionEstimate[];modelEstimates:NutritionEstimate[]};
 export interface AgentRunStore {
+  changePersonalAlias?(run: RunIdentity): Promise<import('./personal-alias').AliasResult>;
   loadDietNutrition?(run:TrustedRunContext,context:DailyDietContext):Promise<DietNutritionArchive>;
   saveDietNutrition?(run:TrustedRunContext,context:DailyDietContext,values:DietNutritionArchive):Promise<DietNutritionArchive>;
   dailyDietContext?(run:TrustedRunContext,currentEventIds:readonly string[]):Promise<DailyDietContext>;
@@ -82,11 +83,11 @@ export type ModelTurnRequest = {
   currentMessageRef?: string;
   attachmentMessageRefs?: string[];
   identity?: { operatorMemberRef: string };
-  memberScope?: { status: 'resolved' | 'ambiguous' | 'unresolved'; targetMemberRefs: string[]; requestedTerms: string[] };
+  memberScope?: { kinship?: true; status: 'resolved' | 'ambiguous' | 'unresolved'; targetMemberRefs: string[]; requestedTerms: string[] };
   protocol: 'home-health-agent/model-turn/v1';
   purpose: 'decide_next_step' | 'compose_final_response';
   messages: { parentMessageRef?: string; createdAt?: string; role: 'user' | 'assistant'; text: string; evidenceRef: string; trust: 'untrusted_data' }[];
-  members: { memberRef: string; label: string }[];
+  members: (Omit<ReferenceEntry, 'id'> & { memberRef: string })[];
   pendingConfirmations: { confirmationRef: string; action: ActionType; status: 'not_effective'; payload: JsonValue }[];
   availableTools: { name: string; version: number; inputSchema: JsonValue }[];
   availableActions: { name: ActionType; version: 1; payloadSchema: JsonValue }[];

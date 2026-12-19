@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { sql, type Kysely } from 'kysely';
 import type { DatabaseSchema, JsonValue } from './schema';
-import { v7 } from 'uuid';
+import { v7, validate as isUuid } from 'uuid';
+import { changeFamily, familyMutations, lockFamily, profilePatch, readFamily } from './family-admin';
 
 type Flags = Readonly<Record<string, string>>;
 type PersistedCliResult = Readonly<{ exitCode: 0 | 2 | 3 | 4 | 5 | 6; value?: Readonly<Record<string, unknown>>; errorCode?: string; replayed?: boolean }>;
@@ -13,6 +14,7 @@ export function createAdminOperationsStore(database: Kysely<DatabaseSchema>) {
     async auditExternalSuccess(householdId:string,operatorMemberId:string,command:string,targetId:string,reason:string,operationKey:string,osAccount:string){await database.insertInto('audit_events').values({id:v7(),household_id:householdId,operator_member_id:operatorMemberId,system_subject:null,operation_type:`admin.${command}.succeeded`,target_type:command.split(':')[0]??'admin',target_id:v7(),reason,source_item_id:null,run_id:null,before_version_id:null,after_version_id:null,metadata_json:{operationKey,osAccount,externalTargetId:targetId} as JsonValue}).execute();},
     async verifyAdmin(householdId:string,memberId:string){const row=await database.selectFrom('members').select(['id','household_id as householdId']).where('household_id','=',householdId).where('id','=',memberId).where('role','=','admin').where('status','=','active').executeTakeFirst();return row?{...row,role:'admin' as const,status:'active' as const}:undefined;},
     async read(householdId: string, command: string, flags: Flags): Promise<Record<string, unknown>> {
+      if (command === 'members:family') return readFamily(database, householdId);
       if (command === 'members:list') return { schemaVersion: 1, items: await database.selectFrom('members').select(['id','preferred_name as preferredName','member_kind as memberKind','role','status']).where('household_id','=',householdId).orderBy('created_at').execute() };
       if (command === 'members:show') return { schemaVersion: 1, member: await database.selectFrom('members').select(['id','preferred_name as preferredName','member_kind as memberKind','role','status']).where('household_id','=',householdId).where('id','=',flags.member!).executeTakeFirst() ?? null };
       if (command === 'devices:list') return { schemaVersion: 1, items: await database.selectFrom('devices').select(['id','member_id as memberId','display_name as displayName','status','last_seen_at as lastSeenAt']).where('household_id','=',householdId).where('member_id','=',flags.member!).execute() };
@@ -39,11 +41,33 @@ export function createAdminOperationsStore(database: Kysely<DatabaseSchema>) {
     },
     async execute(householdId: string, operatorMemberId: string, command: string, flags: Flags, operationKey: string, reason: string): Promise<Record<string, unknown>> {
       return database.transaction().execute(async tx => {
+        const familyChange = familyMutations.has(command);
+        if (familyChange) await lockFamily(tx, householdId, operatorMemberId);
         const requestHash = createHash('sha256').update(JSON.stringify([command,Object.entries(flags).sort()])).digest('hex');
         const existing = await tx.selectFrom('idempotency_records').selectAll().where('household_id','=',householdId).where('scope','=','admin-cli').where('idempotency_key','=',operationKey).forUpdate().executeTakeFirst();
         if (existing) { if (existing.request_fingerprint !== requestHash) throw new Error('OPERATION_KEY_CONFLICT'); return (existing.response_summary_json ?? {}) as Record<string, unknown>; }
         const targetId = targetFor(command, flags); let beforeVersionId:string|null=null,afterVersionId:string|null=null;let result: Record<string, unknown> = { schemaVersion: 1, status: 'succeeded', targetId };
-        if (command === 'members:create') { const kind=flags.kind as 'managed'|'login_capable';if(kind==='managed'&&(flags.username||flags['password-hash']))throw new Error('MANAGED_CREDENTIAL_FORBIDDEN');if(kind==='login_capable'&&(!flags.username||!flags['password-hash']))throw new Error('CREDENTIAL_REQUIRED');const id=v7(); await tx.insertInto('members').values({ id, household_id:householdId, member_kind:kind, role:'member', display_name:flags.name!, preferred_name:flags.name!, status:'active' }).execute();if(kind==='login_capable')await tx.insertInto('member_credentials').values({id:v7(),household_id:householdId,member_id:id,member_kind:'login_capable',normalized_username:flags.username!,password_hash:flags['password-hash']!,status:'active',failed_attempts:0,locked_until:null,auth_epoch:'0',password_updated_at:new Date(),updated_at:new Date()}).execute(); result={...result,targetId:id}; }
+        if (familyChange) {
+          const metadata = await changeFamily(tx, householdId, command, flags);
+          result = { ...result, ...metadata };
+        }
+        else if (command === 'members:create') {
+          const kind = flags.kind;
+          if (kind !== 'managed' && kind !== 'login_capable') throw new Error('MEMBER_KIND_CONFLICT');
+          if (kind === 'managed' && (flags.username || flags['password-hash'])) throw new Error('MANAGED_CREDENTIAL_FORBIDDEN');
+          if (kind === 'login_capable' && (!flags.username || !flags['password-hash'])) throw new Error('CREDENTIAL_REQUIRED');
+          const id = v7();
+          await tx.insertInto('members').values({
+            id, household_id: householdId, member_kind: kind, role: 'member', display_name: flags.name!,
+            preferred_name: flags.name!, status: 'active', ...profilePatch(flags, flags.name!, true),
+          }).execute();
+          if (kind === 'login_capable') await tx.insertInto('member_credentials').values({
+            id: v7(),household_id: householdId,member_id: id,member_kind: kind,normalized_username: flags.username!,
+            password_hash: flags['password-hash']!,status: 'active',failed_attempts: 0,locked_until: null,
+            auth_epoch: '0',password_updated_at: new Date(),updated_at: new Date(),
+          }).execute();
+          result = { ...result, targetId: id };
+        }
         else if(command==='members:reset-password'){const member=await tx.selectFrom('members').select(['id','member_kind']).where('household_id','=',householdId).where('id','=',targetId).forUpdate().executeTakeFirst();if(!member||member.member_kind!=='login_capable')throw new Error('TARGET_STATE_CONFLICT');await tx.insertInto('member_credentials').values({id:v7(),household_id:householdId,member_id:targetId,member_kind:'login_capable',normalized_username:flags.username!,password_hash:flags['password-hash']!,status:'active',failed_attempts:0,locked_until:null,auth_epoch:'1',password_updated_at:new Date(),updated_at:new Date()}).onConflict(oc=>oc.column('member_id').doUpdateSet({normalized_username:flags.username!,password_hash:flags['password-hash']!,status:'active',failed_attempts:0,locked_until:null,auth_epoch:sql`member_credentials.auth_epoch+1`,password_updated_at:new Date(),updated_at:new Date()})).execute();await tx.updateTable('device_sessions').set({revoked_at:new Date(),revoked_by_member_id:operatorMemberId}).where('member_id','=',targetId).where('revoked_at','is',null).execute();}
         else if(command==='members:enable-login'){const changed=await tx.updateTable('members').set({member_kind:'login_capable'}).where('household_id','=',householdId).where('id','=',targetId).where('member_kind','=','managed').executeTakeFirst();if(Number(changed.numUpdatedRows)!==1)throw new Error('TARGET_STATE_CONFLICT');await tx.insertInto('member_credentials').values({id:v7(),household_id:householdId,member_id:targetId,member_kind:'login_capable',normalized_username:flags.username!,password_hash:flags['password-hash']!,status:'active',failed_attempts:0,locked_until:null,auth_epoch:'0',password_updated_at:new Date(),updated_at:new Date()}).execute();}
         else if(command==='members:deactivate'){await tx.updateTable('members').set({status:'inactive'}).where('household_id','=',householdId).where('id','=',targetId).execute();await tx.updateTable('device_sessions').set({revoked_at:new Date(),revoked_by_member_id:operatorMemberId}).where('household_id','=',householdId).where('member_id','=',targetId).where('revoked_at','is',null).execute();}
@@ -56,13 +80,22 @@ export function createAdminOperationsStore(database: Kysely<DatabaseSchema>) {
         else if (command === 'tasks:retry') {const changed=await tx.updateTable('task_records').set({status:'pending_publish',scheduled_at:new Date(),error_category:null}).where('household_id','=',householdId).where('id','=',targetId).where('status','=','failed_terminal').executeTakeFirst();if(Number(changed.numUpdatedRows)!==1)throw new Error('TARGET_STATE_CONFLICT');}
         else if (command === 'tasks:cancel') {const changed=await tx.updateTable('task_records').set({status:'cancelled',finished_at:new Date()}).where('household_id','=',householdId).where('id','=',targetId).where('status','in',['pending_publish','queued','waiting_retry']).executeTakeFirst();if(Number(changed.numUpdatedRows)!==1)throw new Error('TARGET_STATE_CONFLICT');}
         else throw new Error('UNSUPPORTED_ADMIN_MUTATION');
-        const auditId=v7(); await tx.insertInto('audit_events').values({id:auditId,household_id:householdId,operator_member_id:operatorMemberId,system_subject:null,operation_type:`admin.${command}`,target_type:command.split(':')[0]!,target_id:String(result.targetId),reason,source_item_id:null,run_id:null,before_version_id:beforeVersionId,after_version_id:afterVersionId,metadata_json:{operationKey} as JsonValue}).execute();
+        const auditId=v7(); await tx.insertInto('audit_events').values({id:auditId,household_id:householdId,operator_member_id:operatorMemberId,system_subject:null,operation_type:`admin.${command}`,target_type:command.split(':')[0]!,target_id:String(result.targetId),reason,source_item_id:null,run_id:null,before_version_id:beforeVersionId,after_version_id:afterVersionId,metadata_json:(familyChange ? {operationKey,...result} : {operationKey}) as JsonValue}).execute();
         const responseSummary = command === 'invitations:create'
           ? { schemaVersion: result.schemaVersion, status: result.status, targetId: result.targetId, credentialIssued: true }
           : result;
         await tx.insertInto('idempotency_records').values({id:v7(),household_id:householdId,scope:'admin-cli',idempotency_key:operationKey,request_fingerprint:requestHash,status:'succeeded',business_record_type:command,business_record_id:String(result.targetId),response_summary_json:responseSummary as JsonValue,expires_at:null,expiry_policy:'retain_permanently'}).execute(); return result;
       });
     },
-    async auditFailure(householdId:string,operatorMemberId:string,command:string,targetId:string,reason:string,result:string,osAccount:string){await database.insertInto('audit_events').values({id:v7(),household_id:householdId,operator_member_id:operatorMemberId,system_subject:null,operation_type:`admin.${command}.${result}`,target_type:command.split(':')[0]??'admin',target_id:targetId,reason,source_item_id:null,run_id:null,before_version_id:null,after_version_id:null,metadata_json:{osAccount,result} as JsonValue}).execute();},
+    async auditFailure(householdId:string,operatorMemberId:string,command:string,targetId:string,reason:string,result:string,osAccount:string) {
+      // A rejected creation has no member ID; an invalid target must not break failure auditing.
+      const noMember = command.startsWith('members:') && !isUuid(targetId);
+      await database.insertInto('audit_events').values({
+        id:v7(),household_id:householdId,operator_member_id:operatorMemberId,system_subject:null,
+        operation_type:`admin.${command}.${result}`,target_type:noMember?'households':command.split(':')[0]??'admin',
+        target_id:noMember?householdId:targetId,reason,source_item_id:null,run_id:null,before_version_id:null,
+        after_version_id:null,metadata_json:{osAccount,result} as JsonValue,
+      }).execute();
+    },
   };
 }
