@@ -93,7 +93,7 @@ export class DeepSeekModelProvider implements ModelProvider {
       const systemPrompt = request.systemPrompt ?? (!validateTurn ? '只返回一个 JSON 对象，不要添加 Markdown。' : fixedHarnessInstructions(request.operation === 'compose_final_response' ? 'finalResponse' : 'decision'));
       const editablePrompt = !request.systemPrompt && validateTurn && this.options.harnessProfile ? `\n${renderHarnessPrompt(this.options.harnessProfile, request.operation === 'compose_final_response' ? 'finalResponse' : 'decision')}` : '';
       const url = `${this.#endpoint}/chat/completions`, credential = this.options.apiKey.reveal();
-      const requestBody = JSON.stringify({ model: this.options.model, messages: [{ role: 'system', content: systemPrompt + editablePrompt }, { role: 'user', content: request.input }], response_format: { type: 'json_object' }, max_tokens: this.options.maxOutputTokens ?? 8192, stream: false });
+      const requestBody = JSON.stringify({ model: this.options.model, messages: [{ role: 'system', content: systemPrompt + editablePrompt }, ...(request.dialogue ?? [{ role: 'user', content: request.input }])], response_format: { type: 'json_object' }, max_tokens: this.options.maxOutputTokens ?? 8192, stream: false });
       if (this.options.modelTraceDirectory) trace = await startModelWireTrace(this.options.modelTraceDirectory, { context, instanceName: this.options.instanceName, model: this.options.model, url, body: requestBody, credential });
       const response = await this.#fetch(url, { method: 'POST', signal: context.signal, headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' }, body: requestBody });
       let parsedBody: unknown;

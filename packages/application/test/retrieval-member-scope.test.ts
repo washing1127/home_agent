@@ -32,3 +32,9 @@ test('a follow-up about someone else does not inherit a personal scope',()=>{
  expect(scope('有必要吃吗').targetMemberIds).toEqual([]);
  expect(scope('那我需要给她吃吗').targetMemberIds).not.toEqual(['adult']);
 });
+
+test('a product question does not become a member lookup',()=>{
+ expect(scope('核桃油有什么优点？')).toMatchObject({requestedTerms:[],targetMemberIds:[]});
+ expect(scope('核桃油有什么优点？如果我每天吃坚果，还有必要喝油吗？')).toMatchObject({targetMemberIds:['adult'],requestedTerms:['自己']});
+ expect(scope('小明有什么症状？')).toMatchObject({status:'unresolved',requestedTerms:['小明']});
+});

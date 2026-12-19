@@ -37,6 +37,13 @@ export function resolveMemberScope(input:Pick<PlanningInput,'actorMemberId'|'que
   const candidates=exact.length?exact:term.length>=2?input.members.filter(member=>member.label.includes(term)):[];
   if(candidates.length===1)ids.push(candidates[0]!.id);else if(candidates.length>1)ambiguous=true;else unknown=true;
  }
+ // A question about benefits supplies no member name. Only an explicit
+ // first-person dietary condition can add a personal scope here.
+ if(boundary&&unknown&&!ambiguous&&!ids.length&&!mentioned.length&&!excludeSelf&&terms.length===1&&
+    /^有什么(?:好处|好的|优点|益处|营养价值|作用|坏处)(?:[啊呀呢吗嘛么]|[？?。！!，,\s]|$)/u.test(query.slice(boundary.index))){
+  if(/[？?。！!，,\s](?:如果|假如|要是)?我(?:每天|天天|平时|经常)?(?:吃|喝|补充)/u.test(query)&&!/[他她]|给|和|与|还有谁/u.test(query))return result('resolved',[input.actorMemberId],['自己']);
+  return result('unresolved',[],[]);
+ }
  if(unknown)return result('unresolved',[],terms);
  if(ambiguous)return result('ambiguous',[],terms);
  return result('resolved',ids,terms);

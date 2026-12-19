@@ -7,7 +7,12 @@ import type { ModelProvider, ModelRequest, ModelResponse } from '../providers/ty
 import { references, type ModelEngine, type ModelTurnRequest, type ReplyStream, type TrustedRunContext } from './types';
 import { protocolError } from './references';
 import { assembleHarnessTurn, type HarnessTurn } from './prompt-assembler';
-const RequestSchema = StrictObject({ input: Type.String({ maxLength: 4_000_000 }), systemPrompt: Type.Optional(Type.String({ maxLength: 65_536 })), operation: Type.Union([Type.Literal('decide_next_step'), Type.Literal('compose_final_response')]) });
+const RequestSchema = StrictObject({
+  dialogue: Type.Optional(Type.Array(StrictObject({
+    role: Type.Union([Type.Literal('user'), Type.Literal('assistant')]),
+    content: Type.String({maxLength:4_000_000}),
+  }), {minItems: 2})),
+  input: Type.String({ maxLength: 4_000_000 }), systemPrompt: Type.Optional(Type.String({ maxLength: 65_536 })), operation: Type.Union([Type.Literal('decide_next_step'), Type.Literal('compose_final_response')]) });
 const ResponseSchema = StrictObject({ output: Type.String({ maxLength: 262_144 }), structured: Type.Optional(JsonValueRef) });
 /** Complete buffering is the safe fallback for the existing non-streaming Provider contract. */
 export interface ModelCallAudit { begin(run: TrustedRunContext, providerCallId: string, turn: number): Promise<string>; finish(run: TrustedRunContext, id: string, outputType: string, reason: string): Promise<void> }
@@ -19,7 +24,7 @@ export class ModelTurnEngine implements ModelEngine {
     const assembled = harness ? assembleHarnessTurn(harness.profile, request.purpose === 'compose_final_response' ? 'finalResponse' : 'decision', request) : undefined;
     if (assembled) run.harnessCoverage = assembled.report;
     if (harness && assembled) this.options.onHarnessAssembled?.({ profileVersion: harness.profileVersion, sha256: harness.sha256, report: assembled.report, estimatedInputTokens: assembled.estimatedInputTokens });
-    const result = await this.router.execute<ModelResponse>({ providerType: 'model', request: { input: assembled?.messages[1].content ?? JSON.stringify(request), ...(assembled ? { systemPrompt: assembled.messages[0].content } : {}), operation: request.purpose }, requestSchema: RequestSchema, responseSchema: ResponseSchema,
+    const result = await this.router.execute<ModelResponse>({ providerType: 'model', request: { input: assembled?.messages[1].content ?? JSON.stringify(request), ...(assembled ? { systemPrompt: assembled.messages[0].content, ...(assembled.dialogue ? {dialogue: assembled.dialogue} : {}) } : {}), operation: request.purpose }, requestSchema: RequestSchema, responseSchema: ResponseSchema,
       context: { householdId: run.householdId, runId: run.runId, configSnapshotId: this.router.dependencies.registry.snapshotId, purpose: request.purpose, idempotencyKey: `${run.runId}:model:${turn}`, deadlineAt: run.deadlineAt.toISOString(), signal: run.signal, trace: { requestId: run.runId } },
       invoke: async (provider, validated, _attempt, _signal, context) => {
         await run.assertCurrent();

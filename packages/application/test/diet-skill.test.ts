@@ -31,6 +31,7 @@ test('nutrition protocol remains available after late queries and with diet skil
  const r=request('当天的汇总呢？');r.nutritionContext={groups:[],coverageNotes:[]};r.nutritionStage='estimate';r.nutritionSummary={groups:[],coverageNotes:[],modelEstimatesAccepted:true};
  const p=defaultHarnessProfile();p.skills={diet:{enabled:false}};
  const draft=assembleHarnessTurn(p,'finalResponse',r),body=JSON.parse(draft.messages[1].content);
+ expect(draft.dialogue).toBeUndefined();
  expect(draft.messages[0].content).toContain('nutritionStage=estimate');expect(draft.messages[0].content).not.toContain('Skill diet/v1');expect(body.nutritionStage).toBe('estimate');expect(body.nutritionSummary).toBeUndefined();
  r.nutritionStage='final';expect(JSON.parse(assembleHarnessTurn(p,'finalResponse',r).messages[1].content).nutritionSummary).toEqual(r.nutritionSummary);
 });

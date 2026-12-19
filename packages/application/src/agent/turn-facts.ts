@@ -15,8 +15,9 @@ function relativeDate(clock:Clock, expression:string) {
 
 // Literal fragments are hints for reading the source, never health facts or inferred units.
 export function reportedNumbers(text:string) {
-  const values = text.match(/[+−-]?\d+(?:\.\d+)?(?:[ \t]*(?:kgf|kg|g|ml|kcal|kj|公斤|千克|克|磅|组|次|秒|分钟|毫升|千卡|千焦|%))?/giu);
-  if (!values || values.length > 16 || values.some(value => value.length > 24)) return {};
+  // Consume identifiers as a whole so B12 cannot reappear as 2. Keep exercise notation like 3x10.
+  const values = text.match(/(?<![a-z0-9])[a-z]+-?\d+(?:\.\d+)?|[+−-]?\d+(?:\.\d+)?(?:[ \t]*(?:kgf|kg|g|ml|kcal|kj|公斤|千克|克|磅|组|次|秒|分钟|毫升|千卡|千焦|%))?/giu)?.filter(value => !/^[a-z]/iu.test(value));
+  if (!values?.length || values.length > 16 || values.some(value => value.length > 24)) return {};
   return {reportedNumbers:values.map(value => value.replace(/[ \t]/gu,''))};
 }
 

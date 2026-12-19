@@ -16,7 +16,8 @@ test('validate and preview use fictional data without credentials, database or P
   expect(await run(['preview', 'config/examples/harness-profile.json', '--fixture', 'meal', '--phase', 'finalResponse'], value => output.push(value))).toBe(0);
   const result = JSON.parse(output.pop()!) as { messages: { role: string; content: string }[]; sha256: string };
   expect(result.sha256).toBe(metadata.sha256);
-  expect(result.messages.map(message => message.role)).toEqual(['system', 'user']);
+  expect(result.messages.map(message => message.role)).toEqual(['system', 'user', 'user']);
+  expect(result.messages[2]!.content).toBe('请记录虚构午餐：一碗粥。');
   expect(result.messages[1]!.content).toContain('虚构午餐');
   expect(result.messages[1]!.content).toContain('一碗粥');
 });

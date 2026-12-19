@@ -34,7 +34,8 @@ export async function runHarnessCli(argv: readonly string[], write: (value: stri
     if (flags[0] !== '--fixture' || flags[1] !== 'meal' || (flags.length !== 2 && (flags.length !== 4 || flags[2] !== '--phase' || !['decision', 'finalResponse'].includes(flags[3] ?? '')))) throw new Error('HARNESS_ARGUMENTS_INVALID');
     const phase = flags[3] === 'finalResponse' ? 'finalResponse' : 'decision';
     const fixture=mealFixture();fixture.availableTools=fixture.availableTools.filter(tool=>profile.tools.decision.includes(tool.name));
-    write(JSON.stringify({ schemaVersion: 1, fixture: 'meal', profileVersion: snapshot.profileVersion, sha256: snapshot.sha256, ...assembleHarnessTurn(profile, phase, fixture) }, null, 2)); return 0;
+    const {messages, dialogue, ...report} = assembleHarnessTurn(profile, phase, fixture);
+    write(JSON.stringify({ schemaVersion: 1, fixture: 'meal', profileVersion: snapshot.profileVersion, sha256: snapshot.sha256, ...report, messages: dialogue ? [messages[0], ...dialogue] : messages }, null, 2)); return 0;
   } catch {
     // Never echo parser errors: invalid JSON may contain secrets or family text.
     write(JSON.stringify({ schemaVersion: 1, errorCode: 'HARNESS_CONFIG_OR_ARGUMENTS_INVALID' })); return 2;

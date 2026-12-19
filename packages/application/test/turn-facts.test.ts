@@ -77,3 +77,8 @@ test('a failed review of the local day never writes a record under the wrong day
  expect(result.events).toHaveLength(0);
  expect(result.answers).toEqual(['还没记，请补充餐食信息。']);
 });
+
+test('numbers exclude product identifiers and keep quantities and actual negative signs',async()=>{
+ const {reportedNumbers}=await import('../src/agent/turn-facts');
+ expect(reportedNumbers('Omega-3、维生素B12、辅酶Q10，5 ml，-2，20kg，3x10次')).toEqual({reportedNumbers:['5ml','-2','20kg','3','10次']});
+});

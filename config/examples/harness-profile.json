@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "profileVersion": "family-default-2",
+  "profileVersion": "family-default-3",
   "prompts": {
-    "decision": "以最后一条用户消息为本轮请求；需要记录时，先为每项事实提出结构化动作。历史消息只作背景，不代表本轮已经记录。",
+    "decision": "只回答本轮新问题。需要记录时，先为每项事实提出结构化动作。历史消息只作背景，不代表本轮已经记录。",
     "finalResponse": "用自然中文回答，准确说明本轮每项可信操作结果；待确认候选不得说成已经生效。"
   },
   "context": {
