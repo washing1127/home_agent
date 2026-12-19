@@ -50,7 +50,7 @@ test('signals are review hints and never count as a semantic pass',async()=>{
   const result = await compare(async()=>response(content));
   expect(result.decision).toBe('no_gain');
   expect(result.original.flagged).toBe(6);
-  expect(result.candidate.flagged).toBe(6);
+  expect(result.candidate?.flagged).toBe(6);
 });
 
 test('blanks on both sides suggest a separate experiment without starting another batch',async()=>{
@@ -80,5 +80,21 @@ test('history experiment changes only assistant encoding, in either order',async
     }
     expect(count).toBeGreaterThan(0);
     expect(alternate).toEqual(baseline);
+  }
+});
+
+test('verification sends only the actual default wire representation once per case',async()=>{
+  const sent:string[]=[];
+  const result=await compare(async body=>{
+    sent.push(body);
+    return response(content);
+  },undefined,'verify');
+  expect(result).toMatchObject({decision:'unpaired',calls:6,candidate:null,original:{replies:6}});
+  for(const body of sent) {
+    const {messages}=JSON.parse(body);
+    expect(messages.at(-1).role).toBe('user');
+    expect(JSON.parse(messages.at(-2).content)).toMatchObject({
+      kind:'final_response',message:{text:expect.any(String),receiptRefs:[],evidenceRefs:[]},
+    });
   }
 });

@@ -4,6 +4,17 @@ import { parseHarnessProfile, snapshotHarnessProfile, type HarnessProfile } from
 import { dialogueCases, type DialogueCase } from './dialogue-cases';
 import { replayProtocol, validReply } from './protocol-replay';
 
+export function matchesMessage(expected:{role:string;text:string}, wire?:{role:string;content:string}) {
+  if (!wire || wire.role !== expected.role) return false;
+  if (expected.role === 'user') return wire.content === expected.text;
+  try {
+    return isDeepStrictEqual(JSON.parse(wire.content), {
+      protocol:'home-health-agent/model-turn/v1', schemaVersion:1, kind:'final_response',
+      message:{text:expected.text,evidenceRefs:[],receiptRefs:[]},
+    });
+  } catch { return false; }
+}
+
 export function preview(item: DialogueCase, profile: HarnessProfile) {
   const turn = assembleHarnessTurn(profile, item.phase, item.request);
   return { messages: turn.dialogue ? [turn.messages[0], ...turn.dialogue] : [...turn.messages],
@@ -29,7 +40,7 @@ export function inspect(item: DialogueCase, profile: HarnessProfile) {
     if (messages.at(-1)?.role !== 'user' || messages.at(-1)?.content !== current.text) issues.push('current');
     const actual = messages.slice(2,-1);
     if (actual.length !== history.length || history.some((m,i) =>
-      m.role !== actual[i]?.role || m.text !== actual[i]?.content)) issues.push('history');
+      !matchesMessage(m,actual[i]))) issues.push('history');
     if (request.messages.some(m => !m.parentMessageRef && m.text &&
       (background.includes(JSON.stringify(m.text)) || messages[0]!.content.includes(m.text)))) issues.push('duplicate');
     const refs = request.messages.filter(m => m.role === 'user').map(m => m.evidenceRef);

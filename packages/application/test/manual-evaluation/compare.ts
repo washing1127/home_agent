@@ -1,3 +1,4 @@
+import { matchesMessage } from './evaluate';
 import { createHash } from 'node:crypto';
 import { DeepSeekModelProvider } from '../../../infrastructure/src/providers/cloud/index';
 import { ContextAssembler } from '../../src/agent/context-assembler';
@@ -19,8 +20,8 @@ type Scenario = keyof typeof probes;
 const schedule: Scenario[] = ['second-turn-blank','topic-clarification','plan-not-event',
   'protein-target','scope-expansion','second-turn-blank'];
 export type Transport = (body: string, signal: AbortSignal) => Promise<Response>;
-type Experiment = 'retry' | 'assistant_json';
-type Arm = 'original' | Experiment;
+type Arm = 'original' | 'retry' | 'assistant_json';
+type Experiment = Exclude<Arm,'original'> | 'verify';
 type Observation = {
   pair:number; id:Scenario; arm:Arm; result:string; tokens:number|null;
   model:string|null; context:string; instruction:string; missingSignals:number|null;
@@ -31,7 +32,7 @@ export async function compare(send:Transport, review?:(pair:number, arm:Arm, tex
   const profile = defaultHarnessProfile(['health_context.search']);
   const rows: Observation[] = [];
   const paired = {bothReplied:0, neitherReplied:0, candidateOnly:0, originalOnly:0};
-  const limits = {requests:12, tokens:150000};
+  const limits = {requests:experiment === 'verify' ? schedule.length : 12, tokens:150000};
   let calls = 0, tokens = 0;
   let stopped = 'complete';
   outer: for (const [i,id] of schedule.entries()) {
@@ -43,7 +44,7 @@ export async function compare(send:Transport, review?:(pair:number, arm:Arm, tex
     request.availableTools = allowedToolsForPhase(profile,'decision',request.availableTools);
     request.remainingToolCalls = profile.tools.maxCalls;
     for (const t of request.availableTools) run.allowedTools.add(t.name+'/v'+t.version);
-    const arms:Arm[] = i%2 ? [experiment,'original'] : ['original',experiment];
+    const arms:Arm[] = experiment === 'verify' ? ['original'] : i%2 ? [experiment,'original'] : ['original',experiment];
     let first:Observation|undefined;
     for (const arm of arms) {
       if (calls >= limits.requests || tokens >= limits.tokens) { stopped = 'budget'; break outer; }
@@ -59,17 +60,17 @@ export async function compare(send:Transport, review?:(pair:number, arm:Arm, tex
           const expected = request.messages;
           const dialogue = messages.slice(2);
           const aligned = dialogue.length === expected.length && expected.every((m,i) =>
-            m.text === dialogue[i].content && m.role === dialogue[i].role);
+            matchesMessage(m,dialogue[i]));
           if (row.result !== 'not_sent' || !aligned ||
               (first && (row.context !== first.context || (row.instruction === first.instruction) !== (experiment === 'assistant_json')))) {
             stopped = 'invalid_pair'; throw new Error('INVALID_PAIR');
           }
           // Change only the representation of existing assistant prose. Never
           // synthesize receipt IDs, actions or previous model decisions.
-          if (arm === 'assistant_json') {
+          if (experiment === 'assistant_json' && arm === 'original') {
             const wire = JSON.parse(body);
             for (const message of wire.messages) {
-              if (message.role === 'assistant') message.content = JSON.stringify({message:{text:message.content}});
+              if (message.role === 'assistant') message.content = JSON.parse(message.content).message.text;
             }
             body = JSON.stringify(wire);
           }
@@ -128,10 +129,11 @@ export async function compare(send:Transport, review?:(pair:number, arm:Arm, tex
       flagged:group.filter(r=>r.missingSignals).length};
   };
   const decision = stopped !== 'complete' ? 'incomplete'
+    : experiment === 'verify' ? 'unpaired'
     : paired.originalOnly ? 'regression'
     : paired.candidateOnly ? 'review' : 'no_gain';
-  const candidate = summary(experiment);
-  const nextExperiment = stopped === 'complete' && experiment === 'retry' && candidate.blanks &&
+  const candidate = experiment === 'verify' ? null : summary(experiment);
+  const nextExperiment = stopped === 'complete' && experiment === 'retry' && candidate?.blanks &&
     summary('original').blanks ? 'assistant_json' : null;
   return {experiment,stopped,calls,tokens,limits,paired,decision,nextExperiment,
     original:summary('original'),candidate,rows};

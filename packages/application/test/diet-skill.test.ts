@@ -179,3 +179,15 @@ test('decision separates missing units from confirmed labels and avoids a reply 
  expect(final.replyFields.message).toBeDefined();
  expect(final.labelCheck).toBeDefined();
 });
+
+test.each(['蛋白质有什么好处？','蒸土豆与烤土豆有什么区别？'])('diet example includes mandatory status for %s without rewriting history',text=>{
+ const r=request(text);
+ r.dietSkill=selectDietSkill(r)!;
+ expect(r.dietSkill).toBeDefined();
+ r.messages.unshift({role:'user',text:'如果换一种做法呢？',evidenceRef:'previous',trust:'untrusted_data'},
+   {role:'assistant',text:'上次讨论了做法。',evidenceRef:'old',trust:'untrusted_data'});
+ const turn=assembleHarnessTurn(defaultHarnessProfile(),'decision',r);
+ const sample=JSON.parse(turn.messages[0].content.split('规范输出示例：')[1]!.split('\n')[0]!);
+ expect(sample.dietWriteStatus).toBe('not_requested');
+ expect(JSON.parse(turn.dialogue![2]!.content)).not.toHaveProperty('dietWriteStatus');
+});

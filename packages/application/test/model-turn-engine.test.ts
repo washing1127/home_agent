@@ -69,7 +69,7 @@ test.each(['decide_next_step','compose_final_response'] as const)('HTTP %s prese
   const {messages}=await capture(text,phase);
   expect(messages.slice(2)).toEqual([
     {role:'user',content:'食物甲能代替食物乙吗？还要放糖吗？'},
-    {role:'assistant',content:'先回答甲和糖。'},
+    {role:'assistant',content:JSON.stringify({...response,message:{...response.message,text:'先回答甲和糖。'}})},
     {role:'user',content:text},
   ]);
   expect(messages[0]!.role).toBe('system');
