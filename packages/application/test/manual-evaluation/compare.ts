@@ -19,17 +19,18 @@ type Scenario = keyof typeof probes;
 const schedule: Scenario[] = ['second-turn-blank','topic-clarification','plan-not-event',
   'protein-target','scope-expansion','second-turn-blank'];
 export type Transport = (body: string, signal: AbortSignal) => Promise<Response>;
-type Arm = 'original' | 'retry';
+type Experiment = 'retry' | 'assistant_json';
+type Arm = 'original' | Experiment;
 type Observation = {
   pair:number; id:Scenario; arm:Arm; result:string; tokens:number|null;
   model:string|null; context:string; instruction:string; missingSignals:number|null;
 };
 const digest = (value:unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-export async function compare(send:Transport, review?:(pair:number, arm:Arm, text:string)=>void) {
+export async function compare(send:Transport, review?:(pair:number, arm:Arm, text:string)=>void, experiment:Experiment='retry') {
   const profile = defaultHarnessProfile(['health_context.search']);
   const rows: Observation[] = [];
-  const paired = {bothReplied:0, neitherReplied:0, retryOnly:0, originalOnly:0};
+  const paired = {bothReplied:0, neitherReplied:0, candidateOnly:0, originalOnly:0};
   const limits = {requests:12, tokens:150000};
   let calls = 0, tokens = 0;
   let stopped = 'complete';
@@ -42,7 +43,7 @@ export async function compare(send:Transport, review?:(pair:number, arm:Arm, tex
     request.availableTools = allowedToolsForPhase(profile,'decision',request.availableTools);
     request.remainingToolCalls = profile.tools.maxCalls;
     for (const t of request.availableTools) run.allowedTools.add(t.name+'/v'+t.version);
-    const arms:Arm[] = i%2 ? ['retry','original'] : ['original','retry'];
+    const arms:Arm[] = i%2 ? [experiment,'original'] : ['original',experiment];
     let first:Observation|undefined;
     for (const arm of arms) {
       if (calls >= limits.requests || tokens >= limits.tokens) { stopped = 'budget'; break outer; }
@@ -51,7 +52,7 @@ export async function compare(send:Transport, review?:(pair:number, arm:Arm, tex
       const provider = new DeepSeekModelProvider({
         instanceName:'comparison',model:'deepseek-chat',apiKey:{reveal:()=> 'transport-only'},
         fetch:async (_url,init) => {
-          const body = String(init?.body);
+          let body = String(init?.body);
           const {messages,...other} = JSON.parse(body);
           row.context = digest([other,messages.slice(1)]);
           row.instruction = digest(messages[0]);
@@ -60,8 +61,17 @@ export async function compare(send:Transport, review?:(pair:number, arm:Arm, tex
           const aligned = dialogue.length === expected.length && expected.every((m,i) =>
             m.text === dialogue[i].content && m.role === dialogue[i].role);
           if (row.result !== 'not_sent' || !aligned ||
-              (first && (row.context !== first.context || row.instruction === first.instruction))) {
+              (first && (row.context !== first.context || (row.instruction === first.instruction) !== (experiment === 'assistant_json')))) {
             stopped = 'invalid_pair'; throw new Error('INVALID_PAIR');
+          }
+          // Change only the representation of existing assistant prose. Never
+          // synthesize receipt IDs, actions or previous model decisions.
+          if (arm === 'assistant_json') {
+            const wire = JSON.parse(body);
+            for (const message of wire.messages) {
+              if (message.role === 'assistant') message.content = JSON.stringify({message:{text:message.content}});
+            }
+            body = JSON.stringify(wire);
           }
           row.result = 'transport';
           calls++;
@@ -102,10 +112,10 @@ export async function compare(send:Transport, review?:(pair:number, arm:Arm, tex
       if (stopped !== 'complete') break outer;
       if (first) {
         const original = (arm === 'original' ? row : first).result === 'final_response';
-        const retry = (arm === 'retry' ? row : first).result === 'final_response';
-        if (original && retry) paired.bothReplied++;
+        const candidate = (arm === experiment ? row : first).result === 'final_response';
+        if (original && candidate) paired.bothReplied++;
         else if (original) paired.originalOnly++;
-        else if (retry) paired.retryOnly++;
+        else if (candidate) paired.candidateOnly++;
         else paired.neitherReplied++;
       }
       first = row;
@@ -119,6 +129,10 @@ export async function compare(send:Transport, review?:(pair:number, arm:Arm, tex
   };
   const decision = stopped !== 'complete' ? 'incomplete'
     : paired.originalOnly ? 'regression'
-    : paired.retryOnly ? 'review' : 'no_gain';
-  return {stopped,calls,tokens,limits,paired,decision,original:summary('original'),retry:summary('retry'),rows};
+    : paired.candidateOnly ? 'review' : 'no_gain';
+  const candidate = summary(experiment);
+  const nextExperiment = stopped === 'complete' && experiment === 'retry' && candidate.blanks &&
+    summary('original').blanks ? 'assistant_json' : null;
+  return {experiment,stopped,calls,tokens,limits,paired,decision,nextExperiment,
+    original:summary('original'),candidate,rows};
 }

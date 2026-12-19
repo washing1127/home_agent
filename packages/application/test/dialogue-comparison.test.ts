@@ -14,8 +14,8 @@ test('paired comparison alternates order, never executes actions and reports no 
     return response(bodies.length===1?'   ':content);
   });
   expect(report).toMatchObject({calls:12,tokens:1200,stopped:'complete',
-    decision:'review', paired:{retryOnly:1,bothReplied:5},
-    original:{attempts:6,replies:5,blanks:1},retry:{attempts:6,replies:6,blanks:0}});
+    decision:'review', paired:{candidateOnly:1,bothReplied:5},
+    original:{attempts:6,replies:5,blanks:1},candidate:{attempts:6,replies:6,blanks:0}});
   expect(report.rows.slice(0,4).map(row=>row.arm)).toEqual(['original','retry','retry','original']);
   for (let i=0;i<12;i+=2) {
     const a=JSON.parse(bodies[i]!), b=JSON.parse(bodies[i+1]!);
@@ -42,7 +42,7 @@ test.each([
 test('a single lost reply blocks a candidate even when total replies increase',async()=>{
   let calls=0;
   const result = await compare(async()=>response([1,4,6].includes(++calls)?' ':content));
-  expect(result.paired).toMatchObject({originalOnly:1,retryOnly:2});
+  expect(result.paired).toMatchObject({originalOnly:1,candidateOnly:2});
   expect(result.decision).toBe('regression');
 });
 
@@ -50,5 +50,35 @@ test('signals are review hints and never count as a semantic pass',async()=>{
   const result = await compare(async()=>response(content));
   expect(result.decision).toBe('no_gain');
   expect(result.original.flagged).toBe(6);
-  expect(result.retry.flagged).toBe(6);
+  expect(result.candidate.flagged).toBe(6);
+});
+
+test('blanks on both sides suggest a separate experiment without starting another batch',async()=>{
+  const report = await compare(async()=>response(' '));
+  expect(report.calls).toBe(12);
+  expect(report.nextExperiment).toBe('assistant_json');
+});
+
+test('history experiment changes only assistant encoding, in either order',async()=>{
+  const bodies:string[] = [];
+  const report = await compare(async body=>{
+    bodies.push(body);
+    return response(content);
+  },undefined,'assistant_json');
+  expect(report.stopped).toBe('complete');
+  expect(report.nextExperiment).toBeNull();
+  for (let i=0;i<12;i+=2) {
+    const first = report.rows[i]!.arm==='original';
+    const baseline=JSON.parse(bodies[first?i:i+1]!);
+    const alternate=JSON.parse(bodies[first?i+1:i]!);
+    let count=0;
+    for (const m of alternate.messages) {
+      if (m.role==='assistant') {
+        m.content=JSON.parse(m.content).message.text;
+        count++;
+      }
+    }
+    expect(count).toBeGreaterThan(0);
+    expect(alternate).toEqual(baseline);
+  }
 });
