@@ -56,6 +56,7 @@ test('nutrition draft receives only pending calculation inputs, not conversation
  const r=request('用户原话不能改');r.nutritionStage='estimate';r.nutritionContext={groups:[{memberRef:'member-1',date:'2026-12-09',timezone:'Asia/Shanghai',complete:true,coverageNotes:[],items:[{eventRef:'photo',isCurrent:false,intakeStatus:'reported',details:{items:[{name:'米饭',amount:'一碗'}]}},{eventRef:'label',isCurrent:true,intakeStatus:'reported',details:{items:[{name:'面包',amount:100,unit:'克'}]}}]}],coverageNotes:[]};
  r.providerNutritionEstimates=[{eventRef:'label',energyKcal:258,proteinGrams:15.6,carbohydrateGrams:38.2,fatGrams:1.8,assumptions:'标签'}];
  const turn=assembleHarnessTurn(defaultHarnessProfile(),'finalResponse',r),body=JSON.parse(turn.messages[1].content);
+ expect(turn.messages[0].content).toContain('能量单位不明');
  expect(body.purpose).toBe('estimate_nutrition');expect(body.nutritionContext.groups[0].items.map((i:{eventRef:string})=>i.eventRef)).toEqual(['photo']);
  expect(body.sections).toBeUndefined();expect(body.availableActions).toBeUndefined();expect(turn.messages[1].content).not.toContain('用户原话不能改');expect(turn.messages[0].content).not.toContain('让回复值得继续聊');
  expect(r.messages.at(-1)!.text).toBe('用户原话不能改');expect(r.nutritionContext.groups[0]!.items).toHaveLength(2);
@@ -82,4 +83,98 @@ test('a second challenge still refers to the disputed meal after a mistaken gues
  ];
  r.messages.splice(1,0,...exchange.map((m,i)=>({...m,evidenceRef:'turn-'+i,trust:'untrusted_data' as const})));
  expect(selectDietSkill(r)?.reason).toBe('recent_context');
+});
+
+test('diet response keeps the protocol and daily scope after configurable instructions',()=>{
+ const profile=defaultHarnessProfile();
+ profile.skills={diet:{enabled:true,instructions:'用日常中文回答。'}};
+ const r=request('加一杯酸奶');
+ r.dietSkill=selectDietSkill(r)!;
+ for(const phase of ['decision','finalResponse'] as const){
+  const system=assembleHarnessTurn(profile,phase,r).messages[0].content;
+  const rules=system.split('用日常中文回答。').at(-1)!;
+  expect(rules).toContain('daily');
+  expect(rules).toContain('itemCount');
+  expect(rules).toContain('message.evidenceRefs');
+  expect(rules).toContain('message.receiptRefs');
+ }
+});
+
+test.each(['一小杯酸奶','一盒牛奶','一把混合坚果','中午鸡胸和土豆各一份','一份西蓝花和胡萝卜'])('recognizes a food report without a meal keyword: %s',text=>{
+ expect(selectDietSkill(request(text))?.reason).toBe('current_context');
+});
+
+test('a cutoff clarification inherits food context only after a meal',()=>{
+ expect(selectDietSkill(request('不是，截至现在和前天一样','早餐吃了麦片'))?.reason).toBe('recent_context');
+ expect(selectDietSkill(request('不是，截至现在和前天一样','我上周跑步两次'))).toBeUndefined();
+});
+
+test('decision includes a machine-readable label example with original values',()=>{
+ const r=request('加餐吃了50g饼干，包装有营养标签');
+ r.dietSkill=selectDietSkill(r)!;
+ const system=assembleHarnessTurn(defaultHarnessProfile(),'decision',r).messages[0].content;
+ const example=system.match(/\{"name":"食品名".*?\}\}/u)?.[0];
+ expect(JSON.parse(example!)).toEqual({name:'食品名',amount:'50g',nutritionLabel:{
+  basis:'per100g',energyKj:900,proteinGrams:8,fatGrams:4,carbohydrateGrams:35,
+ }});
+});
+
+test('meal reuse shows the local cutoff and multi-action guidance during decision only',()=>{
+ const r=request('早上称重，早餐和昨天一样');
+ r.dietSkill=selectDietSkill(r)!;
+ r.timeContext={messageCreatedAt:'2026-12-03T22:30:00Z',localDate:'2026-12-04',timezone:'Asia/Shanghai'};
+ const input=(phase:'decision'|'finalResponse')=>JSON.parse(assembleHarnessTurn(defaultHarnessProfile(),phase,r).messages[1].content);
+ expect(assembleHarnessTurn(defaultHarnessProfile(),'decision',r).messages[0].content).not.toContain('nutritionStage=estimate');
+ expect(input('decision').decisionCheck.localTime).toBe('06:30');
+ expect(input('decision').mealScopeCheck).toContain('measurement 和 diet');
+ expect(input('finalResponse').mealScopeCheck).toBeUndefined();
+});
+
+test('a single weight before a compound food is not a per-ingredient amount',()=>{
+ const r=request('午餐 80g 豆腐鸡肉丸');
+ r.dietSkill=selectDietSkill(r)!;
+ const system=assembleHarnessTurn(defaultHarnessProfile(),'decision',r).messages[0].content;
+ expect(system).toContain('一个重量只算一次');
+ expect(system).toContain('各');
+});
+
+test('a correction with a conversational lead-in can refer to more than one day',()=>{
+ expect(selectDietSkill(request('啊，说错了，两天都是两份','早饭一份酸奶'))?.reason).toBe('recent_context');
+ expect(selectDietSkill(request('啊，说错了，两天都是两组','昨天做了引体向上'))).toBeUndefined();
+});
+
+test('recent evidence retains its local send date across midnight',()=>{
+ const r=request('早餐照旧','昨天吃了甜薯');
+ r.messages[0]!.createdAt='2026-12-02T16:30:00Z';
+ r.timeContext={messageCreatedAt:'2026-12-03T22:30:00Z',localDate:'2026-12-04',timezone:'Asia/Shanghai'};
+ const body=JSON.parse(assembleHarnessTurn(defaultHarnessProfile(),'decision',r).messages[1].content);
+ const section=body.sections.find((s:{name:string})=>s.name==='recentMessages');
+ expect(section.data[0]).toMatchObject({createdAt:'2026-12-02T16:30:00Z',sentAtLocal:'2026-12-03 00:30'});
+});
+
+test('short dish and portion reports load diet guidance but equipment counts do not',()=>{
+ expect(selectDietSkill(request('红烧肉，三块'))?.reason).toBe('current_context');
+ expect(selectDietSkill(request('杠铃片，3块'))).toBeUndefined();
+});
+
+test('short follow-ups identify the last exchange without repeating private text',()=>{
+ const r=request('回去拍给你看','午餐的份量不确定');
+ r.messages.unshift({...r.messages[0]!,text:'之前提过产品标签',evidenceRef:'older'},
+  {...r.messages[0]!,role:'assistant',text:'可以看看标签',evidenceRef:'old-answer'});
+ r.messages.splice(3,0,{...r.messages[0]!,role:'assistant',text:'可以拍餐盘',evidenceRef:'last-answer'});
+ const input=assembleHarnessTurn(defaultHarnessProfile(),'decision',r).messages[1].content;
+ const recent=JSON.parse(input).sections.find((s:{name:string})=>s.name==='recentMessages').data;
+ expect(recent.map((m:{previousTurn?:boolean})=>!!m.previousTurn)).toEqual([false,false,true,true]);
+ expect(input.split('可以拍餐盘')).toHaveLength(2);
+});
+
+test('decision separates missing units from confirmed labels and avoids a reply template',()=>{
+ const r=request('早餐饼干一份（820,5,6,30）');
+ r.dietSkill=selectDietSkill(r)!;
+ const decision=JSON.parse(assembleHarnessTurn(defaultHarnessProfile(),'decision',r).messages[1].content);
+ expect(decision.replyFields).toBeUndefined();
+ expect(decision.labelCheck).toContain('单位');
+ const final=JSON.parse(assembleHarnessTurn(defaultHarnessProfile(),'finalResponse',r).messages[1].content);
+ expect(final.replyFields.message).toBeDefined();
+ expect(final.labelCheck).toBeDefined();
 });

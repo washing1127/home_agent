@@ -84,3 +84,38 @@ test.each(['meal', 'measurement'] as const)('real services preserve %s ownership
   const second = await createFictionalHousehold(database);
   expect((await database.repositories.healthEvents.listIncludingHistory(second.household.id)).items).toEqual([]);
 });
+
+test('reviewing a partial report reuses the first proposal and writes each day once', async () => {
+  const run = await pending('昨天体重61.5公斤，今天体重61公斤');
+  let decisions = 0;
+  const model = await engine(request => {
+    if (request.operation === 'compose_final_response') {
+      const receipts = section<{receiptRef:string}[]>(request, 'currentReceipts');
+      return success(final(receipts.map(item => item.receiptRef)));
+    }
+    const current = section<{evidenceRef:string}>(request, 'currentMessage');
+    const body = JSON.parse(request.input) as Input;
+    const days = ['昨天', '今天'].slice(0, ++decisions);
+    return success({
+      protocol:'home-health-agent/model-turn/v1', schemaVersion:1, kind:'action_proposals',
+      proposals:days.map((day,index)=>({
+        proposalKey:'weight-'+index, action:'health_event.record' as const, actionVersion:1 as const,
+        sourceRefs:[current.evidenceRef], payload:{
+          relatedMemberRefs:[body.identity.operatorMemberRef], eventKind:'measurement' as const,
+          occurredAt:{originalExpression:day,precision:'day' as const}, eventState:'occurred' as const,
+          statementKind:'self_report' as const, detailsSchemaVersion:1 as const,
+          details:{type:'weight',value:index ? 61 : 61.5,unit:'kg'}
+        }
+      }))
+    });
+  });
+  const coordinator = new AgentRunCoordinator({store:database.agentRuns, model, harnessProfile:defaultHarnessProfile(), preserveModelReply:true});
+  for (let attempt=0;attempt<2;attempt++) {
+    expect(await coordinator.execute(run.householdId,run.runId)).toMatchObject({status:'completed'});
+  }
+  expect(decisions).toBe(2);
+  const audit=await context.query('SELECT validation_status, error_category FROM action_proposals WHERE run_id=$1',[run.runId]);
+  expect(audit.rows).toEqual(Array(2).fill({validation_status:'valid',error_category:null}));
+  const related=(await database.repositories.healthEventMembers.listIncludingHistory(run.householdId)).items;
+  expect(related.map(item=>item.memberId)).toEqual([run.operatorId,run.operatorId]);
+});

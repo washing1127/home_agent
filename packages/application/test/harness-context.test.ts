@@ -115,7 +115,18 @@ test('last reply stays readable without becoming a factual citation',async()=>{
  value.messages[2]!.text='谁记的？';
  const turn=assemble(parseHarnessProfile(example,[]),'decision',value);
  const body=JSON.parse(turn.messages[1].content);
- expect(body.sections).toContainEqual(expect.objectContaining({name:'recentMessages',data:value.messages.slice(0,2)}));
+ expect(body.sections).toContainEqual(expect.objectContaining({name:'recentMessages',data:value.messages.slice(0,2).map(message=>({...message,previousTurn:true}))}));
  expect(body.outputReferences.evidenceRefs).toEqual(expect.arrayContaining(['evidence-1','evidence-2']));
  expect(body.outputReferences.evidenceRefs).not.toContain('old-claim');
+});
+
+test('model sees remaining read budget, including calls dropped from its visible history',async()=>{
+ const assemble=await assembler(),profile=parseHarnessProfile(example,[]),r=request();
+ r.availableTools=[{name:'health_context.search',version:1,inputSchema:{}}];
+ for(const remaining of [1,0]){
+  r.remainingToolCalls=remaining;
+  const body=JSON.parse(assemble(profile,'decision',r).messages[1].content);
+  expect(body.remainingToolCalls).toBe(remaining);
+  expect(body.availableTools).toHaveLength(remaining);
+ }
 });

@@ -15,3 +15,8 @@ test('localDate is confined to health event occurrence schemas', () => {
 test.each(['2026-2-7', '昨天', '2026-12-07T00:00:00Z'])('localDate rejects malformed calendar syntax: %s', localDate => {
   expect(() => parseOrThrow(HealthEventTimeSchema, { ...time, localDate })).toThrow();
 });
+
+test('localDate requires day precision and timezone before a model action can run', () => {
+  expect(() => parseOrThrow(HealthEventTimeSchema, { ...time, precision: 'instant' })).toThrow();
+  expect(() => parseOrThrow(HealthEventTimeSchema, { ...time, timezone: undefined })).toThrow();
+});

@@ -1,3 +1,5 @@
+import {withinReportedMass} from '../nutrition/reported-mass';
+import { recordingReview } from './recording-review';
 import {emptyNutritionArchive,preferNutritionArchive,validateNutritionArchive,remainingNutritionContext,mergeModelEstimates} from '../nutrition/archive';
 import type {DietNutritionArchive} from './types';
 import {estimateProviderNutrition} from '../nutrition/provider-estimates';
@@ -136,6 +138,7 @@ export class AgentRunCoordinator {
       let request = await new ContextAssembler(store, registry, this.dependencies.retrieval, this.dependencies.now).assemble(run);
       if(profile) request.availableTools=allowedToolsForPhase(profile,'decision',request.availableTools);
       request=await prepareConversationContext(run,request,store,this.dependencies.conversationSummarizer);
+      if (run.progress.recordingReview) request.recordingReview = run.progress.recordingReview;
       if(run.progress.dietRepairReason)request.dietRetryReason=run.progress.dietRepairReason;
       const actions = new ActionExecutor(store), tools = new ToolExecutor(registry, undefined, store);
       if (run.status === 'assembling_context') await transition('calling_model');
@@ -229,6 +232,7 @@ export class AgentRunCoordinator {
         await store.publishValidatedReply(run, output); replyPublished = true;
         await assertCurrent(); await store.saveResponse(run, output, progress, status); return { status };
       };
+      let retriedComposition = false;
       for (let turn = (profile ? run.progress.harnessModelTurns ?? 0 : 0) + 1; turn <= maxTurns; turn++) {
         await assertCurrent();
         const composing = run.status === 'composing_response';
@@ -243,10 +247,13 @@ export class AgentRunCoordinator {
         }
         request = { ...request, purpose: composing ? 'compose_final_response' : 'decide_next_step', priorReceipts: structuredClone(run.receipts), ...(composing ? { availableTools: [], availableActions: [] } : {}) };
         if (profile) {
-          request.availableTools = allowedToolsForPhase(profile, composing ? 'finalResponse' : 'decision', request.availableTools);
+          request.remainingToolCalls = composing ? 0 : Math.max(0, profile.tools.maxCalls - (run.progress.harnessToolRequests ?? 0));
+          request.availableTools = request.remainingToolCalls === 0 ? [] : allowedToolsForPhase(profile, composing ? 'finalResponse' : 'decision', request.availableTools);
           run.allowedTools.clear();
           for (const tool of request.availableTools) run.allowedTools.add(`${tool.name}/v${tool.version}`);
         }
+        const noMoreLookups = !composing && request.remainingToolCalls === 0 &&
+          (run.progress.harnessToolRequests ?? 0) > 0 && turn < maxTurns;
         let output;
         let usedFallback=false;
         try {
@@ -258,6 +265,16 @@ export class AgentRunCoordinator {
           await assertCurrent(); if (!audited) await auditRawOutput(raw);
           output = parseModelTurnOutput(raw, references(run));
           if (composing && output.kind !== 'final_response') throw protocolError('FINAL_RESPONSE_REQUIRED');
+          if (profile && !composing && turn + 1 < maxTurns) {
+            const review = recordingReview(request, output);
+            if (review) {
+              if (output.kind === 'action_proposals') await store.rejectActions?.(run, 'RECORDING_RECHECK');
+              run.progress = progress = {...progress, recordingReview:review};
+              await store.saveProgress(run, progress);
+              request = {...request, recordingReview:review};
+              continue;
+            }
+          }
           if(output.kind==='final_response'){
             const issue=dietReplyIssue(output,request,run);
             if(issue){
@@ -287,11 +304,27 @@ export class AgentRunCoordinator {
           const timeout = interrupted instanceof SafeError && interrupted.code === 'RUN_TIMEOUT' ? interrupted : error instanceof SafeError && error.code === 'RUN_TIMEOUT' ? error : undefined;
           if (composing && run.receipts.length && timeout && (!interrupted || interrupted === timeout)) { interrupted = timeout; finalizing = true; finalizeDeadline = Date.now() + 5_000; }
           await assertCurrent();
-          if (!composing || !run.receipts.length) throw error;
+          if (noMoreLookups && error instanceof SafeError && error.code === 'TOOL_NOT_ALLOWED') {
+            await transition('composing_response');
+            continue;
+          }
+          if (!composing) throw error;
+          // Only repeat the read-only draft, within the existing turn and time limits.
+          if (profile && this.dependencies.preserveModelReply && !retriedComposition && turn < maxTurns &&
+              error instanceof SafeError && ['MODEL_OUTPUT_INVALID', 'RECEIPT_REFERENCE_INVALID',
+                'RECEIPT_REFERENCE_COVERAGE_INVALID', 'provider_invalid_json', 'provider_invalid_schema'].includes(error.code)) {
+            retriedComposition = true;
+            continue;
+          }
+          if (!run.receipts.length) throw error;
           usedFallback=true; output = receiptFallback(run); run.progress = progress = { ...progress, fallback_template_used: true, fallback_template_version: 1, final_model_error: error instanceof SafeError ? error.code : 'FINAL_MODEL_FAILED' };
           if (profile) output.message.text = groundFinalReply(output.message.text, run.receipts, progress.proposals ?? [], request.members, request.pendingConfirmations);
         }
         if (output.kind === 'tool_requests') {
+          if (noMoreLookups) {
+            await transition('composing_response');
+            continue;
+          }
           if (profile) {
             assertToolRequestsAllowed(profile, composing ? 'finalResponse' : 'decision', registry.entries(), output.requests, run.progress.harnessToolRequests ?? 0);
             run.progress.harnessToolRequests = (run.progress.harnessToolRequests ?? 0) + output.requests.length;
@@ -315,7 +348,7 @@ export class AgentRunCoordinator {
         }
         if (request.nutritionStage==='estimate'&&!usedFallback&&request.nutritionContext){
           const summary=buildNutritionSummary(request.nutritionContext,output.nutritionEstimates??[],request.providerNutritionEstimates??[]);
-          const validated=summary.modelEstimatesAccepted?output.nutritionEstimates??[]:[];
+          const validated=summary.modelEstimatesAccepted?withinReportedMass(request.nutritionContext,output.nutritionEstimates??[]):[];
           const model=mergeModelEstimates(request.savedNutritionModelEstimates??[],validated).filter(item=>!request.providerNutritionEstimates?.some(value=>value.eventRef===item.eventRef));
           const stored=await persistNutrition({providerEstimates:request.providerNutritionEstimates??[],modelEstimates:model});
           request.providerNutritionEstimates=stored.providerEstimates;request.savedNutritionModelEstimates=stored.modelEstimates;

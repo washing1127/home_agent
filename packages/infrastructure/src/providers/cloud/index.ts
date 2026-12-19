@@ -108,7 +108,7 @@ export class DeepSeekModelProvider implements ModelProvider {
       if (typeof output !== 'string') return await complete(failure('model', this.options.instanceName, this.options.model, startedAt, { category: 'invalid_response', code: 'provider_invalid_response', retryable: false, switchProviderAllowed: false, safeMessage: 'Provider returned an invalid response.' }));
       // Syntax and protocol failures are separate diagnostics; both use the existing retry budget.
       let parsed: unknown;
-      try { parsed = JSON.parse(output) as unknown; }
+      try { parsed = parseModelJson(output); }
       catch { return await complete(failure('model', this.options.instanceName, this.options.model, startedAt, { category: 'invalid_response', code: 'provider_invalid_json', retryable: true, switchProviderAllowed: false, safeMessage: 'Provider returned invalid JSON.' })); }
       let structured: Json;
       try {
@@ -228,3 +228,21 @@ export { standardWebPushSend, webPushTopic } from './web-push-transport';
 export { CliAttachmentMediaTools, type MediaCommandRunner } from './media-tools';
 
 export type {BooheeCatalogCache} from './boohee-catalog';
+
+// JSON.parse keeps only the last occurrence of each key. Each colon outside
+// strings must therefore correspond to one own property in the parsed tree.
+function parseModelJson(output: string): unknown {
+  let properties = 0;
+  const value: unknown = JSON.parse(output, (_key, item: unknown) => {
+    if (item !== null && typeof item === 'object' && !Array.isArray(item)) properties += Object.keys(item).length;
+    return item;
+  });
+  let quoted = false;
+  for (let i = 0; i < output.length; i++) {
+    if (quoted && output[i] === '\\') i++;
+    else if (output[i] === '"') quoted = !quoted;
+    else if (!quoted && output[i] === ':') properties--;
+  }
+  if (properties !== 0) throw new Error('MODEL_DUPLICATE_JSON_KEY');
+  return value;
+}

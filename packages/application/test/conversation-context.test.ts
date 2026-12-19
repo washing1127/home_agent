@@ -18,6 +18,7 @@ test('successful query survives a main-model retry without spending the tool bud
  const coordinator=new AgentRunCoordinator({store,harnessProfile:profile,tools,model:{async invoke(_run,request){calls++;if(calls===1)return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'tool_requests',requests:[{requestKey:'lookup',tool:'health_context.search',toolVersion:1,arguments:{},reasonCode:'missing_context'}]};if(calls===2)throw new Error('fake transient');captured=request;return final;}}});
  expect(await coordinator.execute(IDS.household,IDS.run)).toMatchObject({status:'failed_retryable'});
  expect(await coordinator.execute(IDS.household,IDS.run)).toMatchObject({status:'completed'});
+ expect(captured).toMatchObject({remainingToolCalls:0,availableTools:[]});
  expect(captured?.toolResults).toEqual([expect.objectContaining({status:'succeeded',data:{text:'虚构查询结果'}})]);expect(queries).toBe(1);
 });
 test('summary that cannot fit configured JSON section never advances the checkpoint',async()=>{

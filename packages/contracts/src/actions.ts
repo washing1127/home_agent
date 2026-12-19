@@ -60,9 +60,12 @@ export const TemporalValueSchema = StrictObject({
 });
 
 /** Local dates are supported only by health-event occurrence times. */
-export const HealthEventTimeSchema = StrictObject({
+export const HealthEventTimeSchema = Type.Object({
   ...TemporalValueSchema.properties,
   localDate: Type.Optional(Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$', maxLength: 10, description: '事件所属的当地日历日期；仅用于 day 精度，并显式提供 timezone。服务端计算索引边界，不代表事件发生在零点。' })),
+}, {
+  additionalProperties: false,
+  dependencies: { localDate: { properties: { precision: { const: 'day' }, timezone: { type: 'string' } }, required: ['timezone'] } },
 });
 
 export const QuantityValueSchema = StrictObject({

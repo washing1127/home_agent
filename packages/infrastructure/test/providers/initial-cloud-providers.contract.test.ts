@@ -361,3 +361,18 @@ test('generic provider invoke does not adapt application-shaped arbitrary JSON',
   const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: async () => response({ choices: [{ message: { content: JSON.stringify(structured) } }] }) });
   expect(await provider.invoke({}, attempt())).toMatchObject({ ok: true, value: structured });
 });
+
+test('DeepSeek rejects duplicate fields before they overwrite a reply', async () => {
+  const message = JSON.stringify({ text: '时刻 09:30，格式 {"a":1}', evidenceRefs: [], receiptRefs: [] });
+  const prefix = '{"protocol":"home-health-agent/model-turn/v1","schemaVersion":1,"kind":"final_response","message":';
+  for (const [body, valid] of [
+    [message, true],
+    [message + ',"message":' + message, false],
+    ['{"te\\u0078t":"旧值",' + message.slice(1), false],
+  ] as const) {
+    const content = prefix + body + '}';
+    const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: async () => response({ choices: [{ message: { content } }] }) });
+    const result = await provider.decideNextStep({ operation: 'decide_next_step', input: '{}' }, attempt());
+    expect(result).toMatchObject(valid ? { ok: true } : { ok: false, error: { code: 'provider_invalid_json', retryable: true } });
+  }
+});

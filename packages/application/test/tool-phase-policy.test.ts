@@ -35,3 +35,20 @@ test.each(['not_allowed', 'over_budget'] as const)('coordinator prevents %s tool
   expect(await agent.execute(IDS.household, IDS.run)).toMatchObject({ status: 'failed_terminal' });
   expect(calls).toBe(0);
 });
+
+test('a repeated lookup after the last allowed call can only compose a read-only answer',async()=>{
+ const profile=defaultHarnessProfile(),tools=new AgentToolRegistry(),store=new FakeAgentStore();
+ let calls=0, finals=0;
+ tools.register({name:'health_context.search',version:1,sideEffect:'read_only',inputSchema:Type.Object({}),outputSchema:Type.Object({}),async execute(){calls++;return {data:{},evidenceRefs:[]};}});
+ profile.tools.decision=['health_context.search'];
+ profile.tools.maxCalls=1;
+ const agent=new AgentRunCoordinator({store,tools,harnessProfile:profile,preserveModelReply:true,model:{async invoke(_run,request){
+  if(request.purpose==='decide_next_step')return {protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'tool_requests',requests:[{requestKey:'lookup',tool:'health_context.search',toolVersion:1,arguments:{},reasonCode:'missing_context'}]};
+  finals++;
+  expect(request.availableTools).toEqual([]);
+  expect(request.availableActions).toEqual([]);
+  return {protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',message:{text:'没有找到这条训练，暂时没改。',evidenceRefs:[],receiptRefs:[]}};
+ }}});
+ expect(await agent.execute(IDS.household,IDS.run)).toMatchObject({status:'completed'});
+ expect({calls,finals}).toEqual({calls:1,finals:1});
+});
