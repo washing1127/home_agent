@@ -70,7 +70,13 @@ export class RoutedConversationSummarizer implements ConversationSummarizer {
         const parts = formatter.formatToParts(new Date(message.createdAt));
         return [{ messageId: message.id, localDate: ['year', 'month', 'day'].map(type => parts.find(part => part.type === type)!.value).join('-') }];
       });
-      const body = JSON.stringify({ timezone: input.timezone, messages: input.messages, sourceDates, ...(input.previousSummary ? { previousSummary: input.previousSummary } : {}) });
+      // Cache keys and source anchors are server-owned. Echoing them in a new
+      // model response is invalid and can lose the entire summary update.
+      const prior = input.previousSummary;
+      const body = JSON.stringify({
+        timezone: input.timezone, messages: input.messages, sourceDates,
+        ...(prior ? {previousSummary: {text: prior.text, incomplete: prior.incomplete}} : {}),
+      });
       if (byteLength(body) > 48_000 || (input.previousSummary && byteLength(input.previousSummary.text) > 6000)) return { status: 'unavailable', reason: 'input_too_large' };
       const hash = fingerprint({ version: 1, input });
       if (cached) {

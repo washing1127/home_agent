@@ -1,4 +1,4 @@
-import { matchesMessage } from './evaluate';
+import { conversationMessages, matchesMessage } from './evaluate';
 import { createHash } from 'node:crypto';
 import { DeepSeekModelProvider } from '../../../infrastructure/src/providers/cloud/index';
 import { ContextAssembler } from '../../src/agent/context-assembler';
@@ -58,7 +58,7 @@ export async function compare(send:Transport, review?:(pair:number, arm:Arm, tex
           row.context = digest([other,messages.slice(1)]);
           row.instruction = digest(messages[0]);
           const expected = request.messages;
-          const dialogue = messages.slice(2);
+          const dialogue = conversationMessages(messages);
           const aligned = dialogue.length === expected.length && expected.every((m,i) =>
             matchesMessage(m,dialogue[i]));
           if (row.result !== 'not_sent' || !aligned ||

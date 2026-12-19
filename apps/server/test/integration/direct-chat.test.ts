@@ -30,7 +30,7 @@ test.each([false,true])('real database directly records memories and measurement
   }
   expect(request.priorReceipts.every(r=>r.status==='succeeded')).toBe(true);
   if(failure)throw new Error('fictional model failure');
-  return {protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',message:{text:original,evidenceRefs:[],receiptRefs:request.priorReceipts.map(r=>r.receiptRef)}};
+  return {protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',dietWriteStatus:'not_requested',message:{text:original,evidenceRefs:[],receiptRefs:request.priorReceipts.map(r=>r.receiptRef)}};
  }}});
  expect(await coordinator.execute(f.household.id,sent.run.id)).toEqual({status:'completed'});
  expect(await coordinator.execute(f.household.id,sent.run.id)).toEqual({status:'completed'});expect(decisions).toBe(1);

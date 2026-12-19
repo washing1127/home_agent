@@ -16,7 +16,8 @@ export type AuditBegin = { callId: string; householdId: string; runId?: string; 
 export type AuditFinish = { status: 'succeeded' | 'failed' | 'cancelled' | 'unknown'; finishedAt: Date; durationMs: number; usage?: Record<string, unknown>; estimatedCost?: string; currency?: string; pricingVersion?: string; httpStatus?: number; errorCategory?: string; cancellationRequested: boolean; responseAuditRef?: string };
 export interface ProviderCallAuditStore { begin(input: AuditBegin): Promise<string>; finish(callId: string, terminal: AuditFinish): Promise<boolean> }
 
-export type DialogueMessage = { role: 'user' | 'assistant'; content: string };
+export type DialogueMessage = { role: 'user' | 'assistant'; content: string }
+  | { role: 'system'; content: import('../agent/turn-reminders').DecisionReminder };
 /** Use dialogue when supported. input is the complete single-message fallback. */
 export type ModelRequest = Readonly<{ input: string; dialogue?: readonly DialogueMessage[]; systemPrompt?: string; operation: 'decide_next_step' | 'compose_final_response' }>;
 export type ModelResponse = Readonly<{ output: string; structured?: Readonly<Record<string, unknown>> }>;

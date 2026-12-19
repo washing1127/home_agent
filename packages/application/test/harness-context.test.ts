@@ -150,3 +150,48 @@ test('history escapes embedded protocol text and never reuses historical receipt
   expect(value.messages[1]!.text).toBe(text);
   expect(turn.dialogue!.at(-1)!.content).toBe(value.messages.at(-1)!.text);
 });
+
+test('consecutive unanswered user messages remain a single request after an older reply',async()=>{
+  const assemble = await assembler();
+  const value = request();
+  value.messages.unshift(
+    {role:'user', text:'虚构旧问题', evidenceRef:'old-user', trust:'untrusted_data'},
+    {role:'assistant', text:'虚构旧回答', evidenceRef:'old-answer', trust:'untrusted_data'},
+  );
+  const {dialogue} = assemble(parseHarnessProfile(example, ['nutrition.search', 'web_page.fetch']), 'decision', value);
+  expect(dialogue!.slice(-2)).toEqual(value.messages.slice(-2).map(({role,text})=>({role,content:text})));
+  expect(dialogue!.some(item=>item.role==='system')).toBe(false);
+});
+
+test('a failed summary can carry the missing complete turn within spare space, without promoting old sources',async()=>{
+  const assemble = await assembler();
+  const value = request();
+  value.messages = ['之前讨论的条件'.repeat(15), '旧回答', '最近的问题', '最近的回答', '继续'].map((text,i)=>({
+    text,role:i % 2 ? 'assistant' : 'user', trust:'untrusted_data', evidenceRef:'ref-'+i,
+  }));
+  value.conversationCoverage = {summaryStatus:'unavailable',incomplete:true};
+  value.conversationSummary = {text:'更早的话题',incomplete:false};
+  const profile = parseHarnessProfile(structuredClone(example), ['nutrition.search','web_page.fetch']);
+  profile.context.sections.find(s=>s.name==='recentMessages')!.maxTokens=320;
+  const section = profile.context.sections.find(s=>s.name==='conversationSummary')!;
+  const read = () => {
+    const turn = assemble(profile,'decision',value);
+    const background = JSON.parse(turn.dialogue![0]!.content);
+    expect(background.conversationCoverage).toEqual(value.conversationCoverage);
+    expect(background.outputReferences.evidenceRefs).not.toContain('ref-0');
+    expect(turn.estimatedInputTokens).toBeLessThanOrEqual(profile.limits.maxInputTokens);
+    const data = background.sections.find((s:{name:string})=>s.name==='conversationSummary').data;
+    expect(Buffer.byteLength(JSON.stringify(data))).toBeLessThanOrEqual(section.maxTokens);
+    expect(turn.report.find(s=>s.name==='conversationSummary')?.estimatedTokens).toBe(Buffer.byteLength(JSON.stringify(data)));
+    return data;
+  };
+  expect(read()).toEqual([value.conversationSummary,{incomplete:true,uncompressedHistory:[
+    {role:'user',text:value.messages[0]!.text}, {role:'assistant',text:'旧回答'},
+  ]}]);
+  expect(value.conversationSummary).toEqual({text:'更早的话题',incomplete:false});
+  section.maxTokens=125;
+  expect(read()).toEqual([value.conversationSummary]);
+  section.maxTokens=6144;
+  value.messages[1]!.parentMessageRef='ref-0';
+  expect(read()).toEqual([value.conversationSummary]);
+});

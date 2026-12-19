@@ -7,11 +7,15 @@ import type { ModelProvider, ModelRequest, ModelResponse } from '../providers/ty
 import { references, type ModelEngine, type ModelTurnRequest, type ReplyStream, type TrustedRunContext } from './types';
 import { protocolError } from './references';
 import { assembleHarnessTurn, type HarnessTurn } from './prompt-assembler';
+import { decisionReminders } from './turn-reminders';
 const RequestSchema = StrictObject({
-  dialogue: Type.Optional(Type.Array(StrictObject({
-    role: Type.Union([Type.Literal('user'), Type.Literal('assistant')]),
-    content: Type.String({maxLength:4_000_000}),
-  }), {minItems: 2})),
+  dialogue: Type.Optional(Type.Array(Type.Union([
+    StrictObject({
+      role: Type.Union([Type.Literal('user'), Type.Literal('assistant')]),
+      content: Type.String({maxLength:4_000_000}),
+    }),
+    StrictObject({ role: Type.Literal('system'), content: Type.Union(Object.values(decisionReminders).map(value => Type.Literal(value))) }),
+  ]), {minItems: 2})),
   input: Type.String({ maxLength: 4_000_000 }), systemPrompt: Type.Optional(Type.String({ maxLength: 65_536 })), operation: Type.Union([Type.Literal('decide_next_step'), Type.Literal('compose_final_response')]) });
 const ResponseSchema = StrictObject({ output: Type.String({ maxLength: 262_144 }), structured: Type.Optional(JsonValueRef) });
 /** Complete buffering is the safe fallback for the existing non-streaming Provider contract. */

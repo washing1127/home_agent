@@ -51,7 +51,11 @@ test('合并旧摘要与新增原话，来源列表只记本批，保留不完�
   if (first.status !== 'generated') throw new Error('summary missing');
   const next = await fake.summarizer.summarize({ ...input, previousSummary: first.summary, messages: [{ id: 'm4', role: 'user', text: '刚才说错了，是 22 公斤。' }] }, execution());
   expect(next).toMatchObject({ status: 'generated', summary: { sourceMessageIds: ['m4'], coveredThroughMessageId: 'm4', incomplete: true } });
-  expect(JSON.parse(fake.calls[1]!.request.input)).toMatchObject({ previousSummary: { text: summaryText }, messages: [{ text: '刚才说错了，是 22 公斤。' }] });
+  const sent = JSON.parse(fake.calls[1]!.request.input);
+  expect(sent.previousSummary).toEqual({text: summaryText, incomplete: true});
+  expect(sent.messages).toMatchObject([{ text: '刚才说错了，是 22 公斤。' }]);
+  expect(fake.calls[1]!.request.input).not.toContain(first.summary.fingerprint);
+  expect(first.summary.sourceMessageIds).toEqual(['m1','m2','m3']);
 });
 
 test('Provider 失败或非摘要动作输出只降级，不产生动作或虚构摘要', async () => {

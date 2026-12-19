@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { defaultHarnessProfile } from '../src/agent/harness-profile';
 import { dialogueCases } from './manual-evaluation/dialogue-cases';
-import { evaluateOffline, iterate, preview } from './manual-evaluation/evaluate';
+import { conversationMessages, evaluateOffline, iterate, preview } from './manual-evaluation/evaluate';
 import { replayProtocol, validReply } from './manual-evaluation/protocol-replay';
 
 function tinyHistory() {
@@ -52,7 +52,7 @@ test('schema errors stay separate from blank responses',async () => {
 test('the exported conversation ends with the original question and has no duplicate history',() => {
   const item = dialogueCases.find(c=>c.id==='reverse-question')!;
   const {messages} = preview(item,defaultHarnessProfile());
-  expect(messages.slice(2).map(({role,content})=>({
+  expect(conversationMessages(messages).map(({role,content})=>({
     role, text:role==='assistant' ? JSON.parse(content).message.text : content,
   }))).toEqual(item.request.messages.map(({role,text})=>({role,text})));
   for (const m of item.request.messages) expect(messages[1]!.content).not.toContain(m.text);

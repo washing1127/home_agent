@@ -5,6 +5,7 @@ import {reportedNumbers,turnFacts} from './turn-facts';
 import { DIET_INSTRUCTIONS, DIET_NUTRITION_INSTRUCTIONS, DIET_WORKFLOW_INSTRUCTIONS } from './skills/diet';
 import {readLabelNutrition} from '../nutrition/label-nutrition';
 import {dietFoodItems,dietFoodName} from '../nutrition/food-fields';
+import { decisionReminders, type DecisionReminder } from './turn-reminders';
 import { dialogueGroups } from './conversation-window';
 import { CONVERSATION_GUIDANCE } from './conversation-guidance';
 import { FAMILY_UPDATES_INSTRUCTIONS, eventLocalDate } from './skills/family-updates';
@@ -104,7 +105,7 @@ function adviceOnly(request: ModelTurnRequest, text: string) {
 }
 
 // Project only retained slots. Attachment text remains data under its parent.
-function projectDialogue(body: {memberScope?: ModelTurnRequest['memberScope']; sections: {name: ContextSectionName; data: unknown}[]}) {
+function projectDialogue(body: {memberScope?: ModelTurnRequest['memberScope']; sections: {name: ContextSectionName; data: unknown}[]}, reminder?: DecisionReminder) {
   type Message = ModelTurnRequest['messages'][number];
   const history: DialogueMessage[] = [];
   const current = body.sections.find(slot => slot.name === 'currentMessage')!.data as Message;
@@ -127,6 +128,8 @@ function projectDialogue(body: {memberScope?: ModelTurnRequest['memberScope']; s
   const dialogue: DialogueMessage[] = [
     {role:'user', content:JSON.stringify({...body, memberScope, sections})},
     ...history,
+    // Consecutive unanswered user messages are one combined request.
+    ...(reminder && history.at(-1)?.role === 'assistant' ? [{role:'system' as const, content:reminder}] : []),
     {role:'user', content:currentText || '（仅附件，无正文）'},
   ];
   return dialogue;
@@ -224,13 +227,19 @@ remainingToolCalls 是本轮剩余查询次数，按需要查最小范围。已�
       text:'完整回答', evidenceRefs:[], receiptRefs:request.priorReceipts.map(item=>item.receiptRef),
     }}}),
   };
+  // Old final_response examples have no per-turn action status. Keep the current
+  // decision rules next to the question, without modifying any past reply.
+  const correction = /更正|报错了|记错了|改成/u.test(request.messages[currentIndex]!.text);
+  const reminder = phase !== 'decision' || activeSkill ? undefined
+    : correction ? (activeDiet ? decisionReminders.dietCorrection : decisionReminders.correction)
+    : activeDiet ? decisionReminders.diet : decisionReminders.continuation;
   const coverageReserve = size(Object.keys(sections).map(name => ({ name, originalCount: 9999999, retainedCount: 9999999, estimatedTokens: 9999999, reason: 'section_budget' }))) + 512;
   // Reserve framing for each native message as well as the fallback representation.
   const estimate = (dialogue: DialogueMessage[]) => size(system) + 32 +
     Math.max(size(body), dialogue.reduce((bytes, item) => bytes + size(item.content) + 32, 0));
   const total = () => {
     body.outputReferences=outputReferenceChoices(slots);
-    return estimate(projectDialogue(body)) + coverageReserve;
+    return estimate(projectDialogue(body, reminder)) + coverageReserve;
   };
   const report: HarnessSectionReport[] = [];
   for (const section of profile.context.sections) {
@@ -260,15 +269,42 @@ remainingToolCalls 是本轮剩余查询次数，按需要查最小范围。已�
   for (const name of Object.keys(sections) as ContextSectionName[]) {
     if (!configured.has(name)) { const data = sections[name]; report.push({ name, originalCount: Array.isArray(data) ? data.length : 1, retainedCount: 0, estimatedTokens: 0, reason: 'disabled' }); }
   }
+  const summaryReport = report.find(section => section.name === 'conversationSummary');
+  // A failed refresh can leave a gap between the last saved summary and the
+  // recent window. Spend only unused summary space, never advance the checkpoint.
+  if (request.conversationCoverage?.summaryStatus === 'unavailable' && summaryReport &&
+      summaryReport.retainedCount === summaryReport.originalCount) {
+    const recent = slots.find(slot => slot.name === 'recentMessages');
+    const summary = slots.find(slot => slot.name === 'conversationSummary');
+    const limit = profile.context.sections.find(section => section.name === 'conversationSummary')?.maxTokens;
+    if (summary && limit && Array.isArray(summary.data) && Array.isArray(recent?.data) && recent.data.length) {
+      const omitted = history.slice(0, history.length - recent.data.length);
+      // Never split a turn or promote a derivative to an independent message.
+      if (omitted[0]?.role === 'user' && omitted.at(-1)?.role === 'assistant' &&
+          !omitted.some(message => message.parentMessageRef)) {
+        const previous = summary.data;
+        const uncompressedHistory = omitted.map(({role,text,createdAt}) => ({role,text,createdAt}));
+        const candidate = [...previous, {uncompressedHistory, incomplete:true}];
+        if (size(candidate) <= limit) {
+          summary.data = candidate;
+          if (total() > profile.limits.maxInputTokens) summary.data = previous;
+          else {
+            summaryReport.originalCount++;
+            summaryReport.retainedCount++;
+            summaryReport.estimatedTokens = size(candidate);
+          }
+        }
+      }
+    }
+  }
   body.contextCoverage = report;
-  const summaryReport=report.find(section=>section.name==='conversationSummary');
   if(summaryReport&&summaryReport.originalCount>summaryReport.retainedCount)body.conversationCoverage={summaryStatus:'unavailable',incomplete:true};
   const retrieval = report.find(section => section.name === 'retrievedContext');
   if (retrieval && retrieval.originalCount > retrieval.retainedCount && body.retrievalCoverage) {
     body.retrievalCoverage = { ...body.retrievalCoverage, truncated: true, includedCount: retrieval.retainedCount, truncationReasons: [...body.retrievalCoverage.truncationReasons, `harness_${retrieval.reason ?? 'disabled'}`] };
   }
   body.outputReferences=outputReferenceChoices(slots);
-  const dialogue = projectDialogue(body);
+  const dialogue = projectDialogue(body, reminder);
   const estimatedInputTokens = estimate(dialogue);
   if (estimatedInputTokens > profile.limits.maxInputTokens) fail('HARNESS_REQUIRED_CONTEXT_TOO_LARGE');
   return { dialogue, messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(body) }], report, estimatedInputTokens, estimator: 'utf8_bytes_upper_bound' };

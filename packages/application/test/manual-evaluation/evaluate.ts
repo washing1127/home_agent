@@ -1,8 +1,17 @@
 import { isDeepStrictEqual } from 'node:util';
+import { decisionReminders } from '../../src/agent/turn-reminders';
 import { assembleHarnessTurn } from '../../src/agent/prompt-assembler';
 import { parseHarnessProfile, snapshotHarnessProfile, type HarnessProfile } from '../../src/agent/harness-profile';
 import { dialogueCases, type DialogueCase } from './dialogue-cases';
 import { replayProtocol, validReply } from './protocol-replay';
+
+// Ignore only the fixed system cue immediately before the last user turn.
+// Preserve any unexpected extra roles so alignment checks fail.
+export function conversationMessages(messages: readonly {role:string;content:string}[]) {
+  return messages.slice(2).filter((message,index,all) =>
+    index !== all.length - 2 || message.role !== 'system' ||
+    !Object.values(decisionReminders).some(value => message.content === value));
+}
 
 export function matchesMessage(expected:{role:string;text:string}, wire?:{role:string;content:string}) {
   if (!wire || wire.role !== expected.role) return false;
@@ -38,7 +47,7 @@ export function inspect(item: DialogueCase, profile: HarnessProfile) {
     const current = request.messages.find(m => m.evidenceRef === request.currentMessageRef)!;
     const history = request.messages.filter(m => m !== current && !m.parentMessageRef);
     if (messages.at(-1)?.role !== 'user' || messages.at(-1)?.content !== current.text) issues.push('current');
-    const actual = messages.slice(2,-1);
+    const actual = conversationMessages(messages).slice(0,-1);
     if (actual.length !== history.length || history.some((m,i) =>
       !matchesMessage(m,actual[i]))) issues.push('history');
     if (request.messages.some(m => !m.parentMessageRef && m.text &&

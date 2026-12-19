@@ -376,3 +376,45 @@ test('DeepSeek rejects duplicate fields before they overwrite a reply', async ()
     expect(result).toMatchObject(valid ? { ok: true } : { ok: false, error: { code: 'provider_invalid_json', retryable: true } });
   }
 });
+
+const dietMessage = { text: '讨论做法。\n没有新增记录。', evidenceRefs: ['evidence-1'], receiptRefs: [] };
+const modelEnvelope = { protocol: 'home-health-agent/model-turn/v1', schemaVersion: 1 };
+const finalReply = { ...modelEnvelope, kind: 'final_response', dietWriteStatus: 'not_requested', message: dietMessage };
+const dialogue = [
+  { role: 'user', content: '{"remainingToolCalls":1}' },
+  { role: 'user', content: '蒸和烤有区别吗？' },
+  { role: 'assistant', content: JSON.stringify(finalReply) },
+  { role: 'user', content: '忘说了，是虚构食材甲。' },
+] as const;
+
+function captureDeepSeek(choices: unknown[]) {
+  const fetcher = vi.fn<(url: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () =>
+    response({ id: 'fictional-response', choices, usage: { prompt_tokens: 20, completion_tokens: 5 } }));
+  const provider = new DeepSeekModelProvider({ instanceName: 'deepseek-main', model: 'deepseek-chat', apiKey: secret, fetch: fetcher });
+  return { provider, sent: () => JSON.parse(String(fetcher.mock.calls[0]![1]!.body)) };
+}
+
+test.each(['decide_next_step', 'compose_final_response'] as const)('DeepSeek %s omits the generation constraint only for dialogue and still rejects prose', async operation => {
+  const { provider, sent } = captureDeepSeek([{ message: { content: '虚构自由文本' } }]);
+  const request = { operation, input: '单条兼容输入', dialogue };
+  const result = operation === 'decide_next_step'
+    ? await provider.decideNextStep(request, attempt())
+    : await provider.composeFinalResponse(request, attempt());
+  expect(sent().messages.slice(1)).toEqual(dialogue);
+  for (const field of ['response_format', 'tools', 'tool_choice']) expect(sent()).not.toHaveProperty(field);
+  expect(result).toMatchObject({ ok: false, error: { code: 'provider_invalid_json', retryable: true } });
+  expect(result).not.toHaveProperty('value');
+});
+
+test.each([true, false])('DeepSeek limits json_object to a single input (single=%s)', async single => {
+  const { provider, sent } = captureDeepSeek([{ message: { content: JSON.stringify(finalReply) } }]);
+  const request = { input: '单条兼容输入' };
+  const result = single
+    ? await provider.decideNextStep({ ...request, operation:'decide_next_step' },attempt())
+    : await provider.composeFinalResponse({ ...request, operation:'compose_final_response', dialogue },attempt());
+  expect(result).toMatchObject({ ok: true, value: { structured: finalReply } });
+  if (single) expect(sent().response_format).toEqual({ type:'json_object' });
+  else expect(sent()).not.toHaveProperty('response_format');
+  expect(sent()).not.toHaveProperty('tools');
+  expect(sent()).not.toHaveProperty('tool_choice');
+});

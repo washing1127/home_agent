@@ -94,15 +94,36 @@ test('uploaded attachment id is included when the message is submitted', async (
   await expect.poll(() => submitted).toMatchObject({ attachmentIds: [attachmentId] });
 });
 
-test('pending confirmation can be approved through the server route', async ({ page }) => {
+// Historical cards may still be present in a response. Current chat sends the
+// user's own words; only the server can interpret them and execute an action.
+async function submitFollowUp(page: Page, text: string) {
+  const submissions: unknown[] = [];
+  await page.route('**/api/v1/conversations/current/messages', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    submissions.push(route.request().postDataJSON());
+    await route.fulfill({status:202,json:api({
+      message:{id:'018f0f65-5c14-7d0e-8000-000000000060',originalText:text,attachmentIds:[]},
+      run:{id:'018f0f65-5c14-7d0e-8000-000000000061',status:'queued',processingVersion:'2'},
+      supersededRunIds:[],
+    })});
+  });
+  await page.getByRole('textbox',{name:'消息',exact:true}).fill(text);
+  await page.getByRole('button',{name:'发送'}).click();
+  await expect(page.getByRole('article').filter({hasText:text}).getByRole('img',{name:'消息已保存'})).toBeVisible();
+  expect(submissions).toEqual([{schemaVersion:1,clientMessageKey:expect.any(String),text}]);
+}
+
+test('a historical pending item is handled by explicit chat reply, without a confirmation card', async ({ page }) => {
   await mockSignedInChat(page);
   const confirmationId='018f0f65-5c14-7d0e-8000-000000000020';
   await page.route('**/api/v1/conversations/current/messages*', route => route.fulfill({json:api({items:[{id:'018f0f65-5c14-7d0e-8000-000000000021',sequenceNo:'1',role:'assistant',createdAt:'2026-09-20T00:00:00.000Z',content:{kind:'text',text:'请确认'},attachments:[],deliveryState:'saved',assistantState:'complete',cards:[{kind:'confirmation',confirmation:{id:confirmationId,entityVersion:'1',status:'pending',summary:'记录虚构事实',about:'王阿姨',editFields:[]}}]}],hasMore:false})}));
   let resolved=false;
   await page.route(`**/api/v1/confirmations/${confirmationId}/resolve`,async route=>{resolved=true;await route.fulfill({json:api({confirmationId,status:'confirmed',messageId:'018f0f65-5c14-7d0e-8000-000000000022',receipt:{}})});});
   await page.goto('/');
-  await page.getByRole('button',{name:'确认记录'}).click();
-  await expect.poll(()=>resolved).toBe(true);
+  await expect(page.getByText('请确认',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'确认记录'})).toHaveCount(0);
+  await submitFollowUp(page,'确认刚才那一项。');
+  expect(resolved).toBe(false);
 });
 
 test('menu restores focus, broken avatars fall back, and attachment and microphone failures stay operable',async({page,context})=>{
@@ -117,14 +138,23 @@ test('menu restores focus, broken avatars fall back, and attachment and micropho
   await page.getByRole('button',{name:'开始录音'}).click();await expect(page.getByRole('alert')).toContainText(/麦克风|录音/);
 });
 
-test('completed replies expose tts and memory editing without enabling controls on streaming replies',async({page})=>{
+test('only completed replies expose TTS and historical memory corrections use chat',async({page})=>{
   await mockSignedInChat(page);const memoryId='018f0f65-5c14-7d0e-8000-000000000050';
   await page.route('**/api/v1/conversations/current/messages*',route=>route.fulfill({json:api({items:[
     {id:'018f0f65-5c14-7d0e-8000-000000000052',sequenceNo:'2',role:'assistant',createdAt:'2026-09-20T00:00:01.000Z',content:{kind:'text',text:'仍在整理'},attachments:[],deliveryState:'saved',assistantState:'streaming',cards:[]},
     {id:'018f0f65-5c14-7d0e-8000-000000000051',sequenceNo:'1',role:'assistant',createdAt:'2026-09-20T00:00:00.000Z',content:{kind:'text',text:'完整回复'},attachments:[],deliveryState:'saved',assistantState:'complete',cards:[{kind:'memory',memory:{id:memoryId,entityVersion:'1',status:'active',summary:'体重 70 kg',about:'小安'}}]},
   ],hasMore:false})}));
-  await page.route(`**/api/v1/memories/${memoryId}`,route=>route.fulfill({json:api({id:memoryId,status:'active',version:1,summary:'体重 70 kg',editMode:'fields',fields:[{key:'value',label:'数值',kind:'number',value:'70'},{key:'unit',label:'单位',kind:'unit',value:'kg'}]})}));
-  await page.goto('/');await expect(page.getByRole('button',{name:'播放回复'})).toHaveCount(1);await page.getByRole('button',{name:'修改记忆'}).click();await expect(page.getByRole('dialog',{name:'修改记忆'})).toBeVisible();await expect(page.getByLabel('数值')).toHaveValue('70');
+  const memoryCalls: string[] = [];
+  await page.route(`**/api/v1/memories/${memoryId}`,async route=>{
+    memoryCalls.push(route.request().method());
+    await route.abort();
+  });
+  await page.goto('/');
+  await expect(page.getByText('完整回复',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'播放回复'})).toHaveCount(1);
+  await expect(page.getByRole('button',{name:'修改记忆'})).toHaveCount(0);
+  await submitFollowUp(page,'刚才的体重报错了，请改成 69 公斤。');
+  expect(memoryCalls).toEqual([]);
 });
 
 test('image history shows the original and caption after reload without exposing vision text',async({page},testInfo)=>{
@@ -133,7 +163,8 @@ test('image history shows the original and caption after reload without exposing
  const attachment={id:'018f0f65-5c14-7d0e-8000-000000000099',entityVersion:'1',fileName:'meal.png',mediaType:'image/png',sizeBytes:100,uploadState:'stored',processingState:'completed',extractedText:'INTERNAL VISION DESCRIPTION'};
  await page.route('**/api/v1/conversations/current/messages*',route=>route.fulfill({json:api({items:[{id:'018f0f65-5c14-7d0e-8000-000000000031',sequenceNo:'1',role:'user',createdAt:'2026-12-08T03:43:00.000Z',content:{kind:'text',text:'午餐'},attachments:[attachment],deliveryState:'saved'}],hasMore:false})}));
  const picture=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAoAAAAHgCAIAAAC6s0uzAAAHZElEQVR4nO3VQQ0AIBDAsFOLFrSgEhfsQZMK2G+zzwIAHpu8AAA+ZMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgIABA0DAgAEgYMAAEDBgAAgYMAAEDBgAAgYMAAEDBoCAAQNAwIABIGDAABAwYAAIGDAABAwYAAIGDAABAwaAgAEDQMCAASBgwAAQMGAACBgwAAQMGAACBgwAAQMGgMAFukfwCc3wPs8AAAAASUVORK5CYII=','base64');
- await page.route('**/api/v1/attachments/*/content',route=>route.fulfill({contentType:'image/png',body:picture}));
+ // The original opens in a popup. Its first navigation belongs to the browser context.
+ await page.context().route('**/api/v1/attachments/*/content',route=>route.fulfill({contentType:'image/png',body:picture}));
  await page.goto('/');
  for(let i=0;i<2;i++){
   const image=page.getByAltText('meal.png');

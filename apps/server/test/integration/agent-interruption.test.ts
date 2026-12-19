@@ -86,7 +86,7 @@ test('场景31：连续补充产生新Run并重新综合此前消息', async () 
   const model: ModelEngine = { async invoke(_run, request) {
     captured.push(request.messages.map(message => message.text));
     const text = captured.length === 1 ? '首次综合：虚构早餐。' : '重新综合：虚构早餐，加上刚补充的虚构午餐。';
-    return { ...response, message: { ...response.message, text } };
+    return { ...response, dietWriteStatus: 'needs_clarification', message: { ...response.message, text } };
   } };
   const first = await ingress.submit(identity, { schemaVersion: 1, clientMessageKey: 'supplement-first', text: '今天吃了虚构早餐' });
   expect(await new AgentRunCoordinator({ store: database.agentRuns, model }).execute(identity.householdId, first.run.id)).toEqual({ status: 'completed' });
@@ -226,7 +226,15 @@ test('C1 真实数据库部分确认崩溃恢复固定A/B/C映射，只批准原
     if (request.purpose === 'compose_final_response') return { ...response, message: { ...response.message, receiptRefs: request.priorReceipts.map(item => item.receiptRef) } };
     return { protocol: MODEL_TURN_PROTOCOL, schemaVersion: 1, kind: 'action_proposals', proposals: ['A', 'B', 'C'].map(key => ({ proposalKey: key, action: 'memory.propose' as const, actionVersion: 1 as const, sourceRefs: [request.messages[0]!.evidenceRef], payload: { relatedMemberRefs: [request.members[0]!.memberRef], memoryKind: 'health_fact' as const, sensitivity: 'critical' as const, contentSchemaVersion: 1 as const, content: { fieldType: 'allergy', text: `虚构候选${key}` } } })) };
   } };
-  await new AgentRunCoordinator({ store: database.agentRuns, model: candidates }).execute(identity.householdId, first.run.id);
+  // Only the seed run uses the legacy recording policy. New chats write
+  // directly, but must still be able to resolve existing pending candidates.
+  const legacyStore = {
+    ...database.agentRuns,
+    services: (run: Parameters<typeof database.agentRuns.services>[0]) =>
+      ({ ...database.agentRuns.services(run), directRecording: false }),
+  };
+  expect(await new AgentRunCoordinator({ store: legacyStore, model: candidates }).execute(identity.householdId, first.run.id))
+    .toEqual({status:'completed_needs_confirmation'});
   const pendingBefore = (await database.repositories.confirmationRequests.listIncludingHistory(identity.householdId)).items.sort((a,b) => a.id.localeCompare(b.id)); expect(pendingBefore).toHaveLength(3);
   const confirmRun = (await ingress.submit(identity, { schemaVersion: 1, clientMessageKey: 'approve-two', text: '确认前两项' })).run;
   let crash = true;

@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { conversationMessages } from './manual-evaluation/evaluate';
 import { compare } from './manual-evaluation/compare';
 import { validReply } from './manual-evaluation/protocol-replay';
 
@@ -93,7 +94,9 @@ test('verification sends only the actual default wire representation once per ca
   for(const body of sent) {
     const {messages}=JSON.parse(body);
     expect(messages.at(-1).role).toBe('user');
-    expect(JSON.parse(messages.at(-2).content)).toMatchObject({
+    const previous = conversationMessages(messages).at(-2)!;
+    expect(previous.role).toBe('assistant');
+    expect(JSON.parse(previous.content)).toMatchObject({
       kind:'final_response',message:{text:expect.any(String),receiptRefs:[],evidenceRefs:[]},
     });
   }
