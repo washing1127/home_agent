@@ -1,4 +1,5 @@
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { ScaleBar, type ScaleAccess } from '../features/scale/ScaleBar';
 import { FamilyPage, type FamilyAccess } from '../features/family/FamilyPage';
 import { useEffect, useRef, useState } from 'react';
 import type { UiPreferencesView } from '@home-health/contracts';
@@ -24,6 +25,7 @@ export interface PwaUiModel {
 }
 
 export interface AppProps {
+  readonly scale?: ScaleAccess | undefined;
   readonly family?: FamilyAccess | undefined;
   readonly model?: PwaUiModel | undefined;
   readonly actions?: PwaUiActions | undefined;
@@ -45,7 +47,7 @@ function LoginView({ onLogin, error }: { readonly onLogin?: PwaUiActions['onLogi
   </main>;
 }
 
-function ChatHome({ model, actions, family }: AppProps & { readonly model: PwaUiModel }) {
+function ChatHome({ model, actions, family, scale }: AppProps & { readonly model: PwaUiModel }) {
   const location = useLocation();
   const navigate = useNavigate();
   const managing = !!family && location.hash === '#family';
@@ -101,6 +103,7 @@ function ChatHome({ model, actions, family }: AppProps & { readonly model: PwaUi
           }} : {})}
           onLogout={()=>{void actions?.onLogout?.();}} />
       </div>
+      {scale && !managing && <ScaleBar {...scale} offline={offline}/>}
     </header>
     <PrimaryStatus input={{connection:member.connection,hasUnsentMessage:offline && offlineDraft,hasSavedAgentFailure:messages.some(message=>message.delivery==='saved'&&message.assistantState==='failed'),hasSavedAttachmentFailure:Boolean(model.processingFailures?.length),hasUnsavedAttachmentFailure:Boolean(model.attachments?.some(item=>item.state==='failed'&&!item.serverId)),...(model.actionError?{actionError:model.actionError}:{})}}/>
     <ChatScreen messages={messages} attachments={model.attachments} processingFailures={model.processingFailures} actions={actions} activity={member.connection==='online'?model.assistantActivity:member.connection==='reconnecting'&&model.assistantActivity?'reconnecting':undefined} />
@@ -111,10 +114,10 @@ function ChatHome({ model, actions, family }: AppProps & { readonly model: PwaUi
   </>;
 }
 
-export function App({ model = defaultModel, actions, family }: AppProps) {
+export function App({ model = defaultModel, actions, family, scale }: AppProps) {
   return (
     <Routes>
-      <Route path="/" element={<ChatHome model={model} actions={actions} family={family} />} />
+      <Route path="/" element={<ChatHome model={model} actions={actions} family={family} scale={scale} />} />
       <Route path="*" element={<main><h1>页面不存在</h1></main>} />
     </Routes>
   );

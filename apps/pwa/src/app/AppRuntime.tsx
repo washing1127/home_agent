@@ -3,6 +3,7 @@ import type { Static } from '@sinclair/typebox';
 import { MessageViewSchema, SafeError, type SessionView, type UiPreferencesView } from '@home-health/contracts';
 import { Outbox } from './Outbox';
 import { ApiClient } from '../api/http-client';
+import { createScaleApi } from '../features/scale/api';
 import { createFamilyApi } from '../features/family/api';
 import { createSseClient } from '../api/sse-client';
 import type { AttachmentModel, ChatMessage, ConnectionState } from '../features/chat/types';
@@ -86,6 +87,7 @@ export async function startTtsAudio(audio:HTMLAudioElement,onStatus:(status:NonN
 
 export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   const runtimeClient = useMemo(() => client ?? new ApiClient(), [client]);
+  const scaleApi = useMemo(() => createScaleApi(runtimeClient), [runtimeClient]);
   const familyApi = useMemo(() => createFamilyApi(runtimeClient), [runtimeClient]);
   const [session, setSession] = useState<SessionView>();
   const [connection, setConnection] = useState<ConnectionState>(navigator.onLine ? 'online' : 'offline');
@@ -292,7 +294,10 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   };
   const model: PwaUiModel = useMemo(() => ({ session: session ? { kind: 'active', memberName: session.memberName, connection } : sessionInvalid ? { kind: 'invalid' } : { kind: 'invite' }, messages:[...messages,...pending], attachments:draft, processingFailures, todos: [], uiPreferences, ...(assistantActivity?{assistantActivity}:{}), ...(memoryEditor?{memoryEditor}:{}), ...(actionError ? { actionError } : {}) }), [actionError, assistantActivity, draft, pending, processingFailures, connection, memoryEditor, messages, session, sessionInvalid, uiPreferences]);
   const generation = sessionGeneration.current;
-  return <App key={identityEpoch} model={model} family={session?.features?.includes('family_admin') ? {
+  return <App key={identityEpoch} model={model} scale={session ? {
+    api:scaleApi,
+    onExpired:()=>{ if (generation===sessionGeneration.current) clearSession(true); },
+  } : undefined} family={session?.features?.includes('family_admin') ? {
     api:familyApi, timezone:session.timezone,
     onDenied:expired=>{
       if (generation!==sessionGeneration.current) return;
