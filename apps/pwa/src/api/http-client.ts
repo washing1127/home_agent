@@ -137,15 +137,19 @@ export class ApiClient {
 
   async patch<T extends TSchema>(path:string,body:unknown,schema:T,signal?:AbortSignal):Promise<Static<T>>{return this.request(path,schema,{method:'PATCH',body,...(signal===undefined?{}:{signal})});}
 
-  private async request<T extends TSchema>(path: string, schema: T, options: Readonly<{ method: 'GET' | 'POST' | 'PUT' | 'PATCH'; body?: unknown; signal?: AbortSignal }>): Promise<Static<T>> {
-    const headers = new Headers({ accept: 'application/json' });
+  postImage<T extends TSchema>(path: string, image: Blob, schema: T, headers: Record<string,string>, signal: AbortSignal) {
+    return this.request(path, schema, {method:'POST', image, headers, signal});
+  }
+
+  private async request<T extends TSchema>(path: string, schema: T, options: Readonly<{ method: 'GET' | 'POST' | 'PUT' | 'PATCH'; body?: unknown; image?: Blob; headers?: Record<string,string>; signal?: AbortSignal }>): Promise<Static<T>> {
+    const headers = new Headers({ accept: 'application/json', ...options.headers });
     if (options.method !== 'GET') {
-      headers.set('content-type', 'application/json');
+      headers.set('content-type', options.image?.type ?? 'application/json');
       if (this.#csrfToken) headers.set('x-csrf-token', this.#csrfToken);
     }
     let response: Response;
     try {
-      response = await this.#fetch(path, { method: options.method, credentials: 'same-origin', cache: 'no-store', headers, ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }), ...(options.signal === undefined ? {} : { signal: options.signal }) });
+      response = await this.#fetch(path, { method: options.method, credentials: 'same-origin', cache: 'no-store', headers, ...(options.image ? {body:options.image} : options.body === undefined ? {} : { body: JSON.stringify(options.body) }), ...(options.signal === undefined ? {} : { signal: options.signal }) });
     } catch (cause) {
       throw new SafeError({ code: 'TEMPORARILY_UNAVAILABLE', category: 'provider', retryable: true, userMessage: '网络暂时不可用，请稍后重试。', cause });
     }

@@ -3,6 +3,7 @@ import type { Static } from '@sinclair/typebox';
 import { MessageViewSchema, SafeError, type SessionView, type UiPreferencesView } from '@home-health/contracts';
 import { Outbox } from './Outbox';
 import { ApiClient } from '../api/http-client';
+import { createFamilyApi } from '../features/family/api';
 import { createSseClient } from '../api/sse-client';
 import type { AttachmentModel, ChatMessage, ConnectionState } from '../features/chat/types';
 import { App, type PwaUiModel } from './App';
@@ -85,6 +86,7 @@ export async function startTtsAudio(audio:HTMLAudioElement,onStatus:(status:NonN
 
 export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   const runtimeClient = useMemo(() => client ?? new ApiClient(), [client]);
+  const familyApi = useMemo(() => createFamilyApi(runtimeClient), [runtimeClient]);
   const [session, setSession] = useState<SessionView>();
   const [connection, setConnection] = useState<ConnectionState>(navigator.onLine ? 'online' : 'offline');
   const [messages, setMessages] = useState<readonly ChatMessage[]>([]);
@@ -289,7 +291,21 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
     confirmationRequests.current.set(id,{operation,promise});return promise;
   };
   const model: PwaUiModel = useMemo(() => ({ session: session ? { kind: 'active', memberName: session.memberName, connection } : sessionInvalid ? { kind: 'invalid' } : { kind: 'invite' }, messages:[...messages,...pending], attachments:draft, processingFailures, todos: [], uiPreferences, ...(assistantActivity?{assistantActivity}:{}), ...(memoryEditor?{memoryEditor}:{}), ...(actionError ? { actionError } : {}) }), [actionError, assistantActivity, draft, pending, processingFailures, connection, memoryEditor, messages, session, sessionInvalid, uiPreferences]);
-  return <App key={identityEpoch} model={model} actions={{
+  const generation = sessionGeneration.current;
+  return <App key={identityEpoch} model={model} family={session?.features?.includes('family_admin') ? {
+    api:familyApi, timezone:session.timezone,
+    onDenied:expired=>{
+      if (generation!==sessionGeneration.current) return;
+      if (expired) return clearSession(true);
+      setSession({...session,features:session.features.filter(f=>f!=='family_admin')});
+      setActionError('当前账号没有家庭管理权限。');
+    },
+    onSelfChange:(name,avatarChanged)=>{
+      if (generation!==sessionGeneration.current) return;
+      if (name!==session.memberName) setSession({...session,memberName:name});
+      if (avatarChanged) void load(session);
+    },
+  } : undefined} actions={{
     onLogin: async (username) => {const generation=++sessionGeneration.current;loadGeneration.current+=1;processingVersion.current=undefined;replyActivity.current.reset();confirmationKeys.current.clear();confirmationRequests.current.clear();confirmedOperations.current.clear();setAssistantActivity(undefined);setActionError(undefined);setMemoryEditor(undefined);setUiPreferences(defaultUiPreferences());try{const active=await runtimeClient.login(username);if(generation!==sessionGeneration.current)return;runtimeClient.setCsrfToken(active.csrfToken);setSessionInvalid(false);setSession(active);setIdentityEpoch(current=>current+1);await load(active);}catch{if(generation===sessionGeneration.current)setActionError('无法登录，请检查用户名或稍后重试。');}},
     onLogout:async()=>{clearSession(false);await runtimeClient.logout().catch(()=>undefined);},
     onSend:text=>{
