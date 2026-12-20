@@ -119,6 +119,7 @@ test('terminal progress waits for its reply in the message page without a blank 
  let pending=false;
  const client={setCsrfToken:vi.fn(),getSession:async()=>session('甲','a'),getMessages:()=>pending?new Promise(resolve=>{finishPage=resolve;}):Promise.resolve({items:[],hasMore:false}),getUiPreferences:async()=>preferences('a',1),isReachable:async()=>true,getCurrentState:async()=>({conversation:{id:'c',processingVersion:'1',eventWatermark:'0',latestSequenceNo:'0'},activeRuns:pending?[]:[{id:'r',processingVersion:'1',entityVersion:'1',status:'queued'}],attachments:[],confirmations:[]})} as unknown as ApiClient;
  render(<AppRuntime client={client}/>);await waitFor(()=>expect(capture.props?.model.assistantActivity).toBe('replying'));
+ await waitFor(()=>expect(capture.onEvent).toBeTypeOf('function'));
  pending=true;
  act(()=>capture.onEvent!({eventId:'1',eventType:'agent_run_progress',entityVersion:'2',payload:{runId:'r',status:'completed'}}));
  expect(capture.props?.model.assistantActivity).toBe('replying');
