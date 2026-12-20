@@ -389,3 +389,86 @@ test('a chat alias cannot redirect a known relative or be set through a quotatio
   expect((await replies())[0]).toContain('其他家人');
   expect((await context.query('select alias from member_aliases where speaker_id=$1',[speaker])).rows).toHaveLength(0);
 });
+
+async function weighing() {
+  const {household,operator,subject}=await createFictionalHousehold(database);
+  const householdId=household.id;
+  async function phone(memberId:string) {
+    const {sessionId}=await createTestSession(database,householdId,memberId);
+    const conversation=await database.repositories.conversations.create(householdId,{ownerMemberId:memberId});
+    const actor={householdId,operatorMemberId:memberId,sessionId};
+    return {
+      async weigh(subjectId:string,grams:number) {
+        const requestId=crypto.randomUUID();
+        await database.scale.start(actor,requestId,subjectId,true);
+        expect(await database.scale.report(householdId,{requestId,status:'completed',grams})).toBe(true);
+      },
+      async ask(text:string) {
+        const {run}=await createReliableMessageIngress(database.messageStore).submit(actor,
+          {schemaVersion:1,clientMessageKey:crypto.randomUUID(),text});
+        const sent:ModelRequest[]=[];
+        const model=await engine(request=>{sent.push(request);return success({...final(),dietWriteStatus:'not_requested'});});
+        const coordinator=new AgentRunCoordinator({store:database.agentRuns,model,harnessProfile:defaultHarnessProfile(),preserveModelReply:true});
+        for(let n=0;n<2;n++)expect((await coordinator.execute(householdId,run.id)).status).toBe('completed');
+        const replies=await context.query<{original_text:string}>(
+          "SELECT original_text FROM messages WHERE conversation_id=$1 AND role='assistant' ORDER BY sequence_no DESC",
+          [conversation.id]);
+        return {reply:replies.rows[0]!.original_text,sent};
+      },
+    };
+  }
+  return {householdId,operator,subject,phone,...await phone(operator.id)};
+}
+
+test('旧体重和早餐之后连续称重，问记了吗只核对最新一笔，不把已入档读数再写一次',async()=>{
+  const t=await weighing();
+  await t.ask('昨天体重70公斤，早餐吃了虚构面包。这样的早餐怎么样？');
+  await t.weigh(t.operator.id,68_550);
+  await t.weigh(t.operator.id,67_250);
+  const {reply,sent}=await t.ask('记了吗？');
+  expect(reply).toBe('已记录，你这次的体重是 67.25 公斤。');
+  expect(reply).not.toMatch(/70|早餐|68\.55/);
+  expect(sent).toHaveLength(0);
+  expect((await database.repositories.healthEvents.listIncludingHistory(t.householdId)).items).toHaveLength(2);
+  expect((await context.query("SELECT id FROM messages WHERE role='assistant'")).rows).toHaveLength(2);
+});
+
+test('代称按实际测量人答复，另一人的对话以及后续换话题均不继承称重回执',async()=>{
+  const t=await weighing();
+  await t.weigh(t.subject.id,24_650);
+  const who=await database.repositories.members.create(t.householdId,{displayName:'虚构家人',preferredName:'虚构家人',memberKind:'login_capable',role:'member',status:'active'});
+  const other=await t.phone(who.id);
+  expect((await other.ask('记了吗？')).reply).toBe('旧体重为70公斤。');
+  const {reply}=await t.ask('刚才的体重记录好了吗？');
+  expect(reply).toContain(t.subject.displayName);
+  expect(reply).toContain('24.65 公斤');
+  await t.weigh(t.operator.id,61_550);
+  expect((await t.ask('早餐记了吗？')).sent.length).toBeGreaterThan(0);
+  const later=await t.ask('记了吗？');
+  expect(later.sent.length).toBeGreaterThan(0);
+  expect(JSON.parse(later.sent[0]!.input).turnFacts.previousScaleReading).toBeUndefined();
+});
+
+test('普通追问能看到只读的上次称重事实，原始设备消息不作为新口述或本轮写入',async()=>{
+  const t=await weighing();
+  await t.weigh(t.subject.id,23_450);
+  const {sent}=await t.ask('跟上次比呢？');
+  const body=JSON.parse(sent[0]!.input);
+  const fact=body.turnFacts.previousScaleReading;
+  expect(fact).toMatchObject({status:'effective',kg:23.45,measuredAt:expect.any(String)});
+  expect(fact.memberRef).not.toBe(body.identity.operatorMemberRef);
+  expect(body.turnFacts.currentActions).toEqual([]);
+  expect(sent[0]!.input).not.toContain(t.subject.id);
+  expect(sent[0]!.input).not.toContain('沃莱 A1 实测');
+});
+
+test('上一笔称重被撤回后不报成功，也不回退到更早的有效体重',async()=>{
+  const t=await weighing();
+  await t.weigh(t.operator.id,69_500);
+  await t.weigh(t.operator.id,68_500);
+  await context.query("UPDATE health_events SET confirmation_status='withdrawn' WHERE household_id=$1 AND event_data_json->>'value'='68.5'",[t.householdId]);
+  const {reply,sent}=await t.ask('保存了吗');
+  expect(reply).toContain('无法确认');
+  expect(reply).not.toMatch(/68|69|70/);
+  expect(sent).toHaveLength(0);
+});

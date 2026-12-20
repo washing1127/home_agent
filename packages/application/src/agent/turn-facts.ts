@@ -25,6 +25,7 @@ export function turnFacts(request:ModelTurnRequest) {
   const scope=request.memberScope;
   const clock=request.timeContext;
   return {
+    ...(request.previousScaleReading ? {previousScaleReading:request.previousScaleReading} : {}),
     ...(scope?.status==='resolved' ? {subjectRefs:scope.targetMemberRefs} : {}),
     ...(clock ? {currentDate:clock.localDate,previousDate:relativeDate(clock,'昨天'),twoDaysAgo:relativeDate(clock,'前天')} : {}),
     currentActions:request.priorReceipts.map(({action,status,result})=>({action,status,eventKind:result?.eventKind})),

@@ -22,7 +22,7 @@ import { fingerprint, json } from '../../../application/src/ports/context';
 import { createRepositories } from './repositories';
 import type { DatabaseSchema } from './schema';
 import { appendMemberEvent } from './event-store';
-import { SCALE_MESSAGE_PREFIX } from './scale-record';
+import { previousScaleReading, SCALE_MESSAGE_PREFIX } from './scale-record';
 import { supersedeVisibleReply } from './reply-lifecycle';
 import { HarnessSnapshotSchema } from '../../../application/src/agent/harness-profile';
 
@@ -164,6 +164,7 @@ export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
       const sourceIds = result.evidenceRefs.map(ref => run.evidenceRefs.get(ref)).filter((sourceId): sourceId is string => !!sourceId&&sourceId!==id);
       await db.updateTable('tool_calls').set({ result_schema_version: 1, result_json: json(result), freshness_json: { retrievedAt: result.retrievedAt, validUntil: result.validUntil ?? null, reused }, source_ids_json: sql`${JSON.stringify(sourceIds)}::jsonb`, status: result.status === 'succeeded' ? 'succeeded' : result.status === 'cancelled' ? 'cancelled' : result.status === 'stale' ? 'superseded' : 'failed', error_category: 'error' in result ? result.error?.category ?? null : null }).where('household_id', '=', run.householdId).where('run_id', '=', run.runId).where('id', '=', id).where('status', '=', 'running').execute();
     },
+    previousScaleReading: run => previousScaleReading(db,run),
     async load(householdId, runId) {
       const row = await db.selectFrom('agent_runs').selectAll().where('household_id', '=', householdId).where('id', '=', runId).executeTakeFirstOrThrow();
       const message = await db.selectFrom('messages').selectAll().where('household_id', '=', householdId).where('id', '=', row.trigger_message_id).executeTakeFirstOrThrow();

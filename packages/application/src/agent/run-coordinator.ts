@@ -62,6 +62,15 @@ function formatRetryFor(code: string | undefined): ModelTurnRequest['formatRetry
   }
 }
 
+// Only a standalone confirmation. Other people, dates, changes and compound questions go through the normal dialogue.
+function isScaleCheck(text:string) {
+  const question = text.replace(/[\s，,。？！?!]+/gu,'')
+    .replace(/^(?:刚才|刚刚|这次|这笔|这个)(?:的)?/u,'')
+    .replace(/^(?:体重|称重)(?:结果|记录)?(?=记|保|存|入|同|有)/u,'');
+  return /^(?:有没(?:有)?|有)(?:记|记录|保存|入档)(?:吗)?$/u.test(question)
+    || /^(?:记(?:录|下|上|住)?|保存|存|入档|同步)(?:好|上|下来|成功)?(?:了没(?:有)?|了吗|没有|没|吗|了么)(?:呀|呢)?$/u.test(question);
+}
+
 function validateFinalReply(output: unknown, run: TrustedRunContext): FinalResponse {
   const validated = parseModelTurnOutput(output, references(run));
   if (validated.kind !== 'final_response') throw protocolError('FINAL_RESPONSE_REQUIRED');
@@ -150,8 +159,20 @@ export class AgentRunCoordinator {
       }
       let request = await new ContextAssembler(store, registry, this.dependencies.retrieval, this.dependencies.now).assemble(run);
       if(profile) request.availableTools=allowedToolsForPhase(profile,'decision',request.availableTools);
-      const alias = personalAlias(request.messages.find(m => m.evidenceRef === request.currentMessageRef)?.text ?? '');
-      if (!alias && !needsFamilyClarification(request)) request=await prepareConversationContext(run,request,store,this.dependencies.conversationSummarizer);
+      const currentText = request.messages.find(m => m.evidenceRef === request.currentMessageRef)?.text ?? '';
+      const alias = personalAlias(currentText);
+      // Revalidate on retry, even when the rest of the conversation came from a saved snapshot.
+      const scale = await store.previousScaleReading?.(run);
+      if (scale) {
+        const memberRef = scale.status==='effective'
+          ? [...run.memberRefs].find(([,id])=>id===scale.subjectId)?.[0] : undefined;
+        request.previousScaleReading = scale.status==='effective' && memberRef
+          ? {status:'effective', memberRef, kg:scale.kg, measuredAt:scale.measuredAt}
+          : {status:'unavailable'};
+      }
+      const scaleCheck = scale && !request.attachmentMessageRefs?.length && !run.receipts.length &&
+        !progress.proposals?.length && !request.toolResults.length && isScaleCheck(currentText);
+      if (!scaleCheck && !alias && !needsFamilyClarification(request)) request=await prepareConversationContext(run,request,store,this.dependencies.conversationSummarizer);
       if (run.progress.recordingReview) request.recordingReview = run.progress.recordingReview;
       if(run.progress.dietRepairReason)request.dietRetryReason=run.progress.dietRepairReason;
       const actions = new ActionExecutor(store), tools = new ToolExecutor(registry, undefined, store);
@@ -251,6 +272,13 @@ export class AgentRunCoordinator {
         return complete({ protocol: MODEL_TURN_PROTOCOL, schemaVersion: 1, kind: 'final_response',
           message: { text, evidenceRefs: [], receiptRefs: [] } });
       };
+      if (scaleCheck) {
+        if (scale.status!=='effective' || request.previousScaleReading?.status!=='effective') {
+          return await directReply('无法确认刚才的称重记录是否仍然有效。');
+        }
+        const subject=scale.subjectId===run.actor.operatorMemberId ? '你' : scale.name;
+        return await directReply('已记录，'+subject+'这次的体重是 '+scale.kg+' 公斤。');
+      }
       if (alias && !run.receipts.length) {
         if (alias.mode === 'help' || request.attachmentMessageRefs?.length) {
           return await directReply('请单独发文字，比如“确认称呼：老大=小明”或“取消称呼：老大=小明”。');

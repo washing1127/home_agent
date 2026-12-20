@@ -215,6 +215,9 @@ remainingToolCalls 是本轮剩余查询次数，按需要查最小范围。已�
       instruction:'商量要不要吃不入账。改口或重报同一种食物的份量先核对原记录，不能重复累加。按用户原话逐项核对。还有明确要记的体重、训练或食物时必须返回 action_proposals，不能返回 final_response。其余部分可在动作后追问。报餐默认 day + localDate + timezone，不把发送时刻当作进食时刻。复用本人饮食要保留 items、份量和标签，排除截止范围外的餐食。',
     }} : {}),
     turnFacts:turnFacts(request),
+    ...(request.previousScaleReading ? {
+      scaleContext:'previousScaleReading 是上一条秤测量对应的档案状态。effective 表示已入档，kg 是公斤数，memberRef 是测量人。只作历史参考，禁止把它再次写入。unavailable 表示无法确认，不能引用旧读数代替。'
+    } : {}),
     ...(request.recordingReview && phase==='decision' ? {recordingReview:reviewInstructions[request.recordingReview]} : {}),
     ...(phase==='finalResponse' && !request.priorReceipts.length &&
       (request.recordingReview==='mealDate'||request.recordingReview==='mealDetails') ? {

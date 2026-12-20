@@ -1,4 +1,5 @@
-import type { Transaction } from 'kysely';
+import { sql, type Kysely, type Transaction } from 'kysely';
+import type { RunSnapshot, ScaleReading } from '../../../application/src/agent/types';
 import { v7 } from 'uuid';
 import { createHealthEventService } from '../../../application/src/health-events/service';
 import { parseOrThrow, SafeError, UUIDSchema } from '../../../contracts/src';
@@ -84,4 +85,42 @@ export async function recordScaleWeight(tx: Transaction<DatabaseSchema>, input: 
   await appendMemberEvent(tx, { householdId, memberId: operatorMemberId }, {
     eventType: 'message_saved', conversationId: conversation.id, payload: { messageId },
   });
+}
+
+// Pick the preceding chat item before checking its origin. An intervening turn or a
+// withdrawn measurement must never cause a search backwards for a different weight.
+export async function previousScaleReading(db: Kysely<DatabaseSchema>, run: RunSnapshot): Promise<ScaleReading | undefined> {
+  const {householdId, conversationId, triggerMessageId, actor} = run;
+  const {rows} = await sql<{subjectId:string|null; name:string|null; measuredAt:Date|null; kg:unknown}>`
+    WITH previous AS (
+      SELECT m.id, m.role, m.operator_member_id, m.client_message_key, m.submitted_via_session_id
+      FROM messages m JOIN messages trigger ON trigger.id=${triggerMessageId}
+        AND m.household_id=trigger.household_id AND m.conversation_id=trigger.conversation_id
+      WHERE m.household_id=${householdId} AND m.conversation_id=${conversationId}
+        AND m.sequence_no<trigger.sequence_no AND (m.role='user' OR m.assistant_visible)
+      ORDER BY m.sequence_no DESC LIMIT 1
+    )
+    SELECT person.id AS "subjectId", person.display_name AS name,
+      e.occurred_start_at AS "measuredAt", e.event_data_json->'value' AS kg
+    FROM previous m
+    LEFT JOIN source_items s ON s.message_id=m.id AND s.household_id=${householdId} AND s.source_kind='message'
+    LEFT JOIN health_event_revisions r ON r.source_item_id=s.id AND r.household_id=s.household_id AND r.revision_no=1
+    LEFT JOIN health_events e ON e.id=r.health_event_id AND e.household_id=r.household_id
+      AND e.recorded_by_member_id=m.operator_member_id AND e.confirmation_status='effective'
+      AND e.event_state='occurred' AND e.superseded_by_event_id IS NULL AND e.event_kind='measurement'
+      AND e.event_data_json->>'metric'='weight' AND e.event_data_json->>'unit'='kg'
+    LEFT JOIN health_event_members hm ON hm.health_event_id=e.id AND hm.household_id=e.household_id
+      AND hm.relation_kind='subject'
+    LEFT JOIN members person ON person.id=hm.member_id AND person.household_id=hm.household_id AND person.status='active'
+    WHERE m.role='user' AND m.operator_member_id=${actor.operatorMemberId}
+      AND m.submitted_via_session_id IS NULL AND m.client_message_key LIKE ${SCALE_MESSAGE_PREFIX+'%'}
+    LIMIT 2
+  `.execute(db);
+  const row=rows[0];
+  if (!row) return undefined;
+  if (rows.length!==1 || !row.subjectId || !row.name || !(row.measuredAt instanceof Date) ||
+      !Number.isFinite(row.measuredAt.getTime()) || typeof row.kg!=='number' || !Number.isFinite(row.kg) || row.kg<=0) {
+    return {status:'unavailable'};
+  }
+  return {status:'effective',subjectId:row.subjectId,name:row.name,kg:row.kg,measuredAt:row.measuredAt.toISOString()};
 }

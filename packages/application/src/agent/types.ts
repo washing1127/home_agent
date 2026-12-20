@@ -49,7 +49,10 @@ export type TrustedRunContext = RunSnapshot & {
   assertCurrent(): Promise<void>;
 };
 export type DietNutritionArchive = {providerEstimates:NutritionEstimate[];modelEstimates:NutritionEstimate[]};
+export type ScaleReading = {status:'unavailable'} |
+  {status:'effective'; subjectId:string; name:string; kg:number; measuredAt:string};
 export interface AgentRunStore {
+  previousScaleReading?(run:RunSnapshot):Promise<ScaleReading | undefined>;
   changePersonalAlias?(run: RunIdentity): Promise<import('./personal-alias').AliasResult>;
   loadDietNutrition?(run:TrustedRunContext,context:DailyDietContext):Promise<DietNutritionArchive>;
   saveDietNutrition?(run:TrustedRunContext,context:DailyDietContext,values:DietNutritionArchive):Promise<DietNutritionArchive>;
@@ -71,6 +74,7 @@ export interface AgentRunStore {
   services(run: RunIdentity): ServiceDependencies;
 }
 export type ModelTurnRequest = {
+  previousScaleReading?: {status:'unavailable'} | {status:'effective'; memberRef:string; kg:number; measuredAt:string};
   formatRetry?: 'blank' | 'json' | 'schema';
   dietSkill?: {id:'diet';version:1;reason:string};
   dietRetryReason?: 'DIET_STATUS_REQUIRED' | 'DIET_RECEIPT_REQUIRED';
