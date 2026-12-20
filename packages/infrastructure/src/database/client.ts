@@ -1,3 +1,4 @@
+import { createFamilyHttpStore } from './family-http-store';
 import {createFoodCatalogCacheStore} from './food-catalog-cache-store';
 import { Kysely, PostgresDialect } from 'kysely';
 import { randomBytes } from 'node:crypto';
@@ -46,6 +47,7 @@ export function createDatabase(connectionString: string, options: { queryCursorS
     unitOfWork,
     uiPreferences: createUiPreferencesService({unitOfWork,newId:v7,now:()=>new Date()}),
     uiPreferencesHttp: createUiPreferencesHttpStore(db),
+    familyHttp: createFamilyHttpStore(db),
     memoryHttp: createMemoryHttpStore(db),
     auth: createAuthStore(db),
     attachmentStore: createAttachmentStore(db),

@@ -13,8 +13,7 @@ import { AvatarStorageError, type AvatarStorage, type UiPreferencesHttpStore } f
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { InvitationService } from '../auth/invitation-service';
 import { createCsrfHook } from '../auth/csrf-hook';
-import { createSessionHook, getTrustedHttpContext, secureEqual } from '../auth/session-hook';
-import { requireOrigin } from '../auth/csrf-hook';
+import { createSessionHook, getTrustedHttpContext } from '../auth/session-hook';
 import { createRateLimiter } from '../../bootstrap/rate-limit';
 
 const ManagedParams = StrictObject({ memberId: UUIDSchema });
@@ -41,13 +40,8 @@ export function registerUiPreferencesRoutes(app: FastifyInstance, options: {
 }) {
   const session = createSessionHook(options.authService);
   const csrf = createCsrfHook(options.allowedOrigins);
-  const imageCsrf = async (request: FastifyRequest) => {
-    requireOrigin(request, options.allowedOrigins);
-    const expected = getTrustedHttpContext(request).csrfToken, actual = request.headers['x-csrf-token'];
-    if (typeof actual !== 'string' || !secureEqual(actual, expected)) throw new SafeError({ code: 'FORBIDDEN', category: 'permission', retryable: false, userMessage: '安全令牌无效。' });
-  };
+  const imageCsrf = createCsrfHook(options.allowedOrigins, 'image');
   const rate = createRateLimiter(options.rateLimitPerMinute, 60_000);
-  app.addContentTypeParser(/^image\/(?:jpeg|png|webp)$/i, { parseAs: 'buffer', bodyLimit: options.maxBytes }, (_request, body, done) => done(null, body));
 
   app.get('/api/v1/ui-preferences', { preHandler: session }, async request => success(await options.service.get(actor(request))));
   app.put('/api/v1/ui-preferences', { preHandler: [session, csrf] }, async request => {
