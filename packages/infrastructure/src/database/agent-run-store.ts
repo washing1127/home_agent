@@ -22,6 +22,7 @@ import { fingerprint, json } from '../../../application/src/ports/context';
 import { createRepositories } from './repositories';
 import type { DatabaseSchema } from './schema';
 import { appendMemberEvent } from './event-store';
+import { SCALE_MESSAGE_PREFIX } from './scale-record';
 import { supersedeVisibleReply } from './reply-lifecycle';
 import { HarnessSnapshotSchema } from '../../../application/src/agent/harness-profile';
 
@@ -226,6 +227,11 @@ export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
           }
         }
         let historyQuery=tx.selectFrom('messages').selectAll().where('household_id', '=', run.householdId).where('conversation_id', '=', run.conversationId).where('sequence_no', '<=', trigger.sequence_no).where(eb=>eb.or([eb('role','=','user'),eb.and([eb('role','=','assistant'),eb('assistant_status','=','complete'),eb('assistant_visible','=',true)])]));
+        // A scale reading is already an effective health event. Retrieve it by subject, never as new dictation.
+        historyQuery = historyQuery.where(eb => eb.or([
+          eb('submitted_via_session_id', 'is not', null), eb('client_message_key', 'is', null),
+          eb('client_message_key', 'not like', SCALE_MESSAGE_PREFIX + '%'),
+        ]));
         if(coveredSequence)historyQuery=historyQuery.where('sequence_no','>',coveredSequence);
         const historyLimit=summaryEnabled?200:50;
         const historyRows=await historyQuery.orderBy('sequence_no','desc').limit(historyLimit+1).execute();
