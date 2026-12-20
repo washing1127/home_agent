@@ -50,8 +50,9 @@ function Waiting({session, deadline}: {session:ScaleSession; deadline:number}) {
 }
 
 export function ScaleBar({api, onExpired, offline}: ScaleAccess & {offline:boolean}) {
-  const [view,setView] = useState<ScaleSnapshot>();
+  const [view,setView] = useState<ScaleSnapshot & {serverOffsetMs:number}>();
   const [deadline,setDeadline] = useState(0);
+  const [verifyUntil,setVerifyUntil] = useState(0);
   const [selected,setSelected] = useState<string>();
   const [dismissed,setDismissed] = useState(readDismissed);
   const [busy,setBusy] = useState(false);
@@ -63,7 +64,8 @@ export function ScaleBar({api, onExpired, offline}: ScaleAccess & {offline:boole
   const measuring = useRef(false);
   const reading = useRef<AbortController | null>(null);
   const writing = useRef<AbortController | null>(null);
-  const retry = useRef<{subjectId:string;requestId:string} | null>(null);
+  const retry = useRef<{subjectId:string;requestId:string;deadlineMs:number} | null>(null);
+  const countdown = useRef<{requestId:string;end:number}>(undefined);
   const session = view?.session;
   const active = isActive(session);
   const subjectId = active ? session?.subjectId : selected ?? view?.operatorId;
@@ -76,18 +78,25 @@ export function ScaleBar({api, onExpired, offline}: ScaleAccess & {offline:boole
     catch { /* Dismissal still applies until the page reloads. */ }
   }
 
-  const applyView = useCallback((next:ScaleSnapshot)=>{
+  const applyView = useCallback((next:ScaleSnapshot & {serverOffsetMs:number})=>{
     const current = next.session;
     const finished = current && (current.status==='completed' || current.status==='cancelled');
     const recovered = current && current.requestId===retry.current?.requestId;
     const measuredHere = measuring.current || recovered;
     measuring.current = isActive(current);
     setView(next);
-    setDeadline(Date.now()+(current?.remainingMs ?? 0));
+    if (current && measuring.current) {
+      const end = Date.now()+current.remainingMs;
+      // A slow response may shorten the displayed window but can never restart it.
+      const earlier = countdown.current?.requestId===current.requestId ? Math.min(countdown.current.end,end) : end;
+      countdown.current = {requestId:current.requestId,end:earlier};
+      setDeadline(earlier);
+    }
     setLoadFailed(false);
     if (isActive(current)) setSelected(current?.subjectId);
     else if (finished && measuredHere) setSelected(undefined);
     if (recovered) {
+      setVerifyUntil(0);
       retry.current=null;
       setError('');
     }
@@ -127,18 +136,30 @@ export function ScaleBar({api, onExpired, offline}: ScaleAccess & {offline:boole
   },[load,offline]);
   useEffect(()=>()=>{writing.current?.abort();},[]);
   useEffect(()=>{
-    if (offline || (!active && !loadFailed && view?.online!==false)) return;
-    const timer = setInterval(()=>{void load();},active ? 1500 : 10_000);
+    if (!verifyUntil) return;
+    const timer = setTimeout(()=>{
+      setVerifyUntil(0);
+      retry.current=null;
+      setError('60 秒内未确认称重请求，请重新开始。');
+      if (!offline) void load();
+    },Math.max(0,verifyUntil-Date.now()));
+    return ()=>clearTimeout(timer);
+  },[verifyUntil,offline,load]);
+  useEffect(()=>{
+    if (offline || (!active && !verifyUntil && !loadFailed && view?.online!==false)) return;
+    const timer = setInterval(()=>{void load();},active || verifyUntil ? 1500 : 10_000);
     return ()=>clearInterval(timer);
-  },[active,view?.online,offline,loadFailed,load]);
+  },[active,verifyUntil,view?.online,offline,loadFailed,load]);
 
   async function submit() {
     if (offline || !view || !subjectId || writing.current) return;
+    const clickedAt = Date.now();
     reading.current?.abort();
     reading.current=null;
     const controller = new AbortController();
     writing.current=controller;
     setBusy(true);
+    setVerifyUntil(0);
     setError('');
     dismiss();
     let reconcile = false;
@@ -148,7 +169,12 @@ export function ScaleBar({api, onExpired, offline}: ScaleAccess & {offline:boole
       if (active && session) {
         result = await api.cancel(session.requestId,signal);
       } else {
-        if (retry.current?.subjectId!==subjectId) retry.current={subjectId,requestId:crypto.randomUUID()};
+        if (retry.current?.subjectId!==subjectId) {
+          const end = clickedAt+60_000;
+          const requestId = crypto.randomUUID();
+          countdown.current = {requestId,end};
+          retry.current = {subjectId,requestId,deadlineMs:end+view.serverOffsetMs};
+        }
         result = await api.start(retry.current,signal);
       }
       if (controller.signal.aborted) return;
@@ -157,6 +183,7 @@ export function ScaleBar({api, onExpired, offline}: ScaleAccess & {offline:boole
       if (controller.signal.aborted) return;
       if (cause instanceof SafeError && cause.code==='AUTH_SESSION_INVALID') return expiry.current();
       if (cause instanceof SafeError && !cause.retryable && cause.code!=='INVALID_API_RESPONSE') retry.current=null;
+      if (retry.current && countdown.current) setVerifyUntil(countdown.current.end);
       reconcile=true;
       setError(cause instanceof SafeError ? cause.userMessage : '称重请求未确认，请重试。');
     } finally {
@@ -175,7 +202,7 @@ export function ScaleBar({api, onExpired, offline}: ScaleAccess & {offline:boole
   return <section className="scale-bar" aria-label="家庭称重">
     <div className="scale-row">
       <label>测量人
-        <select value={subjectId} disabled={busy || active} onChange={event=>{
+        <select value={subjectId} disabled={busy || active || !!verifyUntil} onChange={event=>{
           setSelected(event.target.value);
           dismiss();
           retry.current=null;

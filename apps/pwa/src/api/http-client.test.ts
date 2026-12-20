@@ -46,6 +46,25 @@ describe('ApiClient', () => {
     expect(new Headers(request?.headers).get('x-csrf-token')).toBe('csrf-token');
   });
 
+  test('uses rotated CSRF tokens and ignores late rotations from an older login', async () => {
+    const rotated='r'.repeat(43), next='n'.repeat(43);
+    let finish!:(response:Response)=>void;
+    const delayed = new Promise<Response>(resolve=>{finish=resolve;});
+    const response = ()=>new Response(JSON.stringify(success({value:'ok'})), {headers:{'x-csrf-token':rotated}});
+    const fetch=vi.fn<FetchLike>().mockResolvedValueOnce(response()).mockResolvedValueOnce(response())
+      .mockReturnValueOnce(delayed).mockResolvedValueOnce(response());
+    const client=new ApiClient({fetch,csrfToken:'original'});
+    await client.get('/api/v1/scale',ResultSchema);
+    await client.post('/api/v1/scale/start',{},ResultSchema);
+    expect(new Headers(fetch.mock.calls[1]![1]?.headers).get('x-csrf-token')).toBe(rotated);
+    const previous=client.get('/api/v1/scale',ResultSchema);
+    client.setCsrfToken(next);
+    finish(response());
+    await previous;
+    await client.post('/api/v1/scale/start',{},ResultSchema);
+    expect(new Headers(fetch.mock.calls[3]![1]?.headers).get('x-csrf-token')).toBe(next);
+  });
+
   test('strictly parses UI preferences and uploads avatar bytes with CSRF and expected version', async () => {
     const preference = { memberAvatar: null, assistantAvatar: null, fontScale: 'system', version: 1 };
     const fetch = vi.fn<FetchLike>(async () => new Response(JSON.stringify(success(preference)), { status: 200, headers: { 'content-type': 'application/json' } }));

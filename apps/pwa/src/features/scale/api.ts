@@ -14,11 +14,12 @@ function invalidResponse(): never {
 export function createScaleApi(client: ApiClient) {
   return {
     async load(signal:AbortSignal) {
-      const snapshot = await client.get('/api/v1/scale', Snapshot, signal);
+      const { data:snapshot, serverTime } = await client.getWithServerTime('/api/v1/scale', Snapshot, signal);
+      const serverOffsetMs = Date.parse(serverTime) - Date.now();
       const ids = new Set(snapshot.members.map(m=>m.id));
       if (ids.size!==snapshot.members.length || !ids.has(snapshot.operatorId) ||
           (snapshot.session && !ids.has(snapshot.session.subjectId))) invalidResponse();
-      return snapshot;
+      return {...snapshot,serverOffsetMs};
     },
     async start(input:Static<typeof Start>, signal:AbortSignal) {
       const result = await client.post('/api/v1/scale/start', parseClientValue(Start,input), Session, signal);

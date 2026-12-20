@@ -13,12 +13,19 @@ const ok=(data:unknown)=>new Response(JSON.stringify({ok:true,data,requestId:'mo
 test('称重使用当前会话和 CSRF，开始与取消只提交本次请求所需字段',async()=>{
   const fetch=vi.fn<FetchLike>(async path=>ok(path==='/api/v1/scale'?view:session));
   const api=createScaleApi(new ApiClient({fetch,csrfToken:'fictional-token'}));
-  expect(await api.load(signal)).toEqual(view);
-  await api.start({requestId,subjectId},signal);
+  const serverMs=Date.parse('2026-12-20T00:00:00Z');
+  const clock=vi.spyOn(Date,'now').mockReturnValue(serverMs+130_000);
+  try {
+    expect(await api.load(signal)).toEqual({...view,serverOffsetMs:-130_000});
+  } finally {
+    clock.mockRestore();
+  }
+  const deadlineMs=serverMs+60_000;
+  await api.start({requestId,subjectId,deadlineMs},signal);
   await api.cancel(requestId,signal);
   expect(fetch.mock.calls.map(([path,init])=>[path,init?.method,init?.body])).toEqual([
     ['/api/v1/scale','GET',undefined],
-    ['/api/v1/scale/start','POST',JSON.stringify({requestId,subjectId})],
+    ['/api/v1/scale/start','POST',JSON.stringify({requestId,subjectId,deadlineMs})],
     ['/api/v1/scale/cancel','POST',JSON.stringify({requestId})],
   ]);
   for (const [,init] of fetch.mock.calls) {

@@ -3,18 +3,19 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { SafeError } from '@home-health/contracts';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ScaleBar } from './ScaleBar';
-import type { ScaleApi, ScaleSession, ScaleSnapshot } from './api';
+import type { ScaleApi, ScaleSession } from './api';
 
 const operatorId='018f0f65-5c14-7d0e-8000-000000000010';
 const child='018f0f65-5c14-7d0e-8000-000000000012';
 const requestId='01346b13-d170-49d4-bb18-281cf7fa5799';
 const waiting={requestId,subjectId:child,remainingMs:60_000,status:'waiting',grams:null} satisfies ScaleSession;
-const view: ScaleSnapshot={operatorId,online:true,members:[{id:child,name:'小明'},{id:operatorId,name:'张三'}],session:null};
+type ScaleSnapshot = Awaited<ReturnType<ScaleApi['load']>>;
+const view: ScaleSnapshot={serverOffsetMs:90_000,operatorId,online:true,members:[{id:child,name:'小明'},{id:operatorId,name:'张三'}],session:null};
 
 function mockApi() {
   return {
     load:vi.fn<ScaleApi['load']>().mockResolvedValue(view),
-    start:vi.fn<ScaleApi['start']>().mockImplementation(async input=>({...waiting,...input})),
+    start:vi.fn<ScaleApi['start']>().mockImplementation(async ({requestId,subjectId})=>({...waiting,requestId,subjectId})),
     cancel:vi.fn<ScaleApi['cancel']>().mockResolvedValue({...waiting,status:'cancelled'}),
   };
 }
@@ -27,7 +28,7 @@ const show=async (api:ScaleApi,onExpired=vi.fn())=>{
   return mounted;
 };
 beforeEach(()=>{vi.useFakeTimers();});
-afterEach(()=>{cleanup();sessionStorage.clear();vi.useRealTimers();});
+afterEach(()=>{cleanup();vi.restoreAllMocks();sessionStorage.clear();vi.useRealTimers();});
 
 test('默认登录人，一键开始，连续点击只发一次，按服务端状态提示上秤并显示公斤数',async()=>{
   const api=mockApi();
@@ -88,10 +89,12 @@ test('未确认的开始请求先核对服务端，重试复用请求号，过�
   await flush();
   expect(screen.getByRole('alert').textContent).toContain('重试');
   expect(api.load).toHaveBeenCalledTimes(2);
+  await flush(3400);
   fireEvent.click(button('开始称重'));
   await flush();
   const input=api.start.mock.calls[0]![0];
   expect(api.start.mock.calls[1]?.[0]).toEqual(input);
+  expect(screen.getByRole('timer').textContent).toContain('57 秒');
   api.load.mockResolvedValueOnce({...view,session:{...waiting,...input,status:'expired',remainingMs:0}});
   await flush(1500);
   expect(screen.getByText(/60 秒内未收到稳定体重/)).toBeTruthy();
@@ -125,4 +128,44 @@ test('会话变更或身份失效后不显示其他用户的数据',async()=>{
   api.load.mockRejectedValueOnce(new SafeError({code:'AUTH_SESSION_INVALID',category:'permission',retryable:false,userMessage:'登录已失效'}));
   await show(api,onExpired);
   expect(onExpired).toHaveBeenCalledTimes(2);
+});
+
+test('服务器时间校准到点击时，慢响应和后续轮询不能延长倒计时',async()=>{
+  const api=mockApi();
+  await show(api);
+  await flush(12_345);
+  const clicked=Date.now();
+  api.start.mockImplementationOnce(async ({subjectId})=>{
+    await new Promise(resolve=>setTimeout(resolve,3200));
+    return {...waiting,requestId,subjectId};
+  });
+  vi.spyOn(crypto,'randomUUID').mockReturnValueOnce(requestId);
+  fireEvent.click(button('开始称重'));
+  await flush(3200);
+  expect(api.start.mock.calls[0]?.[0].deadlineMs).toBe(clicked+90_000+60_000);
+  expect(screen.getByRole('timer').textContent).toContain('57 秒');
+  api.load.mockResolvedValue({...view,session:{...waiting,subjectId:operatorId,remainingMs:59_000}});
+  await flush(1500);
+  expect(screen.getByRole('timer').textContent).toContain('56 秒');
+  await flush(56_000);
+  expect(screen.getByText('正在核对称重结果…')).toBeTruthy();
+});
+
+test('开始请求超时后持续核对，迟到的结果自动恢复，不重复发送',async()=>{
+  const api=mockApi();
+  api.start.mockRejectedValueOnce(new Error('timeout'));
+  await show(api);
+  fireEvent.click(button('开始称重'));
+  await flush();
+  const request=api.start.mock.calls[0]![0];
+  api.load.mockResolvedValueOnce(view).mockResolvedValueOnce({...view,session:{
+    ...waiting,requestId:request.requestId,subjectId:operatorId,status:'completed',grams:61_500,remainingMs:0,
+  }});
+  await flush(3000);
+  expect(screen.getByText('张三 · 61.5 公斤，已记录')).toBeTruthy();
+  expect(api.start).toHaveBeenCalledOnce();
+  expect(api.load).toHaveBeenCalledTimes(4);
+  await flush(60_000);
+  expect(api.load).toHaveBeenCalledTimes(4);
+  expect(screen.queryByRole('alert')).toBeNull();
 });

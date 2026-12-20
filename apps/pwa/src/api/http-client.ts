@@ -22,6 +22,7 @@ import { parseClientValue } from './client-validation';
 
 export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 export type ApiClientOptions = Readonly<{ fetch?: FetchLike; csrfToken?: string }>;
+type RequestOptions = Readonly<{ method: 'GET' | 'POST' | 'PUT' | 'PATCH'; body?: unknown; image?: Blob; headers?: Record<string,string>; signal?: AbortSignal }>;
 type ApiEnvelope<T extends TSchema> =
   | { ok: true; data: Static<T>; requestId: string; serverTime: string }
   | { ok: false; error: { code: string; message: string; retryable: boolean; retryAfterSeconds?: number }; requestId: string; serverTime: string };
@@ -53,6 +54,16 @@ export class ApiClient {
 
   setCsrfToken(token: string | undefined): void { this.#csrfToken = token; }
 
+  private async fetchApi(path: string, options: RequestInit) {
+    const previous = this.#csrfToken;
+    const response = await this.#fetch(path, options);
+    const rotated = response.headers.get('x-csrf-token');
+    // Ignore a delayed response from a previous login or an earlier rotation.
+    if (previous===this.#csrfToken && !response.redirected && path.startsWith('/api/v1/')
+        && rotated && /^[A-Za-z0-9_-]{32,128}$/.test(rotated)) this.#csrfToken=rotated;
+    return response;
+  }
+
   async isReachable(signal?: AbortSignal, timeoutMs = 2_000): Promise<boolean> {
     const timeoutController = new AbortController();
     const timeout = globalThis.setTimeout(() => timeoutController.abort(), timeoutMs);
@@ -74,6 +85,10 @@ export class ApiClient {
 
   async get<T extends TSchema>(path: string, schema: T, signal?: AbortSignal): Promise<Static<T>> {
     return this.request(path, schema, { method: 'GET', ...(signal === undefined ? {} : { signal }) });
+  }
+
+  getWithServerTime<T extends TSchema>(path: string, schema: T, signal: AbortSignal) {
+    return this.requestEnvelope(path, schema, { method: 'GET', signal });
   }
 
   async post<T extends TSchema>(path: string, body: unknown, schema: T, signal?: AbortSignal): Promise<Static<T>> {
@@ -109,7 +124,7 @@ export class ApiClient {
     const headers = new Headers({ accept: 'application/json', 'content-type': blob.type, 'x-avatar-expected-version': String(expectedVersion) });
     if (this.#csrfToken) headers.set('x-csrf-token', this.#csrfToken);
     let response: Response;
-    try { response = await this.#fetch(`/api/v1/avatars/${target}`, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers, body: blob, ...(signal ? { signal } : {}) }); }
+    try { response = await this.fetchApi(`/api/v1/avatars/${target}`, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers, body: blob, ...(signal ? { signal } : {}) }); }
     catch (cause) { throw new SafeError({ code: 'TEMPORARILY_UNAVAILABLE', category: 'provider', retryable: true, userMessage: '网络暂时不可用，请稍后重试。', cause }); }
     let envelope: ApiEnvelope<typeof UiPreferencesViewSchema>;
     try { envelope = parseClientValue(ApiResponseSchema(UiPreferencesViewSchema), await response.json()) as typeof envelope; } catch (cause) { throw invalidResponse(cause); }
@@ -125,7 +140,7 @@ export class ApiClient {
     const headers = new Headers({ accept: 'application/json' });
     if (this.#csrfToken) headers.set('x-csrf-token', this.#csrfToken);
     let response: Response;
-    try { response = await this.#fetch('/api/v1/attachments', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers, body: form, ...(signal ? { signal } : {}) }); }
+    try { response = await this.fetchApi('/api/v1/attachments', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers, body: form, ...(signal ? { signal } : {}) }); }
     catch (cause) { throw new SafeError({ code: 'TEMPORARILY_UNAVAILABLE', category: 'provider', retryable: true, userMessage: '网络暂时不可用，请稍后重试。', cause }); }
     const responseSchema = ApiResponseSchema(UploadAttachmentResultSchema);
     let envelope: Static<typeof responseSchema>;
@@ -141,7 +156,11 @@ export class ApiClient {
     return this.request(path, schema, {method:'POST', image, headers, signal});
   }
 
-  private async request<T extends TSchema>(path: string, schema: T, options: Readonly<{ method: 'GET' | 'POST' | 'PUT' | 'PATCH'; body?: unknown; image?: Blob; headers?: Record<string,string>; signal?: AbortSignal }>): Promise<Static<T>> {
+  private async request<T extends TSchema>(path: string, schema: T, options: RequestOptions): Promise<Static<T>> {
+    return (await this.requestEnvelope(path, schema, options)).data;
+  }
+
+  private async requestEnvelope<T extends TSchema>(path: string, schema: T, options: RequestOptions) {
     const headers = new Headers({ accept: 'application/json', ...options.headers });
     if (options.method !== 'GET') {
       headers.set('content-type', options.image?.type ?? 'application/json');
@@ -149,7 +168,7 @@ export class ApiClient {
     }
     let response: Response;
     try {
-      response = await this.#fetch(path, { method: options.method, credentials: 'same-origin', cache: 'no-store', headers, ...(options.image ? {body:options.image} : options.body === undefined ? {} : { body: JSON.stringify(options.body) }), ...(options.signal === undefined ? {} : { signal: options.signal }) });
+      response = await this.fetchApi(path, { method: options.method, credentials: 'same-origin', cache: 'no-store', headers, ...(options.image ? {body:options.image} : options.body === undefined ? {} : { body: JSON.stringify(options.body) }), ...(options.signal === undefined ? {} : { signal: options.signal }) });
     } catch (cause) {
       throw new SafeError({ code: 'TEMPORARILY_UNAVAILABLE', category: 'provider', retryable: true, userMessage: '网络暂时不可用，请稍后重试。', cause });
     }
@@ -159,6 +178,6 @@ export class ApiClient {
     try { envelope = parseClientValue(ApiResponseSchema(schema), raw) as ApiEnvelope<T>; } catch (cause) { throw invalidResponse(cause); }
     if (!envelope.ok) throw apiFailure(envelope.error);
     if (!response.ok) throw invalidResponse();
-    return envelope.data as Static<T>;
+    return envelope;
   }
 }

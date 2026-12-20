@@ -23,12 +23,19 @@ for (const width of [320,390]) test(`${width}px 普通成员可直接称重、�
   await setup(page,width);
   let session: ScaleSession | null=null;
   const starts:{requestId:string;subjectId:string}[]=[];
-  await page.route('**/api/v1/scale',route=>route.fulfill(ok({operatorId,online:true,members,session})));
+  const rotated='fictional-rotated-token-with-at-least-thirty-two-characters';
+  await page.route('**/api/v1/scale',route=>route.fulfill({
+    ...ok({operatorId,online:true,members,session}),headers:{'x-csrf-token':rotated},
+  }));
   await page.route('**/api/v1/scale/start',route=>{
     const input=route.request().postDataJSON();
-    expect(route.request().headers()['x-csrf-token']).toBe(csrfToken);
-    starts.push(input);
-    session={...input,status:'waiting',remainingMs:60_000,grams:null};
+    expect(route.request().headers()['x-csrf-token']).toBe(rotated);
+    expect(Number.isInteger(input.deadlineMs)).toBe(true);
+    expect(input.deadlineMs).toBeGreaterThanOrEqual(Date.parse('2026-12-20T10:21:30Z'));
+    expect(input.deadlineMs).toBeLessThan(Date.parse('2026-12-20T10:22:00Z'));
+    const {requestId,subjectId}=input;
+    starts.push({requestId,subjectId});
+    session={requestId,subjectId,status:'waiting',remainingMs:60_000,grams:null};
     return route.fulfill(ok(session));
   });
   await page.route('**/api/v1/scale/cancel',route=>{
