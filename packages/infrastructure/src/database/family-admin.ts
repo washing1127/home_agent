@@ -71,9 +71,12 @@ export async function readFamily(db: DB, home: string) {
 
 // One lock per home serializes graph validation, concurrent retries and alias limits.
 export async function lockFamily(tx: Tx, home: string, operator: string) {
-  await tx.selectFrom('households').select('id').where('id', '=', home).where('status', '=', 'active').forUpdate().executeTakeFirstOrThrow();
+  // Serialize edits without blocking the foreign key checks made by a concurrent login.
+  const household = await tx.selectFrom('households').select('id').where('id', '=', home)
+    .where('status', '=', 'active').forNoKeyUpdate().executeTakeFirst();
+  requireValid(household, 'ADMIN_REQUIRED');
   const admin = await tx.selectFrom('members').select('id').where('household_id', '=', home).where('id', '=', operator)
-    .where('status', '=', 'active').where('role', '=', 'admin').forUpdate().executeTakeFirst();
+    .where('status', '=', 'active').where('role', '=', 'admin').forNoKeyUpdate().executeTakeFirst();
   requireValid(admin, 'ADMIN_REQUIRED');
 }
 
