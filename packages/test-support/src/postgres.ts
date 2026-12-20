@@ -85,6 +85,7 @@ export async function captureMemberEventWakeup(database: TestDatabaseContext, ac
 export async function resetTestDatabase(database: TestDatabaseContext): Promise<void> {
   const { pool } = state(database);
   await pool.query(`TRUNCATE TABLE
+    scale_sessions,
     member_aliases,
     member_relationships,
     diet_nutrition_snapshots,

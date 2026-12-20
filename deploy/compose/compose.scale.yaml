@@ -1,0 +1,7 @@
+services:
+  web:
+    environment:
+      HOME_HEALTH_SCALE_HOUSEHOLD: ${HOME_HEALTH_SCALE_HOUSEHOLD:?set the household UUID for this gateway}
+    secrets: [scale_token]
+secrets:
+  scale_token: { file: "${HOME_HEALTH_SECRETS_ROOT:?set HOME_HEALTH_SECRETS_ROOT}/scale_token" }

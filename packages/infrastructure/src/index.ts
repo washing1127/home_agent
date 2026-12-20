@@ -41,3 +41,4 @@ export * from './backup/pg-dump';
 export * from './backup/postgres-preparation';
 export { SafePublicWebReader } from './web/safe-public-web-reader';
 export type { FamilyHttpStore } from './database/family-http-store';
+export type { ScaleStore } from './database/scale-store';

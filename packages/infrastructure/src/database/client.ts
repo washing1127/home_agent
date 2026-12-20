@@ -1,3 +1,4 @@
+import { createScaleStore } from './scale-store';
 import { createFamilyHttpStore } from './family-http-store';
 import {createFoodCatalogCacheStore} from './food-catalog-cache-store';
 import { Kysely, PostgresDialect } from 'kysely';
@@ -47,6 +48,7 @@ export function createDatabase(connectionString: string, options: { queryCursorS
     unitOfWork,
     uiPreferences: createUiPreferencesService({unitOfWork,newId:v7,now:()=>new Date()}),
     uiPreferencesHttp: createUiPreferencesHttpStore(db),
+    scale: createScaleStore(db),
     familyHttp: createFamilyHttpStore(db),
     memoryHttp: createMemoryHttpStore(db),
     auth: createAuthStore(db),

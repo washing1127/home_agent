@@ -1,3 +1,4 @@
+import { registerScaleRoutes, type ScaleOptions } from './modules/scale/routes';
 import { registerFamilyRoutes } from './modules/family/routes';
 import type { FamilyHttpStore } from '@home-health/infrastructure';
 import Fastify from 'fastify';
@@ -30,7 +31,7 @@ export {
   type SecretSource,
 } from './bootstrap/secrets';
 
-export type ServerAuthOptions={familyStore?:FamilyHttpStore;authStore:AuthStore;rotationSecret:string;usernameOnly?:boolean;allowedOrigins:readonly string[];sessionTtlSeconds:number;rotationWindowSeconds:number;rotationOverlapSeconds:number;lastSeenThrottleSeconds?:number;previewRateLimitPerMinute:number;redeemRateLimitPerMinute:number;loginRateLimitPerMinute?:number;environment?:'development'|'test'|'staging'|'production';attachmentStore?:AttachmentStore;objectStorage?:ObjectStorage;messageStore?:ReliableMessageStore;queryStore?:QueryStore;eventStore?:MemberEventStore;eventWakeups?:MemberEventWakeups;reminderStore?:ReminderSchedulingStore;pushStore?:PushDeliveryStore;pushPublicKey?:string;ttsStore?:TtsStore;confirmationStore?:ConfirmationHttpStore;memoryStore?:MemoryHttpStore;uiPreferencesService?:UiPreferencesService;uiPreferencesStore?:UiPreferencesHttpStore;avatarStorage?:AvatarStorage;avatarMaxBytes?:number;avatarRateLimitPerMinute?:number;sseHeartbeatMs?:number;ssePollMs?:number;sseSessionRevalidateMs?:number;sseMaxConnectionsPerSession?:number;attachmentMaxBytes?:number;attachmentRateLimitPerMinute?:number;messageRateLimitPerMinute?:number;ttsRateLimitPerMinute?:number};
+export type ServerAuthOptions={scale?:ScaleOptions;familyStore?:FamilyHttpStore;authStore:AuthStore;rotationSecret:string;usernameOnly?:boolean;allowedOrigins:readonly string[];sessionTtlSeconds:number;rotationWindowSeconds:number;rotationOverlapSeconds:number;lastSeenThrottleSeconds?:number;previewRateLimitPerMinute:number;redeemRateLimitPerMinute:number;loginRateLimitPerMinute?:number;environment?:'development'|'test'|'staging'|'production';attachmentStore?:AttachmentStore;objectStorage?:ObjectStorage;messageStore?:ReliableMessageStore;queryStore?:QueryStore;eventStore?:MemberEventStore;eventWakeups?:MemberEventWakeups;reminderStore?:ReminderSchedulingStore;pushStore?:PushDeliveryStore;pushPublicKey?:string;ttsStore?:TtsStore;confirmationStore?:ConfirmationHttpStore;memoryStore?:MemoryHttpStore;uiPreferencesService?:UiPreferencesService;uiPreferencesStore?:UiPreferencesHttpStore;avatarStorage?:AvatarStorage;avatarMaxBytes?:number;avatarRateLimitPerMinute?:number;sseHeartbeatMs?:number;ssePollMs?:number;sseSessionRevalidateMs?:number;sseMaxConnectionsPerSession?:number;attachmentMaxBytes?:number;attachmentRateLimitPerMinute?:number;messageRateLimitPerMinute?:number;ttsRateLimitPerMinute?:number};
 export type ServerRuntimeOptions={publicRoot?:string;trustedProxyAddresses?:readonly string[]};
 export function buildServer(options?: ServerAuthOptions,runtime:ServerRuntimeOptions={}) {
   const trustedProxies=new Set(runtime.trustedProxyAddresses??[]);
@@ -51,6 +52,7 @@ export function buildServer(options?: ServerAuthOptions,runtime:ServerRuntimeOpt
   }, async () => ({ status: 'ok' as const }));
   if (options) {
     const service=createPasswordAuthService({ usernameOnly:options.usernameOnly??true,store: options.authStore,rotationSecret:options.rotationSecret,environment:options.environment??'test',sessionTtlMs:options.sessionTtlSeconds*1000,rotationWindowMs:options.rotationWindowSeconds*1000,rotationOverlapMs:options.rotationOverlapSeconds*1000,lastSeenThrottleMs:(options.lastSeenThrottleSeconds??300)*1000 });
+    if (options.scale) registerScaleRoutes(app,options.scale,service,options.allowedOrigins);
     const familyAdmin = !!options.familyStore && !!options.avatarStorage && options.usernameOnly !== false;
     if (options.avatarStorage) {
       const maxBytes = options.avatarMaxBytes ?? 5*1024*1024;
