@@ -40,6 +40,8 @@ export interface ChatMessage {
   readonly text: string;
   readonly createdAt?: string;
   readonly delivery: MessageDelivery;
+  readonly files?: readonly AttachmentModel[];
+  readonly waiting?: boolean;
   readonly assistantState?: AssistantState;
   readonly confirmation?: ConfirmationCardModel;
   readonly memory?: MemoryCardModel;
@@ -73,7 +75,9 @@ export interface TodoModel {
 }
 
 export interface PwaUiActions {
-  readonly onSend?: (text: string, clientMessageKey?: string) => boolean | void | Promise<boolean | void>;
+  readonly onSend?: (text: string) => boolean;
+  readonly onRetryMessage?: (id: string) => void;
+  readonly onCancelMessage?: (id: string) => void;
   readonly onLogin?: (username: string) => void | Promise<void>;
   readonly onLogout?: () => void | Promise<void>;
   readonly onAddAttachment?: (file?: File) => void;

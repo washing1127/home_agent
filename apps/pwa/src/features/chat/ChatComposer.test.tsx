@@ -5,12 +5,59 @@ import { ChatComposer } from './ChatComposer';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-test('orders plus, text input, recording and send while attachment cancellation preserves the draft', () => {
-  render(<ChatComposer />);
-  const controls=[screen.getByRole('button',{name:'添加附件'}),screen.getByRole('textbox',{name:'消息'}),screen.getByRole('button',{name:'开始录音'}),screen.getByRole('button',{name:'发送'})];
-  expect(controls.map(control=>control.getAttribute('data-composer-control'))).toEqual(['attachment','text','record','send']);
-  fireEvent.change(controls[1]!,{target:{value:'保留这段草稿'}});fireEvent.click(controls[0]!);fireEvent.click(screen.getByRole('button',{name:'取消'}));
+test('orders the four icon buttons around the text input and preserves a draft when the sheet closes', () => {
+  const { container } = render(<ChatComposer />);
+  const controls = Array.from(container.querySelectorAll('[data-composer-control]'));
+  expect(controls.map(control => control.getAttribute('aria-label'))).toEqual(['添加附件', '拍照', '消息', '开始录音', '发送']);
+  expect(screen.getAllByRole('button').every(button => button.querySelector('svg[aria-hidden=true]'))).toBe(true);
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '保留这段草稿' } });
+  fireEvent.click(screen.getByRole('button', { name: '添加附件' }));
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
   expect((screen.getByRole('textbox',{name:'消息'}) as HTMLTextAreaElement).value).toBe('保留这段草稿');
+});
+
+test('opens rear-camera capture directly and forwards only selected photos without losing text', () => {
+  const onAddAttachment = vi.fn();
+  const { container } = render(<ChatComposer onAddAttachment={onAddAttachment} />);
+  const textbox = screen.getByRole<HTMLTextAreaElement>('textbox');
+  const camera = screen.getByRole('button', { name: '拍照' });
+  const input = container.querySelector<HTMLInputElement>('input[type=file][accept="image/*"][capture=environment]')!;
+  const open = vi.spyOn(input, 'click');
+  fireEvent.change(textbox, { target: { value: '早餐' } });
+  fireEvent.click(camera);
+  expect(open).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.change(input, { target: { files: [] } });
+  expect(onAddAttachment).not.toHaveBeenCalled();
+  fireEvent.click(camera);
+  const photo = new File(['sample'], 'breakfast.jpg', { type: 'image/jpeg' });
+  fireEvent.change(input, { target: { files: [photo] } });
+  expect(onAddAttachment).toHaveBeenCalledExactlyOnceWith(photo);
+  expect(textbox.value).toBe('早餐');
+});
+
+test('can enqueue an attachment alone, clearing text only on successful enqueue', () => {
+  const onSend = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false).mockReturnValueOnce(true);
+  render(<ChatComposer hasReadyAttachment onSend={onSend} />);
+  const textbox = screen.getByRole<HTMLTextAreaElement>('textbox');
+  const send = screen.getByRole('button', { name: '发送' });
+  fireEvent.click(send);
+  expect(onSend).toHaveBeenCalledWith('');
+  fireEvent.change(textbox, { target: { value: '早餐' } });
+  fireEvent.click(send);
+  expect(textbox.value).toBe('早餐');
+  fireEvent.click(send);
+  expect(textbox.value).toBe('');
+});
+
+test('preserves text if asynchronous submission is rejected', async () => {
+  const onSend = vi.fn(async () => false);
+  render(<ChatComposer onSend={onSend} />);
+  const textbox = screen.getByRole<HTMLTextAreaElement>('textbox');
+  fireEvent.change(textbox, { target: { value: '保留这条' } });
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  await onSend.mock.results[0]?.value;
+  expect(textbox.value).toBe('保留这条');
 });
 
 test('accepts a requested draft without sending it automatically', () => {

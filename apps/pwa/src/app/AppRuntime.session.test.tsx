@@ -133,7 +133,7 @@ test('posting and an empty same-version snapshot hand off to the acknowledged ru
  const client={setCsrfToken:vi.fn(),getSession:async()=>session('甲','a'),getMessages:async()=>({items:[],hasMore:false}),getUiPreferences:async()=>preferences('a',1),isReachable:async()=>true,submitMessage:()=>pending,getCurrentState:async()=>({conversation:{id:'c',processingVersion:version,eventWatermark:'0',latestSequenceNo:'0'},activeRuns:[],attachments:[],confirmations:[]})} as unknown as ApiClient;
  render(<AppRuntime client={client}/>);await waitFor(()=>expect(capture.props?.model.uiPreferences?.memberAvatar?.contentUrl).toBe('/a.webp'));
  let sending:unknown;
- act(()=>{sending=capture.props!.actions.onSend!('虚构消息','send-key');});
+ act(()=>{sending=capture.props!.actions.onSend!('虚构消息');});
  expect(capture.props?.model.assistantActivity).toBe('replying');
  version='2';
  await act(async()=>capture.onEvent!({eventId:'1',eventType:'message_saved',entityVersion:'1',payload:{messageId:'sent'}}));
@@ -145,6 +145,7 @@ test('posting and an empty same-version snapshot hand off to the acknowledged ru
 test('a rejected message submission clears its pending activity without a phantom task',async()=>{
  const client={setCsrfToken:vi.fn(),getSession:async()=>session('甲','a'),getMessages:async()=>({items:[],hasMore:false}),getUiPreferences:async()=>preferences('a',1),isReachable:async()=>true,submitMessage:async()=>{throw new Error('network');},getCurrentState:async()=>({conversation:{id:'c',processingVersion:'1',eventWatermark:'0',latestSequenceNo:'0'},activeRuns:[],attachments:[],confirmations:[]})} as unknown as ApiClient;
  render(<AppRuntime client={client}/>);await waitFor(()=>expect(capture.props?.model.uiPreferences?.memberAvatar?.contentUrl).toBe('/a.webp'));
- await act(async()=>{await expect(capture.props!.actions.onSend!('虚构失败')).rejects.toThrow('network');});
+ await act(async()=>{expect(capture.props!.actions.onSend!('虚构失败')).toBe(true);});
  expect(capture.props?.model.assistantActivity).toBeUndefined();
+ expect(capture.props?.model.messages.at(-1)?.delivery).toBe('send_failed');
 });

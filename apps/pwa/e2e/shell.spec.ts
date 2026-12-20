@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test';
-test('unauthenticated shell renders the password login without browser errors', async ({ page }) => {
+test('unauthenticated shell renders the username-only login without browser errors', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/');
   await expect(page.getByRole('heading', { name: '登录家庭助手' })).toBeVisible();
   await expect(page.getByLabel('用户名')).toHaveAttribute('autocomplete','username');
-  await expect(page.getByLabel('密码')).toHaveAttribute('autocomplete','current-password');
+  await expect(page.getByLabel('密码')).toHaveCount(0);
   await page.goto('/missing');
   await expect(page.getByRole('heading', { name: '页面不存在' })).toBeVisible();
   expect(errors).toEqual([]);

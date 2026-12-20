@@ -5,17 +5,12 @@ import { ChatScreen } from './ChatScreen';
 
 afterEach(cleanup);
 
-test('uses fixed left and right avatar columns while retaining sender names and image fallback text', () => {
-  render(<ChatScreen messages={[{ id: 'assistant', role: 'assistant', text: '你好', delivery: 'saved', assistantState: 'complete' }, { id: 'self', role: 'user', text: '收到', delivery: 'saved' }]} memberName="王阿姨" memberAvatarUrl="/broken-member.webp" assistantAvatarUrl="/broken-assistant.webp" />);
-  const assistant = screen.getByTestId('message-row-assistant'), self = screen.getByTestId('message-row-self');
-  expect(assistant.getAttribute('data-avatar-column')).toBe('left');
-  expect(self.getAttribute('data-avatar-column')).toBe('right');
-  expect(screen.queryByText('家庭助手')).toBeNull();
-  expect(screen.queryByText('王阿姨')).toBeNull();
-  fireEvent.error(screen.getByAltText('家庭助手头像'));
-  fireEvent.error(screen.getByAltText('王阿姨头像'));
-  expect(screen.getByText('家')).toBeDefined();
-  expect(screen.getByText('王')).toBeDefined();
+test('single chat hides avatars and formats only assistant text', () => {
+  render(<ChatScreen messages={[{ id: 'assistant', role: 'assistant', text: '**你好**', delivery: 'saved', assistantState: 'complete' }, { id: 'self', role: 'user', text: '**收到**', delivery: 'saved' }]} />);
+  expect(screen.getByText('你好').tagName).toBe('STRONG');
+  expect(screen.getByText('**收到**')).toBeDefined();
+  expect(screen.getByTestId('message-row-assistant').querySelector('.avatar')).toBeNull();
+  expect(screen.getByTestId('message-row-self').querySelector('.avatar')).toBeNull();
 });
 
 test('saved messages use a compact accessible icon rather than a visible status line', () => {
@@ -36,6 +31,7 @@ test('system coverage notice is collapsed but can be read without losing the ans
 test('replying indicator follows activity and disappears when complete', () => {
   const {rerender}=render(<ChatScreen messages={[]} activity="replying"/>);
   expect(screen.getByRole('status').textContent).toContain('正在回复');
+  expect(document.querySelector('.typing-row .avatar')).toBeNull();
   rerender(<ChatScreen messages={[]} activity="retrying"/>);
   expect(screen.getByRole('status').textContent).toContain('正在重试');
   rerender(<ChatScreen messages={[]}/>);
@@ -105,7 +101,8 @@ test('shows server date and time in a semantic muted timestamp for each message,
 
 test('shows original images and captions, with a recoverable image load failure', () => {
  const messages=[{id:'photo',role:'user' as const,text:'午餐',delivery:'saved' as const,attachments:[{id:'image-1',fileName:'meal.png',mediaType:'image/png'}]}];
- const {rerender}=render(<ChatScreen messages={messages}/>);
+ const {rerender}=render(<ChatScreen messages={messages.map(m=>({...m,files:[{id:'local',fileName:'meal.png',state:'stored'}]}))}/>);
+ expect(screen.queryByText('meal.png')).toBeNull();
  expect(screen.getByText('午餐')).toBeDefined();
  expect(screen.getByRole('link',{name:'查看原图：meal.png'}).getAttribute('href')).toBe('/api/v1/attachments/image-1/content');
  fireEvent.error(screen.getByAltText('meal.png'));

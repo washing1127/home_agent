@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from 'vitest';
 import { SafeError } from '@home-health/contracts';
-import { commitAvatarUpload, commitMemoryUpdate, connectionAfterNetworkChange, messageModel, messageModels, reconcileAttachments, startConnectivityPolling, startReconnectPolling, startTtsAudio } from './AppRuntime';
+import { commitAvatarUpload, commitMemoryUpdate, connectionAfterNetworkChange, messageModel, messageModels, startConnectivityPolling, startReconnectPolling, startTtsAudio } from './AppRuntime';
 
 afterEach(()=>vi.useRealTimers());
 
@@ -60,14 +60,13 @@ test('maps completed audio transcription into the attachment message text', () =
   expect(mapped.text).toBe('语音转写：虚构转写：早餐八点吃了一碗粥。');
 });
 
-test('removes a failed local attachment once message history proves the same server attachment was committed', () => {
-  const file=new File(['synthetic'],'synthetic.jpg',{type:'image/jpeg'});
-  const reconciled=reconcileAttachments(
-    [{id:'local-1',serverId:'018f47bb-3c22-7c21-8f34-1234567890ac',file,fileName:file.name,state:'failed',error:'上传失败'}],
-    [],
-    new Set(['018f47bb-3c22-7c21-8f34-1234567890ac']),
-  );
-  expect(reconciled).toEqual([]);
+test('history retains the names and ids of every submitted attachment',()=>{
+  const model=messageModel({
+    id:'018f47bb-3c22-7c21-8f34-1234567890ab',sequenceNo:'1',role:'user',createdAt:'2026-09-20T10:00:00.000Z',
+    content:{kind:'text',text:'早餐'},deliveryState:'saved',attachments:[{id:'018f47bb-3c22-7c21-8f34-1234567890ac',entityVersion:'2',fileName:'早餐.jpg',mediaType:'image/jpeg',sizeBytes:100,uploadState:'stored',processingState:'completed'}],
+  });
+  expect(model.text).toBe('早餐');
+  expect(model.attachments).toMatchObject([{id:'018f47bb-3c22-7c21-8f34-1234567890ac',fileName:'早餐.jpg'}]);
 });
 
 test('polls while SSE is reconnecting and stops cleanly after recovery', async () => {

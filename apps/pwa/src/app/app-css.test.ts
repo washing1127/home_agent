@@ -17,6 +17,8 @@ test('defines the warm family assistant design tokens and mobile-safe controls',
   expect(tokens).toMatch(/--color-brand-start:\s*#f07a4e/i);
   expect(tokens).toMatch(/--color-brand-end:\s*#d45634/i);
   expect(tokens).toMatch(/--color-canvas:\s*#fff8f2/i);
+  expect(tokens).toMatch(/--color-canvas:\s*#fff3ef/i);
+  expect(tokens).toMatch(/--color-bubble:\s*#ffdfc1/i);
   expect(tokens).toMatch(/--color-online:\s*#[0-9a-f]{6}/i);
   expect(tokens).toMatch(/--color-offline:\s*#[0-9a-f]{6}/i);
   expect(tokens).toMatch(/--color-reconnecting:\s*#[0-9a-f]{6}/i);

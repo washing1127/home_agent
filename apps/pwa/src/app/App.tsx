@@ -13,6 +13,7 @@ import {PrimaryStatus} from '../features/status/PrimaryStatus';
 export interface PwaUiModel {
   readonly session: { readonly kind: 'active'; readonly memberName: string; readonly connection: ConnectionState } | { readonly kind: 'invite' } | { readonly kind: 'invalid' };
   readonly messages: readonly ChatMessage[];
+  readonly processingFailures?: readonly AttachmentModel[];
   readonly attachments?: readonly AttachmentModel[] | undefined;
   readonly todos: readonly TodoModel[];
   readonly uiPreferences?: UiPreferencesView;
@@ -43,9 +44,8 @@ function LoginView({ onLogin, error }: { readonly onLogin?: PwaUiActions['onLogi
 }
 
 function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly actions?: PwaUiActions | undefined }) {
-  const [optimisticMessages, setOptimisticMessages] = useState<readonly ChatMessage[]>([]);
+  const [offlineDraft,setOfflineDraft]=useState(false);
   const [requestedDraft,setRequestedDraft]=useState<string>();
-  const retryDraft=useRef<{id:string;text:string;clientMessageKey:string}|undefined>(undefined);
   const memoryEditorOpener=useRef<HTMLElement|null>(null);
   const memoryEditorClose=useRef<HTMLButtonElement|null>(null);
   const fontScale=model.uiPreferences?.fontScale??'system';
@@ -64,40 +64,27 @@ function ChatHome({ model, actions }: { readonly model: PwaUiModel; readonly act
   const member = model.session.kind === 'active' ? model.session : undefined;
   if (member === undefined) return <LoginView onLogin={actions?.onLogin} error={model.actionError}/>;
   const offline = member.connection === 'offline';
-  const messages = [...model.messages, ...optimisticMessages];
-  const submit = (text: string): boolean | void | Promise<boolean | void> => {
-    const delivery = offline ? 'send_failed' : 'transient';
-    const retry=retryDraft.current?.text===text?retryDraft.current:undefined;
-    const id = retry?.id??`local-${crypto.randomUUID()}`,clientMessageKey=retry?.clientMessageKey??crypto.randomUUID();
-    setOptimisticMessages((current) => retry
-      ? current.map(message=>message.id===id?{...message,delivery}:message)
-      : [...current, { id, role: 'user', text, delivery }]);
-    scrollPageToEnd();
-    if (offline) {retryDraft.current={id,text,clientMessageKey};return false;}
-    return Promise.resolve(actions?.onSend?.(text,clientMessageKey)).then((saved) => {
-      if (saved === false) return;
-      if(retryDraft.current?.id===id)retryDraft.current=undefined;
-      setOptimisticMessages((current) => current.filter((message) => message.id !== id));
-      return saved;
-    }).catch(() => {
-      retryDraft.current={id,text,clientMessageKey};
-      setOptimisticMessages((current) => current.map((message) => message.id === id ? { ...message, delivery: 'send_failed' } : message));
-      throw new Error('message send failed');
-    });
+  const {messages}=model;
+  const submit = (text:string) => {
+    setOfflineDraft(offline);
+    if(offline)return false;
+    const accepted=actions?.onSend?.(text)??false;
+    if(accepted)scrollPageToEnd();
+    return accepted;
   };
   const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const statusLabel=offline?'离线':member.connection==='reconnecting'?'正在重连':member.connection==='session_invalid'?'登录已失效':'在线';
   return <main className="pwa-shell" data-reduced-motion={reducedMotion ? 'true' : 'false'} data-font-scale={fontScale}>
     <header className="app-header">
-      <div className="header-title"><div><h1>家庭助手</h1><span className={`connection-dot connection-dot--${member.connection}`} role="status" aria-label={statusLabel} /></div><p>{member.memberName}</p></div>
+      <div className="header-title"><div><h1>家庭助手</h1><span className={`connection-dot connection-dot--${member.connection}`} role="status" aria-label={statusLabel} /></div></div>
       <div className="header-actions">
-        <AppMenu fontScale={fontScale} onFontScaleChange={value=>actions?.onFontScaleChange?.(value)} onAvatarChange={(target,file)=>actions?.onAvatarChange?.(target,file)} onMemoryManage={()=>setRequestedDraft('请帮我查看和管理我的记忆')} onLogout={()=>{void actions?.onLogout?.();}} />
+        <AppMenu memberName={member.memberName} memberAvatarUrl={model.uiPreferences?.memberAvatar?.contentUrl} assistantAvatarUrl={model.uiPreferences?.assistantAvatar?.contentUrl} fontScale={fontScale} onFontScaleChange={value=>actions?.onFontScaleChange?.(value)} onAvatarChange={(target,file)=>actions?.onAvatarChange?.(target,file)} onMemoryManage={()=>setRequestedDraft('请帮我查看和管理我的记忆')} onLogout={()=>{void actions?.onLogout?.();}} />
       </div>
     </header>
-    <PrimaryStatus input={{connection:member.connection,hasUnsentMessage:messages.some(message=>message.delivery==='send_failed'),hasSavedAgentFailure:messages.some(message=>message.delivery==='saved'&&message.assistantState==='failed'),hasSavedAttachmentFailure:Boolean(model.attachments?.some(item=>item.state==='failed'&&item.serverId)),hasUnsavedAttachmentFailure:Boolean(model.attachments?.some(item=>item.state==='failed'&&!item.serverId)),...(model.actionError?{actionError:model.actionError}:{})}}/>
-    <ChatScreen messages={messages} attachments={model.attachments} actions={actions} memberName={member.memberName} memberAvatarUrl={model.uiPreferences?.memberAvatar?.contentUrl} assistantAvatarUrl={model.uiPreferences?.assistantAvatar?.contentUrl} activity={member.connection==='online'?model.assistantActivity:member.connection==='reconnecting'&&model.assistantActivity?'reconnecting':undefined} />
+    <PrimaryStatus input={{connection:member.connection,hasUnsentMessage:offline && offlineDraft,hasSavedAgentFailure:messages.some(message=>message.delivery==='saved'&&message.assistantState==='failed'),hasSavedAttachmentFailure:Boolean(model.processingFailures?.length),hasUnsavedAttachmentFailure:Boolean(model.attachments?.some(item=>item.state==='failed'&&!item.serverId)),...(model.actionError?{actionError:model.actionError}:{})}}/>
+    <ChatScreen messages={messages} attachments={model.attachments} processingFailures={model.processingFailures} actions={actions} activity={member.connection==='online'?model.assistantActivity:member.connection==='reconnecting'&&model.assistantActivity?'reconnecting':undefined} />
     {model.memoryEditor?<dialog open aria-label="修改记忆" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();actions?.onCloseMemoryEditor?.();}}}><div className="menu-heading"><strong>修改记忆</strong><button ref={memoryEditorClose} type="button" className="icon-button" aria-label="关闭记忆编辑" onClick={actions?.onCloseMemoryEditor}>×</button></div><MemoryEditor memoryId={model.memoryEditor.id} version={model.memoryEditor.version} editMode={model.memoryEditor.editMode} summary={model.memoryEditor.summary} fields={model.memoryEditor.fields} onSave={input=>actions?.onSaveMemory?.(input)} onConversation={draft=>{setRequestedDraft(draft);actions?.onCloseMemoryEditor?.();}}/></dialog>:null}
-    <ChatComposer disabled={member.connection === 'session_invalid'} requestedDraft={requestedDraft} hasReadyAttachment={model.attachments?.some(item => item.state === 'stored')} onSend={submit} onAddAttachment={actions?.onAddAttachment} />
+    <ChatComposer disabled={member.connection === 'session_invalid'} requestedDraft={requestedDraft} hasFailedAttachment={model.attachments?.some(file=>file.state==="failed")} hasReadyAttachment={Boolean(model.attachments?.length)} onSend={submit} onAddAttachment={actions?.onAddAttachment} />
   </main>;
 }
 
