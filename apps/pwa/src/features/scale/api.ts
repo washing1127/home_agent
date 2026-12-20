@@ -1,27 +1,11 @@
-import { SafeError, StrictObject, UUIDSchema } from '@home-health/contracts';
-import { Type, type Static } from '@sinclair/typebox';
+import {
+  SafeError, ScaleStart as Start, ScaleCancel as Cancel, ScaleSessionSchema as Session,
+  ScaleSnapshotSchema as Snapshot,
+} from '@home-health/contracts';
+import type { Static } from '@sinclair/typebox';
+export type { ScaleSnapshot, ScaleSession } from '@home-health/contracts';
 import { parseClientValue } from '../../api/client-validation';
 import type { ApiClient } from '../../api/http-client';
-
-const requestId = Type.String({pattern:'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'});
-const Start = StrictObject({requestId, subjectId:UUIDSchema});
-const Cancel = StrictObject({requestId});
-const fields = {...Start.properties, remainingMs:Type.Integer({minimum:0,maximum:60_000})};
-const Session = Type.Union([
-  StrictObject({...fields,status:Type.Literal('completed'),grams:Type.Integer({minimum:1})}),
-  StrictObject({...fields,status:Type.Union([
-    Type.Literal('waiting'),Type.Literal('connected'),Type.Literal('cancelled'),Type.Literal('expired'),Type.Literal('failed'),
-  ]),grams:Type.Null()}),
-]);
-const Snapshot = StrictObject({
-  operatorId:UUIDSchema,
-  online:Type.Boolean(),
-  members:Type.Array(StrictObject({id:UUIDSchema,name:Type.String({minLength:1,maxLength:256})})),
-  session:Type.Union([Session,Type.Null()]),
-});
-
-export type ScaleSnapshot = Static<typeof Snapshot>;
-export type ScaleSession = Static<typeof Session>;
 
 function invalidResponse(): never {
   throw new SafeError({code:'INVALID_API_RESPONSE',category:'protocol',retryable:false,userMessage:'无法确认称重对象，请刷新后重试。'});
