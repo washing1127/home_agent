@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs>
+<linearGradient id="he-mist" x1=".15" y1="0" x2=".72" y2="1"><stop stop-color="#F6FCF6"/><stop offset="1" stop-color="#DDF1E9"/></linearGradient>
+<linearGradient id="he-jade" x1=".28" y1="0" x2=".8" y2=".97"><stop stop-color="#6ABBA4"/><stop offset="1" stop-color="#30877E"/></linearGradient>
+<linearGradient id="he-sunset" x1=".1" y1=".2" x2=".93" y2=".8"><stop stop-color="#F59469"/><stop offset="1" stop-color="#DA5E57"/></linearGradient>
+</defs>
+<rect width="128" height="128" fill="url(#he-mist)"/>
+<path d="M25 56L56 30Q64 23 72 30L103 56" fill="none" stroke="#347D74" stroke-linecap="round" stroke-width="10.5"/>
+<path d="M64 52C54 38 37 45 39 59C40 69 52 78 60 84Q64 87 68 84C77 78 88 69 89 59C91 45 74 38 64 52Z" transform="translate(41 31) scale(.46)" fill="url(#he-sunset)"/>
+<path d="M24 78Q23 74 28 74H100Q105 74 104 78Q100 94 82 100L82 102Q82 106 78 106H50Q46 106 46 102V100Q28 94 24 78Z" fill="url(#he-jade)"/>
+<path d="M24 78Q23 74 28 74H77Q67 92 46 100Q28 94 24 78Z" fill="#80BBA2"/>
+</svg>

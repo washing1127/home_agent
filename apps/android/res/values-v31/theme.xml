@@ -1,0 +1,6 @@
+<resources>
+    <style name="Home" parent="HomeBase">
+        <item name="android:windowSplashScreenBackground">#E4F4EC</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/home</item>
+    </style>
+</resources>

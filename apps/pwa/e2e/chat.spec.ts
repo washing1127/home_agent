@@ -280,3 +280,53 @@ test('发送后上传失败，重试保留图文和下一条草稿',async({page}
   await expect(page.getByTestId('message-row-self')).toHaveCount(1);
   await expect(page.getByRole('link',{name:'查看原图：breakfast.png'})).toBeVisible();
 });
+
+test('Android jade theme works with the PWA security policy, login, chat and large text', async ({page},testInfo) => {
+  const {readFile} = await import('node:fs/promises');
+  const asset = (name: string) => readFile(new URL('../../android/assets/'+name,import.meta.url),'utf8');
+  const script = '('+await asset('apply.js')+')('+JSON.stringify(await asset('jade.css'))+','+JSON.stringify(await asset('logo.svg'))+')';
+  await page.setViewportSize({width:320,height:700});
+  await page.route('http://127.0.0.1:4173/', async route => {
+    const response = await route.fetch();
+    await route.fulfill({response,headers:{...response.headers(),...HTTP_SECURITY_HEADERS}});
+  });
+  await page.goto('/');
+  await expect(page.getByLabel('用户名')).toBeVisible();
+  // Exercise origin rejection first. The only substitution for the local browser is the origin.
+  expect(await page.evaluate(script)).toBe(false);
+  const local = script.replace('https://home.washing.space',new URL(page.url()).origin);
+  expect(await page.evaluate(local)).toBe(true);
+  await expect(page.locator('.brand-mark')).toHaveCSS('content',/blob:/);
+  await expect(page.getByRole('button',{name:'登录'})).toHaveCSS('background-color','rgb(40, 121, 107)');
+  await page.screenshot({path:testInfo.outputPath('jade-login.png')});
+  await mockSignedInChat(page);
+  const attachment={id:'018f0f65-5c14-7d0e-8000-000000000099',entityVersion:'1',fileName:'meal.png',
+    mediaType:'image/png',sizeBytes:photo.buffer.length,uploadState:'stored',processingState:'completed'};
+  await page.route('**/api/v1/attachments/*/content', route=>route.fulfill({contentType:photo.mimeType,body:photo.buffer}));
+  await page.route('**/api/v1/ui-preferences',route=>route.fulfill({json:api({memberAvatar:null,assistantAvatar:null,fontScale:'extra_large',version:1})}));
+  await page.route('**/api/v1/conversations/current/messages*',route=>route.fulfill({json:api({items:[
+    { id:'018f0f65-5c14-7d0e-8000-000000000031',sequenceNo:'2',role:'assistant',createdAt:'2026-09-20T00:00:01.000Z',content:{kind:'text',text:'搭个**鸡蛋**，再加一小盘青菜。'},attachments:[],deliveryState:'saved',assistantState:'complete',cards:[] },
+    { id:'018f0f65-5c14-7d0e-8000-000000000030',sequenceNo:'1',role:'user',createdAt:'2026-09-20T00:00:00.000Z',content:{kind:'text',text:'小米粥配点什么好？'},attachments:[attachment],deliveryState:'saved' },
+  ],hasMore:false})}));
+  await page.reload();
+  await expect(page.locator('.message--assistant strong')).toHaveText('鸡蛋');
+  expect(await page.evaluate(local)).toBe(true);
+  expect(await page.evaluate(local)).toBe(true);
+  await expect(page.locator('.message--user')).toHaveCSS('background-color','rgb(193, 234, 217)');
+  await expect(page.locator('.message--assistant')).toHaveCSS('background-color','rgb(255, 255, 255)');
+  await expect(page.locator('html')).toHaveCSS('font-size','22.5px');
+  await expect(page.locator('input[capture=environment]')).toHaveAttribute('accept','image/*');
+  expect(await page.evaluate(()=>document.adoptedStyleSheets.length)).toBe(1);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(320);
+  await page.screenshot({path:testInfo.outputPath('jade-chat.png')});
+  const original = page.getByRole('link',{name:'查看原图：meal.png'});
+  await original.evaluate(link=>link.addEventListener('click',e=>e.preventDefault(),{once:true}));
+  await original.click();
+  await expect(original).toHaveAttribute('target','_self');
+  await page.getByLabel('消息',{exact:true}).fill('还没发');
+  await page.context().setOffline(true);
+  await expect(page.getByText('当前无法连接；已经保存的内容不会丢失。')).toBeVisible();
+  await page.context().setOffline(false);
+  await expect(page.getByText('当前无法连接；已经保存的内容不会丢失。')).toHaveCount(0);
+  await expect(page.getByLabel('消息',{exact:true})).toHaveValue('还没发');
+});

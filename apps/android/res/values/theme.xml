@@ -1,0 +1,13 @@
+<resources>
+    <style name="HomeBase" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#E4F4EC</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:statusBarColor">#EFF7F3</item>
+        <item name="android:navigationBarColor">#E0F0EA</item>
+        <item name="android:colorAccent">#28796B</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+    <style name="Home" parent="HomeBase"/>
+</resources>

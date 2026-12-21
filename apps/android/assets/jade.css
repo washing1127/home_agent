@@ -1,0 +1,43 @@
+html:root, html:root .pwa-shell {
+  --color-canvas: #eff7f3;
+  --color-text: #182e2a;
+  --color-text-muted: #526b64;
+  --color-border: #c6ded5;
+  --color-bubble: #c1ead9;
+  --color-composer: #e0f0ea;
+  --color-brand-start: #378978;
+  --color-brand-end: #236b60;
+  --color-brand-solid: #28796b;
+  --color-brand-soft: #dff2ea;
+  --color-send-start: #308371;
+  --color-send-end: #226b60;
+  --shadow-composer: 0 2px 8px #24695712;
+  --shadow-soft: 0 4px 16px #18463712;
+  --touch-target: 46px;
+  accent-color: #28796b;
+}
+html .invite-view {
+  padding: 2rem min(8vw, 3rem);
+  background: linear-gradient(165deg,#e4f4ec,white 57%,#eff7f3);
+}
+html .invite-view form { padding: 0; background: transparent; border: 0; box-shadow: none; }
+html .invite-view input { border: 1px solid var(--color-border); color: var(--color-text); }
+html .invite-view form button { min-height: 52px; margin-top: .55rem; }
+html .invite-view :is(input, button) { border-radius: 14px; }
+html .invite-view .brand-mark { border-radius: 25%; }
+html .invite-view .login-help { text-align: center; font-size: .85rem; }
+html .invite-view h1, html .app-header h1, html .app-menu > .icon-button,
+html .message-icon-button, html .message-file, html .link-button, html .scale-row button,
+html .scale-wait [role="timer"], html .composer-actions button[type="button"] { color: #226b60; }
+html .message--user, html .message--assistant {
+  max-width: 90%; padding: .55em .8em; font-size: 1rem;
+  border-radius: 19px 19px 5px 19px; box-shadow: 0 1px 4px #16211f09;
+}
+html .message--assistant { justify-self: start; background: white; border-radius: 19px 19px 19px 5px; }
+html .message-time { color: var(--color-text-muted); }
+html .message-icon-button:focus-visible { outline-color: #226b60; }
+html .composer-actions > button[type="button"] { background: transparent; box-shadow: none; }
+html .pwa-shell.family-page { --accent:#226b60; --peach:#c1ead9; --separator:#e0f0ea; }
+html .family-page :is(.family-tabs,.family-choices,.family-note) { background: #e0f0ea; }
+html .family-page .family-primary { background: #28796b; }
+html .family-choices button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px #77bca5; }
