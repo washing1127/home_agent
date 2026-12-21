@@ -89,7 +89,21 @@ export const MessageViewSchema = StrictObject({
   content: MessageContentViewSchema, attachments: Type.Array(AttachmentViewSchema, { maxItems: 10 }), deliveryState: Type.Literal('saved'),
   assistantState: Type.Optional(literals(['streaming', 'complete', 'superseded', 'failed'] as const)), runId: Type.Optional(UUIDSchema),
   cards: Type.Optional(Type.Array(InteractionCardSchema, { maxItems: 32 })),
+  favorite: Type.Optional(Type.Boolean()),
 });
+export const MessageFavoriteSchema = StrictObject({ messageId: UUIDSchema, favorite: Type.Boolean() });
+export const MessageContextRequestSchema = StrictObject({
+  messageId: UUIDSchema,
+  direction: literals(['around', 'older', 'newer'] as const),
+});
+export const MessageContextSchema = StrictObject({
+  items: Type.Array(MessageViewSchema, { maxItems: 21 }),
+  hasOlder: Type.Boolean(),
+  hasNewer: Type.Boolean(),
+});
+export type MessageFavorite = Static<typeof MessageFavoriteSchema>;
+export type MessageContextRequest = Static<typeof MessageContextRequestSchema>;
+export type MessageContext = Static<typeof MessageContextSchema>;
 export const MessagePageSchema = StrictObject({
   items: Type.Array(MessageViewSchema, { maxItems: 100 }),
   nextCursor: Type.Optional(Type.String({ minLength: 1, maxLength: 2_048 })),
@@ -101,10 +115,12 @@ export const QueryCursorPayloadSchema = StrictObject({
 });
 export const EmptyQuerySchema = StrictObject({});
 export const MessageHistoryQuerySchema = StrictObject({
+  favorites: Type.Optional(Type.Literal('1')),
   limit: Type.Optional(Type.String({ pattern: '^[1-9][0-9]{0,2}$', maxLength: 3 })),
   cursor: Type.Optional(Type.String({ minLength: 1, maxLength: 2_048 })),
 });
 export const MessageSearchRequestSchema = Type.Object({
+  favoritesOnly: Type.Optional(Type.Literal(true)),
   query: Type.Optional(Type.String({ minLength: 1, maxLength: 100, pattern: '^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S' })),
   from: Type.Optional(InstantSchema),
   until: Type.Optional(InstantSchema),
@@ -116,6 +132,7 @@ export const MessageSearchRequestSchema = Type.Object({
   anyOf: [
     { properties: { query: {} }, required: ['query'] },
     { properties: { from: {} }, required: ['from'] },
+    { properties: { favoritesOnly: {} }, required: ['favoritesOnly'] },
   ],
 });
 export type MessageSearchRequest = Static<typeof MessageSearchRequestSchema>;

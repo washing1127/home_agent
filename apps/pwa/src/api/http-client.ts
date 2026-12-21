@@ -5,6 +5,9 @@ import {
   CurrentConversationStateSchema,
   CurrentConversationViewSchema,
   MessagePageSchema,
+  MessageFavoriteSchema,
+  MessageContextRequestSchema,
+  MessageContextSchema,
   MessageSearchRequestSchema,
   SafeError,
   SessionViewSchema,
@@ -106,11 +109,20 @@ export class ApiClient {
   getCurrentConversation(signal?: AbortSignal) { return this.get('/api/v1/conversations/current', CurrentConversationViewSchema, signal); }
   getRun(runId:string,signal?:AbortSignal){return this.get(`/api/v1/agent-runs/${encodeURIComponent(runId)}`,AgentRunViewSchema,signal);}
   getCurrentState(signal?: AbortSignal) { return this.get('/api/v1/conversations/current/state', CurrentConversationStateSchema, signal); }
-  getMessages(query: Readonly<{ limit?: number; cursor?: string }> = {}, signal?: AbortSignal) {
+  getMessages(query: Readonly<{ limit?: number; cursor?: string; favorites?: boolean }> = {}, signal?: AbortSignal) {
     const params = new URLSearchParams();
     if (query.limit !== undefined) params.set('limit', String(query.limit));
+    if (query.favorites) params.set('favorites','1');
     if (query.cursor !== undefined) params.set('cursor', query.cursor);
     return this.get(`/api/v1/conversations/current/messages${params.size ? `?${params.toString()}` : ''}`, MessagePageSchema, signal);
+  }
+  setFavorite(body: Static<typeof MessageFavoriteSchema>, signal: AbortSignal) {
+    return this.post('/api/v1/conversations/current/messages/favorite',
+      parseClientValue(MessageFavoriteSchema,body),MessageFavoriteSchema,signal);
+  }
+  getMessageContext(body: Static<typeof MessageContextRequestSchema>, signal: AbortSignal) {
+    return this.post('/api/v1/conversations/current/messages/context',
+      parseClientValue(MessageContextRequestSchema,body),MessageContextSchema,signal);
   }
   searchMessages(body: Static<typeof MessageSearchRequestSchema>, signal?: AbortSignal) {
     return this.post('/api/v1/conversations/current/messages/search',

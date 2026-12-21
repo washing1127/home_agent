@@ -995,6 +995,7 @@ export interface DatabaseSchema {
   device_sessions: DeviceSessionsTable;
   conversations: ConversationsTable;
   messages: MessagesTable;
+  message_favorites: { household_id: string; member_id: string; conversation_id: string; message_id: string };
   member_event_streams: MemberEventStreamsTable;
   member_events: MemberEventsTable;
   reply_streams: ReplyStreamsTable;

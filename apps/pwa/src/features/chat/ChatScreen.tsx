@@ -6,11 +6,11 @@ import { MessageRow } from './MessageRow';
 import type {HistoryAccess} from '../history/pages';
 import {OlderMessages} from '../history/OlderMessages';
 
-type ListProps=Pick<ChatScreenProps,'messages'|'actions'|'visible'>;
+type ListProps=Pick<ChatScreenProps,'messages'|'actions'|'visible'> & {targetId?:string};
 
 // Capture the actual DOM row immediately before React inserts a page above it.
 // A user may have scrolled while the network request was in flight.
-class MessageList extends Component<ListProps> {
+export class MessageList extends Component<ListProps> {
   private readonly list=createRef<HTMLDivElement>();
 
   override getSnapshotBeforeUpdate(previous:ListProps) {
@@ -29,7 +29,7 @@ class MessageList extends Component<ListProps> {
 
   override render() {
     return <div ref={this.list} className="message-list" aria-live="off">
-      {this.props.messages.map(message=><MessageRow key={message.id} message={message} actions={this.props.actions}/>)}
+      {this.props.messages.map(message=><MessageRow key={message.id} message={message} highlighted={message.id===this.props.targetId} actions={this.props.actions}/>)}
     </div>;
   }
 }

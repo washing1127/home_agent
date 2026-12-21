@@ -5,8 +5,14 @@ export interface MessageWindow {
   messages: readonly ChatMessage[];
   cursor: string | undefined;
 }
-export interface HistoryFilter { query?: string; from?: string; until?: string }
+export interface ContextWindow {
+  messages: readonly ChatMessage[];
+  hasOlder: boolean;
+  hasNewer: boolean;
+}
+export interface HistoryFilter { favoritesOnly?: true; query?: string; from?: string; until?: string }
 export interface HistoryAccess {
+  context: (id:string, direction:'around'|'older'|'newer', signal:AbortSignal) => Promise<ContextWindow>;
   cursor: string | undefined;
   older: (cursor:string, signal:AbortSignal) => Promise<void>;
   list: (filter:HistoryFilter, cursor:string|undefined, signal:AbortSignal) => Promise<MessageWindow>;

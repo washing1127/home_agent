@@ -389,3 +389,128 @@ test('history search only matches displayed audio transcripts, not OCR, captions
   expect(outOfRange.json().data.items).toEqual([]);
   await a.app.close(); await b.app.close();
 });
+
+const historyPath = '/api/v1/conversations/current/messages';
+const favoritePath = historyPath + '/favorite';
+const contextPath = historyPath + '/context';
+
+test('favorites are idempotent across devices, searchable and paginated in message order, without changing old client responses', async () => {
+  const f = await login('手机');
+  const web = await createTestSession(database, f.household.id, f.operator.id, '网页');
+  const own = { householdId: f.household.id, conversationId: f.conversation.id };
+  const first = await insertMessage({...own, sequence:1, role:'assistant', text:'早餐建议', assistantStatus:'complete'});
+  const second = await insertMessage({...own, sequence:2, role:'assistant', text:'午餐建议', assistantStatus:'complete'});
+  const other = await insertMessage({...own, sequence:3, role:'assistant', text:'早餐建议二', assistantStatus:'complete'});
+  await context.query('UPDATE messages SET created_at=$1 WHERE conversation_id=$2',['2026-12-20T08:00:00Z', own.conversationId]);
+  await context.query('UPDATE conversations SET next_sequence=4 WHERE id=$1',[own.conversationId]);
+  const save = (messageId:string, favorite:boolean) => f.app.inject({
+    method:'POST', url:favoritePath, headers:searchHeaders(f), payload:{messageId,favorite},
+  });
+  const list = (filters:Record<string,unknown> = {}) => f.app.inject({
+    method:'POST', url:searchPath, headers:searchHeaders(web), payload:{favoritesOnly:true,...filters},
+  });
+  const history = (query:string) => f.app.inject({method:'GET', url:historyPath+query, headers:{cookie:web.cookie}});
+  try {
+    for (const result of await Promise.all([save(second,true),save(second,true)])) {
+      expect(result.statusCode).toBe(200);
+      expect(result.json().data).toEqual({messageId:second,favorite:true});
+      expect(result.headers['cache-control']).toContain('no-store');
+    }
+    expect((await save(first,true)).statusCode).toBe(200);
+    expect((await history('')).body).not.toContain('"favorite"');
+    expect((await history('?favorites=1')).json().data.items).toMatchObject([
+      {id:other,favorite:false},{id:second,favorite:true},{id:first,favorite:true},
+    ]);
+    const page = (await list({limit:1})).json().data;
+    expect(page).toMatchObject({items:[{id:second,favorite:true}],hasMore:true});
+    expect((await list({cursor:page.nextCursor})).json().data).toMatchObject({items:[{id:first}],hasMore:false});
+    const day = {from:'2026-12-19T16:00:00Z', until:'2026-12-20T16:00:00Z'};
+    expect((await list({...day,query:'早餐'})).json().data.items).toMatchObject([{id:first}]);
+    expect((await list({from:day.until,until:'2026-12-21T16:00:00Z'})).json().data.items).toEqual([]);
+    for (const result of await Promise.all([save(first,false),save(first,false)])) {
+      expect(result.json().data).toEqual({messageId:first,favorite:false});
+    }
+    expect((await list()).json().data.items).toMatchObject([{id:second}]);
+    expect((await history('?favorites=1')).json().data.items[2]).toMatchObject({id:first,favorite:false,content:{text:'早餐建议'}});
+  } finally { await f.app.close(); }
+});
+
+test('favorites and message context require authentication, origin and CSRF, reject other members and hidden messages', async () => {
+  const a = await login('我的账号'), b = await login('其他家庭');
+  const own = {householdId:a.household.id, conversationId:a.conversation.id};
+  const member = await database.repositories.members.create(a.household.id, {
+    displayName:'同一家人',preferredName:'家人',memberKind:'login_capable',role:'admin',status:'active',
+  });
+  const family = await createTestSession(database,a.household.id,member.id);
+  const other = await database.repositories.conversations.create(a.household.id,{ownerMemberId:member.id});
+  const messageId = await insertMessage({...own, sequence:1, role:'assistant',text:'私人回复', assistantStatus:'complete'});
+  const draft = await insertMessage({...own, sequence:2, role:'assistant',text:'不可见草稿', assistantStatus:'draft'});
+  const old = await insertMessage({...own, sequence:3, role:'assistant',text:'已停止', assistantStatus:'superseded',assistantVisible:true});
+  const question = await insertMessage({...own, sequence:4, role:'user',text:'用户原文'});
+  await context.query('UPDATE conversations SET next_sequence=5 WHERE id=$1',[own.conversationId]);
+  const headers = searchHeaders(a);
+  const save = {method:'POST',url:favoritePath,payload:{messageId,favorite:true},headers} as const;
+  const locate = {method:'POST',url:contextPath,payload:{messageId,direction:'around'},headers} as const;
+  try {
+    expect((await a.app.inject(save)).statusCode).toBe(200);
+    for (const request of [save,locate]) {
+      expect((await a.app.inject({...request,headers:{}})).statusCode).toBe(401);
+      expect((await a.app.inject({...request,headers:{...headers,origin:'https://other.invalid'}})).statusCode).toBe(403);
+      expect((await a.app.inject({...request,headers:{...headers,'x-csrf-token':'wrong'}})).statusCode).toBe(403);
+      expect((await a.app.inject({...request,payload:{...request.payload,memberId:a.operator.id}})).statusCode).toBe(400);
+      expect((await a.app.inject({...request,payload:{...request.payload,messageId:draft}})).statusCode).toBe(404);
+      for (const who of [family,b]) {
+        const response = await a.app.inject({...request,headers:searchHeaders(who)});
+        expect(response.statusCode).toBe(404);
+        expect(response.body).not.toContain('私人回复');
+      }
+    }
+    for (const id of [old,question]) {
+      expect((await a.app.inject({...save,payload:{messageId:id,favorite:true}})).statusCode).toBe(404);
+    }
+    for (const who of [family,b]) {
+      expect((await a.app.inject({...save,headers:searchHeaders(who),payload:{messageId,favorite:false}})).statusCode).toBe(404);
+      const list = await a.app.inject({method:'POST',url:searchPath,headers:searchHeaders(who),payload:{favoritesOnly:true}});
+      expect(list.json().data.items).toEqual([]);
+    }
+    const result = await a.app.inject(locate);
+    expect(result.json().data.items).toMatchObject([{id:messageId,favorite:true},{id:old},{id:question}]);
+    await expect(context.query('INSERT INTO message_favorites VALUES ($1,$2,$3,$4)',
+      [a.household.id,member.id,a.conversation.id,messageId])).rejects.toMatchObject({code:'23503'});
+    await expect(context.query('INSERT INTO message_favorites VALUES ($1,$2,$3,$4)',
+      [a.household.id,member.id,other.id,messageId])).rejects.toMatchObject({code:'23503'});
+    await context.query('UPDATE device_sessions SET revoked_at=now() WHERE id=$1',[a.sessionId]);
+    for (const request of [save,locate]) expect((await a.app.inject(request)).statusCode).toBe(401);
+  } finally { await a.app.close(); await b.app.close(); }
+});
+
+test('message context pages both ways in display order around the requested ID, skipping hidden drafts and preserving favorite state', async () => {
+  const f = await login('定位原文');
+  const own = {householdId:f.household.id, conversationId:f.conversation.id};
+  const ids:string[] = [];
+  for (let sequence = 1; sequence <= 65; sequence++) {
+    const hidden = sequence===31 || sequence===35;
+    const id = await insertMessage({...own, sequence, role:'assistant',text:'相同的文字',assistantStatus:hidden?'draft':'complete'});
+    if (!hidden) ids.push(id);
+  }
+  await context.query('UPDATE conversations SET next_sequence=66 WHERE id=$1',[own.conversationId]);
+  const anchor = ids[31]!;
+  const headers = searchHeaders(f);
+  async function page(messageId:string, direction:string, start:number, end:number, hasOlder:boolean, hasNewer:boolean) {
+    const response = await f.app.inject({method:'POST',url:contextPath,headers,payload:{messageId,direction}});
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data).toMatchObject({
+      items:ids.slice(start,end).map(id=>({id,favorite:id===anchor})), hasOlder, hasNewer,
+    });
+  }
+  try {
+    expect((await f.app.inject({method:'POST',url:favoritePath,headers,payload:{messageId:anchor,favorite:true}})).statusCode).toBe(200);
+    await page(anchor,'around',21,42,true,true);
+    await page(ids[21]!,'older',1,21,true,true);
+    await page(ids[1]!,'older',0,1,false,true);
+    await page(ids[41]!,'newer',42,62,true,true);
+    await page(ids[61]!,'newer',62,63,true,false);
+    await page(ids[0]!,'around',0,11,false,true);
+    await page(ids[62]!,'around',52,63,true,false);
+  } finally { await f.app.close(); }
+});

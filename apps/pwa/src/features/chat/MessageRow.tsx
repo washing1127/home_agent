@@ -17,6 +17,7 @@ export const messageTime=(value:string|undefined):string|undefined=>{
 };
 
 interface MessageRowProps {
+  readonly highlighted?: boolean;
   readonly message: ChatMessage;
   readonly actions?: PwaUiActions | undefined;
 }
@@ -36,7 +37,7 @@ function Delivery({ message, actions }: MessageRowProps) {
   </span>;
 }
 
-export function MessageRow({ message, actions }: MessageRowProps) {
+export function MessageRow({ message, actions, highlighted }: MessageRowProps) {
   const [expanded, setExpanded] = useState(false);
   const [noticeOpen, setNoticeOpen] = useState(false);
   const noticeId = useId();
@@ -47,9 +48,14 @@ export function MessageRow({ message, actions }: MessageRowProps) {
   const suffix = '\n\n' + coverageNotice;
   const hasNotice = complete && message.text.endsWith(suffix);
   const text = hasNotice ? message.text.slice(0, -suffix.length) : message.text;
+  const favorites=actions?.favorites;
+  const starred=favorites?.selected.has(message.id) ?? false;
+  const saving=favorites?.busy.has(message.id) ?? false;
+  const starLabel=starred?'取消收藏':'收藏回复';
   const time = messageTime(message.createdAt);
 
-  return <div className={`message-row message-row--${own ? 'own' : 'other'}`} data-testid={`message-row-${own ? 'self' : 'assistant'}`}>
+  return <div aria-current={highlighted?'location':undefined} tabIndex={highlighted?-1:undefined}
+    className={`message-row message-row--${own ? 'own' : 'other'}`} data-testid={`message-row-${own ? 'self' : 'assistant'}`}>
     {!superseded && (message.attachments?.length
       ? <MessageAttachments attachments={message.attachments} />
       : message.files?.map(file => <FilePreview key={file.id} attachment={file} />))}
@@ -65,7 +71,14 @@ export function MessageRow({ message, actions }: MessageRowProps) {
       {assistant && message.assistantState === 'failed' && <p role="status">回复暂时未完成，请稍后查看。</p>}
     </article>}
     <div className="message-footer">
-      {complete && message.tts && <TtsControls messageId={message.id} tts={message.tts} onTtsAction={actions?.onTtsAction} />}
+      {complete && favorites && message.delivery==='saved' &&
+        <button type="button" className="message-icon-button favorite-star" aria-label={starLabel}
+          title={favorites.offline?'联网后可收藏或取消':starLabel} aria-pressed={starred}
+          aria-busy={saving} disabled={saving || favorites.offline}
+          onClick={()=>void favorites.save(message.id,!starred)}>
+          <ChatIcon name={saving?'spinner':'star'} {...(saving?{className:'message-spinner'}:{})}/>
+        </button>}
+      {complete && message.tts && <TtsControls messageId={message.id} tts={actions?.playback?.get(message.id)??message.tts} onTtsAction={actions?.onTtsAction} />}
       {hasNotice && <button type="button" className="message-icon-button" aria-label="查看资料范围提示"
         title="部分历史资料未参与本次回答" aria-expanded={noticeOpen} aria-controls={noticeId}
         onClick={() => setNoticeOpen(value => !value)}><ChatIcon name="info" /></button>}
@@ -74,6 +87,7 @@ export function MessageRow({ message, actions }: MessageRowProps) {
         ? <span className="message-delivery message-delivery--saved" role="img" aria-label="消息已保存" title="消息已保存"><ChatIcon name="check" /></span>
         : <Delivery message={message} actions={actions} />)}
     </div>
+    {favorites?.failed.has(message.id) && <span className="favorite-error" role="alert">收藏状态未确认，请再点一次星标重试。</span>}
     {hasNotice && noticeOpen && <p id={noticeId} className="message-coverage">{coverageNotice}</p>}
   </div>;
 }

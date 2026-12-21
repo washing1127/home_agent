@@ -39,12 +39,14 @@
 .history-page h2 { margin: 1rem .2rem .5rem; font-weight: 500; color: var(--color-text-muted); font-size: .9rem; }
 .history-results { display: grid; gap: .6rem; margin: 0; padding: 0; list-style: none; }
 .history-item { min-width: 0; background: var(--color-surface); border-radius: var(--radius-md); overflow-wrap: anywhere; }
-.history-item summary { cursor: pointer; padding: .7rem .85rem; list-style: none; }
-.history-item summary::-webkit-details-marker { display: none; }
+.history-jump {
+  display: block; width: 100%; text-align: left; padding: .7rem .85rem;
+  background: transparent; color: var(--color-text); overflow-wrap: anywhere;
+}
+.history-jump:active { background: var(--color-brand-soft); }
 .history-meta { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: .3rem; color: var(--color-accent); }
 .history-meta time { font-size: .76rem; margin-left: auto; color: var(--color-text-muted); }
-.history-meta::after { content: ''; width: .36rem; height: .36rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin: 0 .2rem .2rem; }
-details[open] .history-meta::after { transform: rotate(225deg); margin-top: .35rem; }
+.history-meta::after { content: ''; width: .36rem; height: .36rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); margin: 0 .2rem .2rem; }
 @container (max-width: 16rem) {
   .history-search label { flex-direction: column; align-items: start; gap: .2rem; }
   .history-search input[type=date] { font-size: 16px; }
@@ -55,9 +57,6 @@ details[open] .history-meta::after { transform: rotate(225deg); margin-top: .35r
 }
 .history-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: .3rem; }
 .history-preview mark { background: var(--color-bubble); color: var(--color-text); }
-details[open] .history-preview { display: none; }
-.history-body { white-space: pre-wrap; padding: 0 .85rem .85rem; }
-.history-body .message-attachments { margin-top: .5rem; }
 .history-more { margin-top: .5rem; }
 
 html:has(.older-messages) { overscroll-behavior-y: contain; }
@@ -69,3 +68,22 @@ html:has(.older-messages) { overscroll-behavior-y: contain; }
   font-size: .85rem;
 }
 .older-messages:disabled { color: var(--color-text-muted); opacity: 1; }
+
+.conversation-position .message-row[aria-current="location"] {
+  scroll-margin-block-start: calc(var(--safe-area-top) + 4.5rem);
+  outline: none;
+}
+.message-row[aria-current="location"] > :is(.message,.message-attachments) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+  border-radius: var(--radius-md);
+}
+.position-actions {
+  position: sticky;
+  bottom: 0;
+  padding: .5rem 0 calc(.6rem + var(--safe-area-bottom));
+  text-align: center;
+  background: var(--color-canvas);
+}
+.position-actions button { border-radius: 2rem; font-size: .9rem; padding-inline: 1.3rem; }
+.conversation-position .history-more { display: block; margin: .5rem auto; }

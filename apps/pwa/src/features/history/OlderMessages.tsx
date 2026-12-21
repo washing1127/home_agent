@@ -2,7 +2,7 @@ import {useEffect, useRef, useState, type RefObject} from 'react';
 import type {HistoryAccess} from './pages';
 
 interface Props {
-  history:HistoryAccess;
+  history:Pick<HistoryAccess,'older'>;
   cursor:string;
   offline:boolean;
   surface:RefObject<HTMLElement|null>;

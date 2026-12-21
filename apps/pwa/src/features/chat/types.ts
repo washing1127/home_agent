@@ -74,7 +74,17 @@ export interface TodoModel {
   readonly state: TodoState;
 }
 
+export interface FavoriteControls {
+  readonly selected: ReadonlySet<string>;
+  readonly busy: ReadonlySet<string>;
+  readonly failed: ReadonlySet<string>;
+  readonly offline: boolean;
+  readonly save: (id:string, value:boolean)=>Promise<void>;
+}
+
 export interface PwaUiActions {
+  readonly favorites?: FavoriteControls;
+  readonly playback?: ReadonlyMap<string,TtsModel>;
   readonly onSend?: (text: string) => boolean;
   readonly onRetryMessage?: (id: string) => void;
   readonly onCancelMessage?: (id: string) => void;

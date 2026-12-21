@@ -34,6 +34,7 @@ import * as m0030 from '../../../../db/migrations/0030_diet_nutrition_snapshots'
 import * as m0031 from '../../../../db/migrations/0031_food_catalog_cache';
 import * as m0032 from '../../../../db/migrations/0032_member_relationships';
 import * as m0033 from '../../../../db/migrations/0033_scale_sessions';
+import * as m0034 from '../../../../db/migrations/0034_message_favorites';
 export async function migrateDatabase(database: Kysely<DatabaseSchema>): Promise<void> {
   const migrator = new Migrator({ db: database, provider: { async getMigrations() { return {
     '0001_extensions': m0001,
@@ -69,6 +70,7 @@ export async function migrateDatabase(database: Kysely<DatabaseSchema>): Promise
     '0031_food_catalog_cache': m0031,
     '0032_member_relationships': m0032,
     '0033_scale_sessions': m0033,
+    '0034_message_favorites': m0034,
   }; } } });
   const result = await migrator.migrateToLatest();
   if (result.error) throw result.error;

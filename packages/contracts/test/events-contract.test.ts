@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { MessageSearchRequestSchema, ConfirmationViewSchema, EventIdSchema, SseCursorHeadersSchema, SseQuerySchema, SseEnvelopeSchema, parseOrThrow } from '../src';
+import { MessageContextRequestSchema, MessageContextSchema, MessageFavoriteSchema, MessageHistoryQuerySchema, MessageSearchRequestSchema, ConfirmationViewSchema, EventIdSchema, SseCursorHeadersSchema, SseQuerySchema, SseEnvelopeSchema, parseOrThrow } from '../src';
 const id = '00000000-0000-7000-8000-000000000001';
 
 test('zero is a snapshot cursor but never a business event id', () => {
@@ -39,4 +39,29 @@ test('history search accepts a phrase or a pair of UTC instants and never accept
     {query:'饭后',limit:101}, {query:'饭后',limit:'20'}, {query:'饭后',limit:0}]) {
     expect(()=>parseOrThrow(MessageSearchRequestSchema,input)).toThrow();
   }
+});
+
+test('history hints, bookmarks and context accept only supported flags, message IDs and page directions', () => {
+  expect(parseOrThrow(MessageHistoryQuerySchema,{favorites:'1'})).toEqual({favorites:'1'});
+  expect(() => parseOrThrow(MessageHistoryQuerySchema,{favorites:'true'})).toThrow();
+  expect(parseOrThrow(MessageSearchRequestSchema,{favoritesOnly:true})).toEqual({favoritesOnly:true});
+  expect(() => parseOrThrow(MessageSearchRequestSchema,{favoritesOnly:false})).toThrow();
+  for (const favorite of [true,false]) {
+    const input={messageId:id,favorite};
+    expect(parseOrThrow(MessageFavoriteSchema,input)).toEqual(input);
+    expect(() => parseOrThrow(MessageFavoriteSchema,{...input,memberId:id})).toThrow();
+  }
+  for (const invalid of [{messageId:id,favorite:'true'},{messageId:'bad',favorite:true},{messageId:id}]) {
+    expect(() => parseOrThrow(MessageFavoriteSchema,invalid)).toThrow();
+  }
+  for (const direction of ['around','older','newer']) {
+    const input={messageId:id,direction};
+    expect(parseOrThrow(MessageContextRequestSchema,input)).toEqual(input);
+  }
+  for (const invalid of [{messageId:id,direction:'before'},{messageId:id,direction:'around',conversationId:id}]) {
+    expect(() => parseOrThrow(MessageContextRequestSchema,invalid)).toThrow();
+  }
+  const page={items:[],hasOlder:false,hasNewer:true};
+  expect(parseOrThrow(MessageContextSchema,page)).toEqual(page);
+  expect(() => parseOrThrow(MessageContextSchema,{...page,hasNewer:'true'})).toThrow();
 });

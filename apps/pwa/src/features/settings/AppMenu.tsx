@@ -16,7 +16,7 @@ export interface AppMenuProps {
   readonly onAvatarChange: (target: 'self' | 'assistant', file: File) => void;
   readonly onMemoryManage: () => void;
   readonly onFamilyManage?: () => void;
-  readonly onHistory?: () => void;
+  readonly onHistory?: (view:'history'|'favorites') => void;
   readonly onAddAttachment?: ((file: File) => void) | undefined;
   readonly attachmentsDisabled?: boolean;
   readonly scale?: ScaleAccess | undefined;
@@ -67,8 +67,11 @@ export function AppMenu(props: AppMenuProps) {
       </div>}
       {panel === 'main' && <>
         <AttachmentSources disabled={!!props.attachmentsDisabled} onSelect={file=>{ close(); props.onAddAttachment?.(file); }}/>
-        <button className="menu-item" type="button" onClick={()=>{ close(); props.onHistory?.(); }}>
+        <button className="menu-item" type="button" onClick={()=>{ close(); props.onHistory?.('history'); }}>
           <ChatIcon name="history"/>历史对话
+        </button>
+        <button className="menu-item" type="button" onClick={()=>{ close(); props.onHistory?.('favorites'); }}>
+          <ChatIcon name="star"/>收藏对话
         </button>
       </>}
       {props.scale && <ScaleBar {...props.scale} offline={!!props.offline}

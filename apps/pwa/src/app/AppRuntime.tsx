@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { Static } from '@sinclair/typebox';
 import { MessageViewSchema, SafeError, type SessionView, type UiPreferencesView } from '@home-health/contracts';
 import {PAGE_SIZE, mergeLatest, prependOlder, type HistoryAccess, type MessageWindow} from '../features/history/pages';
+import {useFavorites} from '../features/history/useFavorites';
 import { Outbox } from './Outbox';
 import { ApiClient } from '../api/http-client';
 import { createScaleApi } from '../features/scale/api';
@@ -116,7 +117,8 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   const confirmedOperations=useRef(new Set<string>());
   const audioByMessage = useRef(new Map<string, HTMLAudioElement>());
   const ttsKeys = useRef(new Map<string, string>());
-  const setTts = useCallback((messageId: string, status: NonNullable<ChatMessage['tts']>['status']) => setMessages(current => current.map(message => message.id === messageId ? { ...message, tts: { status } } : message)), []);
+  const [playback,setPlayback]=useState(new Map<string,NonNullable<ChatMessage['tts']>>());
+  const favorites=useFavorites(runtimeClient,connection==='offline',()=>clearSession(true));
 
   const savedDuringLoad = useRef<ChatMessage[]>([]);
   const resetSession=useCallback((invalid:boolean)=>{
@@ -134,6 +136,8 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
     for(const audio of audioByMessage.current.values())audio.pause();
     audioByMessage.current.clear();
     ttsKeys.current.clear();
+    setPlayback(new Map());
+    favorites.reset();
     setSession(undefined);
     setSessionInvalid(invalid);
     setTimeline({messages:[],cursor:undefined});
@@ -188,8 +192,9 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
 
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current;
+    const started=favorites.revision.current;
     savedDuringLoad.current = [];
-    const [page, state, preferences] = await Promise.allSettled([runtimeClient.getMessages({ limit: PAGE_SIZE }), runtimeClient.getCurrentState(), runtimeClient.getUiPreferences()]);
+    const [page, state, preferences] = await Promise.allSettled([runtimeClient.getMessages({ limit: PAGE_SIZE, favorites:true }), runtimeClient.getCurrentState(), runtimeClient.getUiPreferences()]);
     if (generation !== loadGeneration.current) return false;
     if ([page, state, preferences].some(result => result.status === 'rejected'
         && result.reason instanceof SafeError && result.reason.code === 'AUTH_SESSION_INVALID')) {
@@ -218,6 +223,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
     if (page.status === 'fulfilled') {
       setAssistantActivity(replyActivity.current.value());
       const confirmations = new Map(pwaState.current.view().confirmations.map(item => [item.id, item]));
+      favorites.receive(page.value.items,started);
       const history = messageModels(page.value.items);
       // A GET started before the send may not contain an already acknowledged message.
       const incoming = [...history, ...savedDuringLoad.current.filter(saved => !history.some(item => item.id === saved.id))];
@@ -302,14 +308,30 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   const generation = sessionGeneration.current;
   const history:HistoryAccess = {
     cursor:timeline.cursor,
+    async context(messageId,direction,signal) {
+      const started=favorites.revision.current;
+      try {
+        const result=await runtimeClient.getMessageContext({messageId,direction},
+          AbortSignal.any([signal,AbortSignal.timeout(15000)]));
+        if(signal.aborted || generation!==sessionGeneration.current) throw new DOMException('Cancelled','AbortError');
+        favorites.receive(result.items,started);
+        return {messages:result.items.map(messageModel),hasOlder:result.hasOlder,hasNewer:result.hasNewer};
+      } catch(error) {
+        if (!signal.aborted && generation===sessionGeneration.current &&
+            error instanceof SafeError && error.code==='AUTH_SESSION_INVALID') clearSession(true);
+        throw error;
+      }
+    },
     async list(filter,cursor,signal) {
+      const started=favorites.revision.current;
       const options={limit:PAGE_SIZE,...(cursor ? {cursor} : {})};
       try {
         const abort=AbortSignal.any([signal,AbortSignal.timeout(15_000)]);
-        const page = filter.query || filter.from
+        const page = filter.query || filter.from || filter.favoritesOnly
           ? await runtimeClient.searchMessages({...filter,...options},abort)
-          : await runtimeClient.getMessages(options,abort);
+          : await runtimeClient.getMessages({...options,favorites:true},abort);
         if(signal.aborted || generation!==sessionGeneration.current) throw new DOMException('Cancelled','AbortError');
+        favorites.receive(page.items,started);
         return {messages:page.items.map(messageModel),cursor:page.hasMore ? page.nextCursor : undefined};
       } catch(error) {
         if (!signal.aborted && generation===sessionGeneration.current &&
@@ -341,6 +363,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
       if (avatarChanged) void load();
     },
   } : undefined} actions={{
+    favorites:favorites.controls, playback,
     onLogin: async (username) => {const generation=++sessionGeneration.current;loadGeneration.current+=1;processingVersion.current=undefined;replyActivity.current.reset();confirmationKeys.current.clear();confirmationRequests.current.clear();confirmedOperations.current.clear();setAssistantActivity(undefined);setActionError(undefined);setMemoryEditor(undefined);setUiPreferences(defaultUiPreferences());try{const active=await runtimeClient.login(username);if(generation!==sessionGeneration.current)return;runtimeClient.setCsrfToken(active.csrfToken);setSessionInvalid(false);setSession(active);setIdentityEpoch(current=>current+1);await load();}catch{if(generation===sessionGeneration.current)setActionError('无法登录，请检查用户名或稍后重试。');}},
     onLogout:async()=>{clearSession(false);await runtimeClient.logout().catch(()=>undefined);},
     onSend:text=>{
@@ -364,6 +387,9 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
     onSaveMemory:input=>{setActionError(undefined);void commitMemoryUpdate(runtimeClient.updateMemory(input.memoryId,{schemaVersion:1,expectedVersion:input.expectedVersion,fields:input.fields,reason:input.reason,clientActionKey:crypto.randomUUID()}),()=>runtimeClient.getMemory(input.memoryId)).then(result=>{setMemoryEditor(result.view);if(result.conflicted)setActionError('这条记忆已经变化，已刷新为最新版本，请重新确认。');else{setMemoryEditor(undefined);if(session)void load();}}).catch(()=>setActionError('记忆修改未能保存，请重试。'));},
     onRetractMemory:id=>{setActionError(undefined);void runtimeClient.getMemory(id).then(view=>runtimeClient.retractMemory(id,{schemaVersion:1,expectedVersion:view.version,reason:'用户从记忆卡片撤回',clientActionKey:crypto.randomUUID()})).then(()=>{setMemoryEditor(undefined);if(session)return load();}).catch(()=>setActionError('记忆撤回未完成，请重试。'));},
     onTtsAction: (messageId, action) => {
+      const setTts=(id:string,status:NonNullable<ChatMessage['tts']>['status'])=>{
+        if(generation===sessionGeneration.current) setPlayback(previous=>new Map(previous).set(id,{status}));
+      };
       if (action === 'request') {
         const existingAudio = audioByMessage.current.get(messageId);
         if (existingAudio) { void existingAudio.play().then(() => setTts(messageId, 'playing')).catch(() => setTts(messageId, 'failed')); return; }
@@ -372,7 +398,9 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
         setTts(messageId, 'preparing');
         const poll = async (remaining = 30): Promise<void> => {
           try {
+            if(generation!==sessionGeneration.current) return;
             const result = await runtimeClient.requestTts(messageId, key);
+            if(generation!==sessionGeneration.current) return;
             if (result.status === 'failed') { ttsKeys.current.delete(messageId); setTts(messageId, 'failed'); return; }
             if (result.status !== 'completed') {
               if (remaining <= 0) { setTts(messageId, 'failed'); return; }

@@ -1,7 +1,7 @@
 import { summarizeExercise } from '../../../application/src/health-insights/exercise-summary';
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { sql, type Kysely, type Transaction } from 'kysely';
-import { AgentRunViewSchema, CurrentConversationStateSchema, CurrentConversationViewSchema, MessagePageSchema, type MessageSearchRequest, MessageViewSchema, QueryCursorPayloadSchema, SafeError, parseOrThrow } from '../../../contracts/src';
+import { sql, type Kysely, type Selectable, type Transaction } from 'kysely';
+import { AgentRunViewSchema, CurrentConversationStateSchema, CurrentConversationViewSchema, MessagePageSchema, type MessageSearchRequest, MessageContextSchema, type MessageContextRequest, type MessageFavorite, MessageViewSchema, QueryCursorPayloadSchema, SafeError, parseOrThrow } from '../../../contracts/src';
 import type { DatabaseSchema } from './schema';
 import { publicMemberEventWatermark } from './event-store';
 import { resolveMeasurementEditRule } from './measurement-edit-rules';
@@ -59,18 +59,62 @@ export function createQueryStore(db:Kysely<DatabaseSchema>,rootSecret:string,hoo
   return result;
  }
  async function attachmentViews(executor:Executor,identity:QueryIdentity,conversationId:string,options:{messageIds?:readonly string[];currentState?:boolean}={}){let query=executor.selectFrom('attachments as a').innerJoin('attachment_blobs as b',j=>j.onRef('b.id','=','a.blob_id').onRef('b.household_id','=','a.household_id')).innerJoin('messages as m',j=>j.onRef('m.id','=','a.message_id').onRef('m.household_id','=','a.household_id')).select(['a.id','a.public_version','a.message_id','a.original_filename','a.created_at','b.detected_media_type','b.byte_size']).where('a.household_id','=',identity.householdId).where('m.conversation_id','=',conversationId);if(options.messageIds){if(!options.messageIds.length)return new Map<string,unknown[]>();query=query.where('a.message_id','in',[...options.messageIds]);}let rows;if(options.currentState)rows=await query.where(eb=>eb.or([eb.exists(eb.selectFrom('attachment_derivatives as d').select('d.id').whereRef('d.household_id','=','a.household_id').whereRef('d.attachment_id','=','a.id').where('d.status','in',['pending','running','failed'])),eb.exists(eb.selectFrom('agent_runs as r').select('r.id').whereRef('r.household_id','=','a.household_id').whereRef('r.trigger_message_id','=','m.id').where('r.status','in',[...active]))])).orderBy('a.created_at','desc').orderBy('a.id','desc').limit(128).execute();else rows=await query.orderBy('a.created_at').orderBy('a.id').execute();const ids=rows.map(r=>r.id),derivatives=ids.length?await executor.selectFrom('attachment_derivatives').select(['attachment_id','status','text_content','part_no']).where('household_id','=',identity.householdId).where('attachment_id','in',ids).execute():[],result=new Map<string,unknown[]>();for(const row of rows){const own=derivatives.filter(x=>x.attachment_id===row.id),statuses=own.map(x=>x.status),processingState=!statuses.length?'not_requested':statuses.some(x=>x==='running')?'processing':statuses.some(x=>x==='pending')?'queued':statuses.some(x=>x==='failed')?'failed':statuses.every(x=>x==='completed')?'completed':'superseded',fullText=own.filter(x=>x.status==='completed'&&x.text_content).sort((a,b)=>(a.part_no??0)-(b.part_no??0)).map(x=>x.text_content!).join(row.detected_media_type.startsWith('audio/')?' ':'\n'),extractedText=fullText.slice(0,16000),view={id:row.id,entityVersion:row.public_version,fileName:row.original_filename,mediaType:row.detected_media_type,sizeBytes:Number(row.byte_size),uploadState:'stored',processingState,...(extractedText?{extractedText,...(fullText.length>extractedText.length?{extractionTruncated:true}:{})}:{})},list=result.get(row.message_id!)??[];list.push(view);result.set(row.message_id!,list);}return result;}
+ function visibleMessages(executor: Executor, identity: QueryIdentity, conversationId: string, includeFavorites: boolean) {
+   return executor.selectFrom('messages').selectAll()
+     .where('household_id', '=', identity.householdId)
+     .where('conversation_id', '=', conversationId)
+     .where(eb => eb.or([eb('role', '!=', 'assistant'), eb('assistant_status', '=', 'complete'), eb('assistant_visible', '=', true)]))
+     .$if(includeFavorites, q => q.select(eb => eb.exists(
+       eb.selectFrom('message_favorites as f').select('f.message_id')
+         .where('f.household_id', '=', identity.householdId)
+         .where('f.member_id', '=', identity.memberId)
+         .where('f.conversation_id', '=', conversationId)
+         .whereRef('f.message_id', '=', 'messages.id')
+     ).as('favorite')));
+ }
+
+ type VisibleRow = Selectable<DatabaseSchema['messages']> & { favorite?: boolean | 0 | 1 };
+ async function messageViews(executor: Executor, identity: QueryIdentity, conversationId: string, visible: VisibleRow[]) {
+   const attachments = await attachmentViews(executor, identity, conversationId, { messageIds: visible.map(row => row.id) });
+   const refs = new Set(visible.flatMap(row => row.reply_to_message_id ? [row.id, row.reply_to_message_id] : [row.id]));
+   const runs = refs.size ? await executor.selectFrom('agent_runs').select(['id', 'trigger_message_id'])
+     .where('household_id', '=', identity.householdId)
+     .where('conversation_id', '=', conversationId)
+     .where('trigger_message_id', 'in', [...refs]).execute() : [];
+   const cards = await interactionCards(executor, identity, runs.map(run => run.id));
+   return visible.map(row => {
+     const run = runs.find(candidate => candidate.trigger_message_id === row.id || candidate.trigger_message_id === row.reply_to_message_id);
+     return parseOrThrow(MessageViewSchema, {
+       id: row.id, sequenceNo: row.sequence_no, role: row.role, createdAt: row.created_at.toISOString(),
+       content: row.role === 'system_event'
+         ? { kind: 'system_event', messageKey: row.assistant_status === 'superseded' ? 'reply_superseded' : 'processing_failed' }
+         : row.original_text ? { kind: 'text', text: row.original_text } : { kind: 'attachments_only' },
+       attachments: attachments.get(row.id) ?? [],
+       deliveryState: 'saved',
+       ...(row.role === 'assistant' ? { cards: run ? cards.get(run.id) ?? [] : [] } : {}),
+       ...(row.role === 'assistant' && row.assistant_status ? { assistantState: row.assistant_status === 'draft' ? 'streaming' : row.assistant_status } : {}),
+       ...(run ? { runId: run.id } : {}),
+       ...(row.favorite !== undefined ? { favorite: Boolean(row.favorite) } : {}),
+     });
+   });
+ }
+
  const snapshot=<T>(work:(tx:Transaction<DatabaseSchema>,now:Date)=>Promise<T>)=>db.transaction().setIsolationLevel('repeatable read').setAccessMode('read only').execute(tx=>work(tx,new Date()));
  return{
   current:(identity:QueryIdentity)=>snapshot(async(tx,now)=>{const row=await conversation(tx,identity);return parseOrThrow(CurrentConversationViewSchema,{id:row.id,latestSequenceNo:(BigInt(row.next_sequence)-1n).toString(),processingVersion:row.processing_version,eventWatermark:await publicMemberEventWatermark(tx,identity,now)});}),
-  async messages(identity: QueryIdentity, options: MessageSearchRequest & {limit: number}) {
+  async messages(identity: QueryIdentity, options: MessageSearchRequest & {limit: number; includeFavorites?: boolean}) {
     if (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 100) throw invalidCursor();
     const current = await conversation(db,identity);
     const before = options.cursor ? parseCursor(options.cursor,identity,current.id,key).beforeSequence : current.next_sequence;
-    let messages = db.selectFrom('messages').selectAll()
-      .where('household_id','=',identity.householdId)
-      .where('conversation_id','=',current.id)
-      .where('sequence_no','<',before)
-      .where(eb=>eb.or([eb('role','!=','assistant'),eb('assistant_status','=','complete'),eb('assistant_visible','=',true)]));
+    let messages = visibleMessages(db, identity, current.id, !!options.includeFavorites)
+      .where('sequence_no', '<', before);
+    if (options.favoritesOnly) {
+      const favorites = db.selectFrom('message_favorites').select('message_id')
+        .where('household_id', '=', identity.householdId)
+        .where('member_id', '=', identity.memberId)
+        .where('conversation_id', '=', current.id);
+      messages = messages.where('id', 'in', favorites).where('role', '=', 'assistant').where('assistant_status', '=', 'complete');
+    }
     if (options.from && options.until) {
       messages = messages.where('created_at','>=',new Date(options.from)).where('created_at','<',new Date(options.until));
     }
@@ -93,7 +137,62 @@ export function createQueryStore(db:Kysely<DatabaseSchema>,rootSecret:string,hoo
     }
     const rows = await messages.orderBy('sequence_no','desc').limit(options.limit+1).execute();
     const visible = rows.slice(0,options.limit);
-    const attachments=await attachmentViews(db,identity,current.id,{messageIds:visible.map(r=>r.id)}),refs=[...visible.map(r=>r.id),...visible.map(r=>r.reply_to_message_id).filter((id):id is string=>!!id)],runs=refs.length?await db.selectFrom('agent_runs').select(['id','trigger_message_id']).where('household_id','=',identity.householdId).where('conversation_id','=',current.id).where('trigger_message_id','in',[...new Set(refs)]).execute():[],cards=await interactionCards(db,identity,runs.map(run=>run.id)),items=visible.map(row=>{const run=runs.find(candidate=>candidate.trigger_message_id===row.id||candidate.trigger_message_id===row.reply_to_message_id);return parseOrThrow(MessageViewSchema,{id:row.id,sequenceNo:row.sequence_no,role:row.role,createdAt:row.created_at.toISOString(),content:row.role==='system_event'?{kind:'system_event',messageKey:row.assistant_status==='superseded'?'reply_superseded':'processing_failed'}:row.original_text?{kind:'text',text:row.original_text}:{kind:'attachments_only'},attachments:attachments.get(row.id)??[],deliveryState:'saved',...(row.role==='assistant'?{cards:run?cards.get(run.id)??[]:[]}: {}),...(row.role==='assistant'&&row.assistant_status?{assistantState:row.assistant_status==='draft'?'streaming':row.assistant_status}:{}),...(run?{runId:run.id}:{})});}),hasMore=rows.length>options.limit,last=visible.at(-1);return parseOrThrow(MessagePageSchema,{items,hasMore,...(hasMore&&last?{nextCursor:cursorFor({v:1,householdId:identity.householdId,memberId:identity.memberId,conversationId:current.id,beforeSequence:last.sequence_no},key)}:{})});},
+    const items = await messageViews(db, identity, current.id, options.favoritesOnly
+      ? visible.map(row => ({...row, favorite: true})) : visible);
+    const hasMore = rows.length > options.limit;
+    const last = visible.at(-1);
+    return parseOrThrow(MessagePageSchema, {
+      items, hasMore,
+      ...(hasMore && last ? { nextCursor: cursorFor({
+        v: 1, householdId: identity.householdId, memberId: identity.memberId,
+        conversationId: current.id, beforeSequence: last.sequence_no,
+      }, key) } : {}),
+    });
+  },
+
+  setFavorite: (identity: QueryIdentity, input: MessageFavorite) => db.transaction().execute(async tx => {
+    const current = await conversation(tx, identity);
+    // Serialize concurrent changes for this reply, even if the bookmark doesn't yet exist.
+    const target = await tx.selectFrom('messages').select('id')
+      .where('household_id', '=', identity.householdId).where('conversation_id', '=', current.id)
+      .where('id', '=', input.messageId).where('sequence_no', '<', current.next_sequence)
+      .where('role', '=', 'assistant').where('assistant_status', '=', 'complete')
+      .forUpdate().executeTakeFirst();
+    if (!target) throw notFound();
+    const key = {
+      household_id: identity.householdId, member_id: identity.memberId,
+      conversation_id: current.id, message_id: target.id,
+    };
+    if (input.favorite) {
+      await tx.insertInto('message_favorites').values(key).onConflict(oc => oc.doNothing()).execute();
+    } else {
+      await tx.deleteFrom('message_favorites').where(eb => eb.and(key)).execute();
+    }
+    return input;
+  }),
+
+  messageContext: (identity: QueryIdentity, input: MessageContextRequest) => snapshot(async tx => {
+    const current = await conversation(tx, identity);
+    const visible = visibleMessages(tx, identity, current.id, true).where('sequence_no', '<', current.next_sequence);
+    const anchor = await visible.where('id', '=', input.messageId).executeTakeFirst();
+    if (!anchor) throw notFound();
+    // Look one row past each edge. Sequence numbers can have gaps where drafts are hidden.
+    const limit = input.direction === 'around' ? 10 : 20;
+    const older = input.direction === 'newer' ? [] : await visible.where('sequence_no', '<', anchor.sequence_no)
+      .orderBy('sequence_no', 'desc').limit(limit + 1).execute();
+    const newer = input.direction === 'older' ? [] : await visible.where('sequence_no', '>', anchor.sequence_no)
+      .orderBy('sequence_no', 'asc').limit(limit + 1).execute();
+    const rows = [
+      ...older.slice(0, limit).reverse(),
+      ...(input.direction === 'around' ? [anchor] : []),
+      ...newer.slice(0, limit),
+    ];
+    return parseOrThrow(MessageContextSchema, {
+      items: await messageViews(tx, identity, current.id, rows),
+      hasOlder: input.direction === 'newer' || older.length > limit,
+      hasNewer: input.direction === 'older' || newer.length > limit,
+    });
+  }),
   state:(identity:QueryIdentity)=>snapshot(async(tx,now)=>{const current=await conversation(tx,identity),runRows=await tx.selectFrom('agent_runs').select(['id','trigger_message_id','status','processing_version','public_version']).where('household_id','=',identity.householdId).where('conversation_id','=',current.id).where('status','in',[...active]).orderBy('created_at','desc').orderBy('id','desc').limit(32).execute(),attachmentMap=await attachmentViews(tx,identity,current.id,{currentState:true}),rows=await tx.selectFrom('confirmation_requests').select(['id','status','display_snapshot_json','public_version']).where('household_id','=',identity.householdId).where('conversation_id','=',current.id).where('operator_member_id','=',identity.memberId).where('status','=','pending').orderBy('created_at','desc').orderBy('id','desc').limit(128).execute(),confirmations=await Promise.all(rows.map(row=>confirmationView(tx,identity,row)));return parseOrThrow(CurrentConversationStateSchema,{conversation:{id:current.id,latestSequenceNo:(BigInt(current.next_sequence)-1n).toString(),processingVersion:current.processing_version,eventWatermark:await publicMemberEventWatermark(tx,identity,now)},activeRuns:runRows.map(runView),attachments:[...attachmentMap.values()].flat(),confirmations});}),
   async run(identity:QueryIdentity,runId:string){const current=await conversation(db,identity),row=await db.selectFrom('agent_runs').select(['id','trigger_message_id','status','processing_version','public_version']).where('household_id','=',identity.householdId).where('conversation_id','=',current.id).where('id','=',runId).executeTakeFirst();if(!row)throw notFound();return runView(row);}
  };}

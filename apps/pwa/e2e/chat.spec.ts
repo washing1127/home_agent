@@ -332,8 +332,15 @@ test('Android jade theme works with the PWA security policy, login, chat and lar
     await expect(page.getByRole('button',{name,exact:true})).toBeVisible();
   }
   await page.getByRole('button',{name:'历史对话'}).click();
-  await page.locator('.history-item summary').first().click();
-  await expect(page.locator('.history-body strong')).toHaveText('鸡蛋');
+  await page.route('**/api/v1/conversations/current/messages/context',route=>route.fulfill({json:api({
+    items:[{id:'018f0f65-5c14-7d0e-8000-000000000031',sequenceNo:'2',role:'assistant',createdAt:'2026-09-20T00:00:01.000Z',
+      content:{kind:'text',text:'搭个**鸡蛋**，再加一小盘青菜。'},attachments:[],deliveryState:'saved',assistantState:'complete',cards:[],favorite:true}],
+    hasOlder:false,hasNewer:false})}));
+  await page.locator('.history-jump').first().click();
+  await expect(page.locator('[aria-current="location"] strong')).toHaveText('鸡蛋');
+  await expect(page.getByRole('button',{name:'取消收藏'})).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('heading',{name:'历史对话'})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(320);
   await page.goBack();
   await expect(page.getByLabel('消息',{exact:true})).toBeVisible();

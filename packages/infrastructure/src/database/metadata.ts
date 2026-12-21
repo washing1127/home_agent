@@ -121,6 +121,12 @@ export const tableMetadata = {
     "last_message_at": {"type": "timestamptz", "nullable": true, "default": false},
     "created_at": {"type": "timestamptz", "nullable": false, "default": true},
   },
+  "message_favorites": {
+    "household_id": {"type": "uuid", "nullable": false, "default": false},
+    "member_id": {"type": "uuid", "nullable": false, "default": false},
+    "conversation_id": {"type": "uuid", "nullable": false, "default": false},
+    "message_id": {"type": "uuid", "nullable": false, "default": false},
+  },
   "messages": {
     "id": {"type": "uuid", "nullable": false, "default": false},
     "household_id": {"type": "uuid", "nullable": false, "default": false},

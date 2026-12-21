@@ -54,14 +54,16 @@ function ChatHome({ model, actions, family, scale, history }: AppProps & { reado
   const location = useLocation();
   const navigate = useNavigate();
   const managing = !!family && location.hash === '#family';
-  const searching = !!history && location.hash === '#history';
+  const favorites=location.hash==='#favorites';
+  const searching = !!history && (location.hash==='#history' || favorites);
   useEffect(()=>{
-    if(model.session.kind==='invalid' && location.hash==='#history') void navigate('/',{replace:true});
+    if(model.session.kind==='invalid' && (location.hash==='#history' || location.hash==='#favorites')) void navigate('/',{replace:true});
   },[model.session.kind,location.hash,navigate]);
   const scrollBeforeHistory = useRef<number|null>(null);
   useLayoutEffect(()=>{
     if(!searching && scrollBeforeHistory.current!==null) {
-      window.scrollTo(0,scrollBeforeHistory.current);
+      if(scrollBeforeHistory.current===Infinity) scrollPageToEnd();
+      else window.scrollTo(0,scrollBeforeHistory.current);
       scrollBeforeHistory.current=null;
     }
   },[searching]);
@@ -112,9 +114,9 @@ function ChatHome({ model, actions, family, scale, history }: AppProps & { reado
           onAvatarChange={(target,file)=>actions?.onAvatarChange?.(target,file)}
           scale={scale} offline={offline}
           onAddAttachment={actions?.onAddAttachment} attachmentsDisabled={member.connection === 'session_invalid'}
-          onHistory={() => {
+          onHistory={view => {
             scrollBeforeHistory.current=window.scrollY;
-            void navigate('#history',{state:{fromChat:true}});
+            void navigate('#'+view,{state:{fromChat:true}});
           }}
           onMemoryManage={()=>setRequestedDraft('请帮我查看和管理我的记忆')}
           {...(family ? {onFamilyManage:()=>{
@@ -129,7 +131,12 @@ function ChatHome({ model, actions, family, scale, history }: AppProps & { reado
     {model.memoryEditor?<dialog open aria-label="修改记忆" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();actions?.onCloseMemoryEditor?.();}}}><div className="menu-heading"><strong>修改记忆</strong><button ref={memoryEditorClose} type="button" className="icon-button" aria-label="关闭记忆编辑" onClick={actions?.onCloseMemoryEditor}>×</button></div><MemoryEditor memoryId={model.memoryEditor.id} version={model.memoryEditor.version} editMode={model.memoryEditor.editMode} summary={model.memoryEditor.summary} fields={model.memoryEditor.fields} onSave={input=>actions?.onSaveMemory?.(input)} onConversation={draft=>{setRequestedDraft(draft);actions?.onCloseMemoryEditor?.();}}/></dialog>:null}
     <ChatComposer disabled={member.connection === 'session_invalid'} requestedDraft={requestedDraft} hasFailedAttachment={model.attachments?.some(file=>file.state==="failed")} hasReadyAttachment={Boolean(model.attachments?.length)} onSend={submit} onAddAttachment={actions?.onAddAttachment} />
   </main>
-    {searching && <HistoryPage history={history} offline={offline}/>}
+    {searching && <HistoryPage key={location.hash} history={history} offline={offline}
+      favorites={favorites} actions={actions} onLatest={()=>{
+        scrollBeforeHistory.current=Infinity;
+        if(location.state?.fromChat) void navigate(-2);
+        else void navigate('/',{replace:true});
+      }}/>}
     {managing && family && <FamilyPage {...family} offline={offline}/>}
   </>;
 }

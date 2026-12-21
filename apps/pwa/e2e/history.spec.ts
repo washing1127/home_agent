@@ -24,6 +24,7 @@ async function setup(page:Page) {
   await page.route('**/api/v1/conversations/current/messages?*',route=>{
     const params=new URL(route.request().url()).searchParams;
     expect(params.get('limit')).toBe('20');
+    expect(params.get('favorites')).toBe('1');
     if(!params.has('cursor')) return route.fulfill({json:api({items:newest,hasMore:true,nextCursor:'older'})});
     expect(params.get('cursor')).toBe('older');
     if(++attempts===1) return route.abort();
@@ -89,8 +90,29 @@ test('按本地日期和关键词查询，支持详情和翻页，返回不清�
   await expect(page.locator('.history-item')).toHaveCount(2);
   const filters={query:'早餐',from:'2026-12-19T16:00:00.000Z',until:'2026-12-20T16:00:00.000Z',limit:20};
   expect(searches).toEqual([filters,{...filters,cursor:'more'}]);
-  await page.locator('summary').first().click();
-  await expect(page.locator('.history-body strong')).toHaveText('鸡蛋');
+  await page.route('**/api/v1/conversations/current/messages/context',route=>{
+    const request=route.request();
+    expect(request.headers()['x-csrf-token']).toBe(fixtureToken);
+    const {direction,messageId}=request.postDataJSON();
+    const start=direction==='around'?4:direction==='older'?1:25;
+    const end=direction==='around'?24:direction==='older'?3:40;
+    expect(messageId).toBe(message(direction==='around'?14:direction==='older'?4:24).id);
+    const items=Array.from({length:end-start+1},(_,i)=>i+start===14?message(14,'早餐搭配可以加一个**鸡蛋**。'):message(i+start));
+    return route.fulfill({json:api({items,hasOlder:start>1,hasNewer:end<40})});
+  });
+  await page.locator('.history-jump').first().click();
+  const target=page.locator('[aria-current="location"]');
+  await expect(target.locator('strong')).toHaveText('鸡蛋');
+  await expect(target).toBeInViewport();
+  await page.screenshot({path:testInfo.outputPath('position.png')});
+  const context=page.locator('.conversation-position');
+  await context.locator('.older-messages').click();
+  await expect(context.locator('.message-row')).toHaveCount(24);
+  await context.getByRole('button',{name:'查看后续消息'}).click();
+  await expect(context.locator('.message-row')).toHaveCount(40);
+  await page.goBack();
+  await expect(page.getByLabel('搜索内容')).toHaveValue(' 早餐 ');
+  await expect(page.locator('.history-item')).toHaveCount(2);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(320);
   await page.screenshot({path:testInfo.outputPath('search.png')});
   await page.goBack();
@@ -136,4 +158,80 @@ test('只选日期查询，网络失败后可按相同条件重试',async({page}
   await expect(page.getByLabel('日期')).toHaveValue('');
   await expect(page.locator('.history-item')).toHaveCount(20);
   expect(tries).toBe(2);
+});
+
+test('星标位于喇叭左边，失败重试，搜索收藏并回原处取消，保留聊天草稿',async({page},testInfo)=>{
+  await setup(page);
+  let saved=false;
+  let writes=0;
+  await page.route('**/api/v1/conversations/current/messages/favorite',route=>{
+    expect(route.request().headers()['x-csrf-token']).toBe(fixtureToken);
+    const body=route.request().postDataJSON();
+    expect(body).toEqual({messageId:message(40).id,favorite:!saved});
+    if(++writes===1) return route.abort();
+    saved=body.favorite;
+    return route.fulfill({json:api(body)});
+  });
+  const filters:unknown[]=[];
+  await page.route('**/api/v1/conversations/current/messages/search',route=>{
+    filters.push(route.request().postDataJSON());
+    return route.fulfill({json:api({items:saved?[{...message(40),favorite:true}]:[],hasMore:false})});
+  });
+  await page.route('**/api/v1/conversations/current/messages/context',route=>{
+    expect(route.request().postDataJSON()).toEqual({messageId:message(40).id,direction:'around'});
+    return route.fulfill({json:api({items:[message(39),{...message(40),favorite:saved}],hasOlder:true,hasNewer:false})});
+  });
+  const row=page.locator('.message-row').last();
+  const star=row.locator('.favorite-star');
+  const speaker=row.getByRole('button',{name:'播放回复'});
+  await expect(star).toHaveAttribute('aria-pressed','false');
+  expect((await speaker.boundingBox())!.x-(await star.boundingBox())!.x).toBeGreaterThanOrEqual(44);
+  await page.getByLabel('消息',{exact:true}).fill('聊天草稿');
+  await star.click();
+  await expect(row.getByRole('alert')).toBeVisible();
+  await expect(star).toHaveAttribute('aria-pressed','false');
+  await star.click();
+  await expect(star).toHaveAttribute('aria-pressed','true');
+  await expect(row.getByRole('alert')).toHaveCount(0);
+  await page.screenshot({path:testInfo.outputPath('star.png')});
+  await page.getByRole('button',{name:'打开菜单'}).click();
+  await page.getByRole('button',{name:'收藏对话'}).click();
+  await expect(page.locator('.history-item')).toHaveCount(1);
+  await page.getByLabel('搜索内容').fill('第40条');
+  await page.getByRole('button',{name:'搜索',exact:true}).click();
+  await expect(page.locator('.history-preview mark')).toHaveText('第40条');
+  expect(filters).toEqual([{favoritesOnly:true,limit:20},{favoritesOnly:true,query:'第40条',limit:20}]);
+  await page.locator('.history-jump').click();
+  const target=page.locator('[aria-current="location"]');
+  await expect(target).toBeInViewport();
+  await expect(page.getByText('第39条消息',{exact:true}).filter({visible:true})).toBeVisible();
+  await target.getByRole('button',{name:'取消收藏'}).click();
+  await expect(target.locator('.favorite-star')).toHaveAttribute('aria-pressed','false');
+  await page.getByRole('button',{name:'返回',exact:true}).click();
+  await expect(page.getByText(/没有找到匹配/)).toBeVisible();
+  await page.goBack();
+  await expect(page.getByLabel('消息',{exact:true})).toHaveValue('聊天草稿');
+  await expect(star).toHaveAttribute('aria-pressed','false');
+  expect(writes).toBe(3);
+});
+
+test('历史原文定位重试，跳回最新聊天，离线时禁止收藏',async({page})=>{
+  await setup(page);
+  let attempts=0;
+  await page.route('**/api/v1/conversations/current/messages/context',route=>{
+    if(++attempts===1) return route.abort();
+    return route.fulfill({json:api({items:[message(21),message(22)],hasOlder:true,hasNewer:true})});
+  });
+  await page.getByLabel('消息',{exact:true}).fill('保留草稿');
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await page.getByRole('button',{name:'打开菜单'}).click();
+  await page.getByRole('button',{name:'历史对话'}).click();
+  await page.locator('.history-jump').last().click();
+  await page.getByRole('button',{name:'重试',exact:true}).click();
+  await expect(page.locator('[aria-current="location"]')).toContainText('第21条消息');
+  await page.getByRole('button',{name:'回到最新聊天'}).click();
+  await expect(page.getByLabel('消息',{exact:true})).toHaveValue('保留草稿');
+  await expect(page.locator('.message-row').last()).toBeInViewport();
+  await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
+  await expect(page.locator('.favorite-star').last()).toBeDisabled();
 });

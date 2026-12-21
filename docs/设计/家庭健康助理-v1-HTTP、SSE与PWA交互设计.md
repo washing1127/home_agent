@@ -256,6 +256,7 @@ type MessageView = {
   assistantState?: "streaming" | "complete" | "superseded" | "failed";
   runId?: string;
   cards?: InteractionCard[];
+  favorite?: boolean;
 };
 ```
 
@@ -267,8 +268,17 @@ type MessageView = {
 
 - `query` 最长 100 个字符。按字面匹配消息正文，忽略大小写。只有语音、没有文字时也可查到显示的转写。图片和 PDF 的识别原文不参与匹配。
 - `from` 和 `until` 必须同时提供。客户端将手机当地所选日期和次日的零点分别转成 UTC 时间。查询包括起点，截止到终点之前。
-- 至少指定关键词或日期。两者同时提供时，消息必须同时满足两个条件。
+- 查询全部历史时至少指定关键词或日期。传入 `favoritesOnly: true` 时只返回本人的收藏，可不填关键词和日期。所有已选条件同时生效。
 - `limit` 默认为 20，允许 1 到 100。翻页时保留原条件并传入 `cursor`。
+
+### 7.4 收藏和定位
+
+新版客户端在第 7.1 节的消息分页请求中带上 `favorites=1`，读取每条消息的 `favorite` 标记。旧客户端不带这个参数，响应格式保持不变。
+
+以下接口都在 `/api/v1/conversations/current/messages/` 下。服务端检查会话、Origin、CSRF 令牌和消息归属。每个接口每个会话每分钟最多请求 60 次。
+
+- `POST favorite` 接收 `messageId` 和布尔值 `favorite`，返回确认后的同一组字段。只能收藏本人对话里完整的助手回复。重复提交相同状态不会反复切换。
+- `POST context` 接收 `messageId` 和 `direction`，返回按消息序号升序排列的 `items`，以及 `hasOlder` 和 `hasNewer`。首次用 `around` 获取目标消息和前后各最多 10 条。用首条消息的编号和 `older` 取更早的 20 条，用末条编号和 `newer` 取后续 20 条。翻页不重复边界消息，不计入隐藏草稿。
 
 ## 8. 附件上传
 

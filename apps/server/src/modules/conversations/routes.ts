@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { QueryStore } from '@home-health/infrastructure';
-import { ApiSuccessSchema, CurrentConversationStateSchema, CurrentConversationViewSchema, EmptyQuerySchema, MessageHistoryQuerySchema, MessageSearchRequestSchema, MessagePageSchema, SafeError, parseOrThrow } from '@home-health/contracts';
+import { ApiSuccessSchema, CurrentConversationStateSchema, CurrentConversationViewSchema, EmptyQuerySchema, MessageContextRequestSchema, MessageContextSchema, MessageFavoriteSchema, MessageHistoryQuerySchema, MessageSearchRequestSchema, MessagePageSchema, SafeError, parseOrThrow } from '@home-health/contracts';
 import { createRateLimiter } from '../../bootstrap/rate-limit';
 import { createCsrfHook } from '../auth/csrf-hook';
 import type { InvitationService } from '../auth/invitation-service';
@@ -20,7 +20,25 @@ export function registerConversationQueryRoutes(app: FastifyInstance, options: {
   const session = createSessionHook(options.authService);
   const identity = (request: Parameters<typeof getTrustedHttpContext>[0]) => { const context = getTrustedHttpContext(request); return { householdId: context.householdId, memberId: context.operatorMemberId }; };
   app.get('/api/v1/conversations/current', { preHandler: session, schema: { querystring: EmptyQuerySchema, response: { 200: ApiSuccessSchema(CurrentConversationViewSchema) } } }, async request => success(CurrentConversationViewSchema, await options.store.current(identity(request))));
-  app.get<{ Querystring: { limit?: string; cursor?: string } }>('/api/v1/conversations/current/messages', { preHandler: session, schema: { querystring: MessageHistoryQuerySchema, response: { 200: ApiSuccessSchema(MessagePageSchema) } } }, async request => success(MessagePageSchema, await options.store.messages(identity(request), { limit: limitOf(request.query.limit), ...(request.query.cursor ? { cursor: request.query.cursor } : {}) })));
+  app.get<{ Querystring: { limit?: string; cursor?: string; favorites?: '1' } }>('/api/v1/conversations/current/messages', { preHandler: session, schema: { querystring: MessageHistoryQuerySchema, response: { 200: ApiSuccessSchema(MessagePageSchema) } } }, async request => success(MessagePageSchema, await options.store.messages(identity(request), { includeFavorites: request.query.favorites === '1', limit: limitOf(request.query.limit), ...(request.query.cursor ? { cursor: request.query.cursor } : {}) })));
+  const favoriteRate = createRateLimiter(60, 60_000);
+  app.post('/api/v1/conversations/current/messages/favorite', {
+    preHandler: [session, createCsrfHook(options.allowedOrigins)],
+    schema: { querystring: EmptyQuerySchema, response: { 200: ApiSuccessSchema(MessageFavoriteSchema) } },
+  }, async request => {
+    favoriteRate(getTrustedHttpContext(request).sessionId);
+    const input = parseOrThrow(MessageFavoriteSchema, request.body);
+    return success(MessageFavoriteSchema, await options.store.setFavorite(identity(request), input));
+  });
+  const contextRate = createRateLimiter(60, 60_000);
+  app.post('/api/v1/conversations/current/messages/context', {
+    preHandler: [session, createCsrfHook(options.allowedOrigins)],
+    schema: { querystring: EmptyQuerySchema, response: { 200: ApiSuccessSchema(MessageContextSchema) } },
+  }, async request => {
+    contextRate(getTrustedHttpContext(request).sessionId);
+    const input = parseOrThrow(MessageContextRequestSchema, request.body);
+    return success(MessageContextSchema, await options.store.messageContext(identity(request), input));
+  });
   // Keep private search terms out of URLs and reverse proxy access logs.
   const searchRate = createRateLimiter(60, 60_000);
   app.post('/api/v1/conversations/current/messages/search', {
