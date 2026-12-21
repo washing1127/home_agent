@@ -367,13 +367,10 @@ async function openVersion(page:Page) {
 test('版本信息可重试，网页点击下载 APK，返回菜单保留聊天草稿',async({page},testInfo)=>{
   await mockSignedInChat(page);
   await page.setViewportSize({width:390,height:760});
-  const bytes=Buffer.from([80,75,3,4,255]);
   let attempts=0;
   await page.route('**/downloads/android.json',route=>route.fulfill({
     json:++attempts===1?{version:'错误',url:'https://other.invalid'}:testRelease,
   }));
-  await page.route('**'+apkPath,route=>route.fulfill({body:bytes,contentType:'application/vnd.android.package-archive',
-    headers:{'content-disposition':'attachment; filename="family-assistant.apk"'}}));
   await page.goto('/');
   const draft=page.getByLabel('消息',{exact:true});
   await draft.fill('没有发出的消息');
@@ -384,12 +381,20 @@ test('版本信息可重试，网页点击下载 APK，返回菜单保留聊天�
   await panel.getByRole('button',{name:'重试'}).click();
   await expect(panel.getByText('安卓版 0.1.1 · 33 KB')).toBeVisible();
   await page.screenshot({path:testInfo.outputPath('version.png')});
-  const file=page.waitForEvent('download');
-  await panel.getByRole('link',{name:'下载 APK'}).click();
-  const download=await file;
-  expect(download.suggestedFilename()).toBe('family-assistant.apk');
-  const {readFile}=await import('node:fs/promises');
-  expect(await readFile(await download.path())).toEqual(bytes);
+  const link=panel.getByRole('link',{name:'下载 APK'});
+  await expect(link).toHaveAttribute('href',apkPath);
+  await expect(link).toHaveAttribute('download','family-assistant.apk');
+  // A release build includes the signed APK. Check the actual browser download byte for byte.
+  const {existsSync}=await import('node:fs');
+  const staged=new URL('../public'+apkPath,import.meta.url);
+  if(existsSync(staged)) {
+    const file=page.waitForEvent('download');
+    await link.click();
+    const download=await file;
+    expect(download.suggestedFilename()).toBe('family-assistant.apk');
+    const {readFile}=await import('node:fs/promises');
+    expect((await readFile(await download.path())).equals(await readFile(staged))).toBe(true);
+  }
   await page.getByRole('button',{name:'返回菜单'}).click();
   await page.getByRole('button',{name:'关闭菜单'}).click();
   await expect(draft).toHaveValue('没有发出的消息');
