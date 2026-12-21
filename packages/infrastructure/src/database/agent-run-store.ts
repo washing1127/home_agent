@@ -3,7 +3,7 @@ import { ToolExecutionResultSchema } from '../../../contracts/src/tools';
 import { ConversationSummarySchema, type ConversationSummary } from '../../../application/src/agent/conversation-summary';
 import { readFamilyActivity } from './family-activity-reader';
 import { selectFamilyUpdates } from '../../../application/src/agent/skills/family-updates';
-import {readDailyDietContext} from './daily-diet-context-reader';
+import {readDailyDietContext,readDietDay} from './daily-diet-context-reader';
 import {NutritionContextSchema,NutritionEstimatesSchema} from '../../../contracts/src/nutrition';
 import { readFamilyRoster } from './family-roster';
 import { changePersonalAlias } from './personal-alias-store';
@@ -103,6 +103,12 @@ export function createAgentRunStore(db: Kysely<DatabaseSchema>): AgentRunStore {
   const store: AgentRunStore = {
     async loadDietNutrition(run,context){return db.transaction().execute(async tx=>{const locked=await lockRun(tx,run);requireCurrent(locked,run);return loadDietNutrition(tx,run,context,progressOf(locked.row.progress_summary_json).nutritionContext);});},
     async saveDietNutrition(run,context,values){return db.transaction().execute(async tx=>{const locked=await lockRun(tx,run);requireCurrent(locked,run);return saveDietNutrition(tx,run,context,values,progressOf(locked.row.progress_summary_json).nutritionContext);});},
+    async dietDay(run, memberRef, date) {
+      await store.assertCurrent(run);
+      const memberId = run.memberRefs.get(memberRef);
+      if (!memberId) throw new Error('UNKNOWN_DIET_MEMBER');
+      return readDietDay(db, run.householdId, memberRef, { memberId, date, timezone: run.actor.timezone });
+    },
     async dailyDietContext(run,currentEventIds){await store.assertCurrent(run);return readDailyDietContext(db,{householdId:run.householdId,currentEventIds,memberRefs:Object.fromEntries(run.memberRefs)});},
     async recordModelOutput(run, output, turn) {
       await db.transaction().execute(async tx => {

@@ -56,6 +56,7 @@ export interface AgentRunStore {
   changePersonalAlias?(run: RunIdentity): Promise<import('./personal-alias').AliasResult>;
   loadDietNutrition?(run:TrustedRunContext,context:DailyDietContext):Promise<DietNutritionArchive>;
   saveDietNutrition?(run:TrustedRunContext,context:DailyDietContext,values:DietNutritionArchive):Promise<DietNutritionArchive>;
+  dietDay?(run: TrustedRunContext, memberRef: string, date: string): Promise<import('../health-insights/daily-diet-context').DietDay>;
   dailyDietContext?(run:TrustedRunContext,currentEventIds:readonly string[]):Promise<DailyDietContext>;
   recordModelOutput?(run: TrustedRunContext, output: unknown, turn: number): Promise<void>;
   rejectActions?(run: RunIdentity, code: string): Promise<void>;
@@ -74,6 +75,7 @@ export interface AgentRunStore {
   services(run: RunIdentity): ServiceDependencies;
 }
 export type ModelTurnRequest = {
+  dietEdit?: { action: 'health_event.correct' | 'health_event.retract'; targetRef: string; expectedVersion: number; memberRef: string; date: string; details: JsonValue };
   previousScaleReading?: {status:'unavailable'} | {status:'effective'; memberRef:string; kg:number; measuredAt:string};
   formatRetry?: 'blank' | 'json' | 'schema';
   dietSkill?: {id:'diet';version:1;reason:string};

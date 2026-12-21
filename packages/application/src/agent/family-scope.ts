@@ -18,6 +18,7 @@ function object(value: unknown): value is Record<string, unknown> {
 
 // Only trust the tool's typed envelope. A duplicate display name cannot prove ownership.
 function owners(request: ModelTurnRequest, target: string): string[] {
+  if (request.dietEdit?.targetRef === target) return [request.dietEdit.memberRef];
   const record = request.retrievedContext?.find(row => row.targetRef === target);
   if (record) return record.memberRefs;
   for (const result of request.toolResults) {

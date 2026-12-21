@@ -5,7 +5,7 @@ import { hasUnresolvedIntake } from '../nutrition/intake-qualifiers';
 
 export type DailyDietContextInput = { householdId: string; currentEventIds: readonly string[]; memberRefs: Readonly<Record<string, string>> };
 /** reported means personal consumption is established, not that its weight is exact. */
-export type DailyDietItem = { eventRef: string; isCurrent: boolean; details: JsonValue; intakeStatus: 'reported' | 'unknown' };
+export type DailyDietItem = { eventRef: string; isCurrent: boolean; checkOnly?: true; details: JsonValue; intakeStatus: 'reported' | 'unknown' };
 export type DailyDietGroup = { memberRef: string; date: string | null; timezone: string; complete: boolean; items: DailyDietItem[]; coverageNotes: string[] };
 export type DailyDietContext = { currentEntriesComplete?:boolean; groups: DailyDietGroup[]; coverageNotes: string[] };
 /** A persisted event projected once per related member, without assigning shared food to that member. */
@@ -18,10 +18,17 @@ export type DailyDietRecord = {
   personalVersion?: number | null;
   detailsTruncated?: boolean;
 };
+export function dietEventRef(row: DailyDietRecord) {
+  return `diet-${fingerprint({ eventId: row.eventId, memberId: row.memberId, version: row.currentVersion, personalVersion: row.personalVersion ?? null }).slice(0, 24)}`;
+}
+export type DietDay = {
+  context: DailyDietContext;
+  records: { eventId: string; eventRef: string; version: number; shared: boolean; sourceDate: string | null }[];
+};
 export type DailyDietContextLimits = { maxGroups: number; maxItemsPerGroup: number; maxTotalItems: number; maxItemBytes: number };
 export const DAILY_DIET_CONTEXT_LIMITS: Readonly<DailyDietContextLimits> = Object.freeze({ maxGroups: 32, maxItemsPerGroup: 100, maxTotalItems: 128, maxItemBytes: 8_000 });
 
-function localDate(instant: string, timezone: string): string | null {
+export function localDate(instant: string, timezone: string): string | null {
   try {
     const date = new Date(instant);
     if (!Number.isFinite(date.getTime())) return null;
@@ -84,7 +91,7 @@ function hasReportedFood(value: JsonValue): boolean {
 }
 
 /** Deterministic selection from persisted records, independent from ranked/budgeted LLM retrieval. */
-export function buildDailyDietContext(input: DailyDietContextInput, currentRows: readonly DailyDietRecord[], historyRows: readonly DailyDietRecord[], options: Partial<DailyDietContextLimits> & { readTruncated?: boolean } = {}): DailyDietContext {
+export function buildDailyDietContext(input: DailyDietContextInput, currentRows: readonly DailyDietRecord[], historyRows: readonly DailyDietRecord[], options: Partial<DailyDietContextLimits> & { readTruncated?: boolean; day?: { memberId: string; date: string; timezone: string } } = {}): DailyDietContext {
   const limits = { ...DAILY_DIET_CONTEXT_LIMITS, ...options };
   for (const key of Object.keys(DAILY_DIET_CONTEXT_LIMITS) as (keyof DailyDietContextLimits)[]) {
     if (!Number.isSafeInteger(limits[key]) || limits[key] < 1 || limits[key] > DAILY_DIET_CONTEXT_LIMITS[key]) throw new Error('DAILY_DIET_LIMIT_INVALID');
@@ -101,6 +108,10 @@ export function buildDailyDietContext(input: DailyDietContextInput, currentRows:
   for (const row of current) {
     const date = resolveDietScopeDate(row);
     scopes.set(scopeKey(row.memberId, date, row.timezone, row.eventId), { memberId: row.memberId, date, timezone: row.timezone, eventId: row.eventId });
+  }
+  if (options.day && refs.has(options.day.memberId)) {
+    const day = options.day;
+    scopes.set(scopeKey(day.memberId,day.date,day.timezone,''), { ...day, eventId: '' });
   }
   const result: DailyDietContext = { groups: [], coverageNotes: [] };
   if (scopes.size > limits.maxGroups) result.coverageNotes.push('主体或日期分组超过读取上限，部分本轮饮食未纳入估算。');
@@ -136,13 +147,15 @@ export function buildDailyDietContext(input: DailyDietContextInput, currentRows:
       const intakeStatus = hasReportedFood(details) ? 'reported' : 'unknown';
       if (intakeStatus === 'unknown') note('部分饮食缺少可用的个人摄入或食物明细，不把整餐份量当成本人实际摄入。');
       else if (!hasPortion(details) && !group.coverageNotes.includes('部分食物份量需按常见大小或照片估算；估算克重不是用户报告的事实。')) group.coverageNotes.push('部分食物份量需按常见大小或照片估算；估算克重不是用户报告的事实。');
-      group.items.push({ eventRef: `diet-${fingerprint({ eventId: row.eventId, memberId: row.memberId, version: row.currentVersion, personalVersion: row.personalVersion ?? null }).slice(0, 24)}`, isCurrent, details: structuredClone(details), intakeStatus });
+      const checkOnly = row.currentVersion === 1 && /^(?:有没有)?(?:记(?:录|下|上|好)?|保存|入档)(?:了吗|了没|没有|没|吗|了么)$/u.test(
+        row.sourceMessageText?.replace(/[\s，,。？！?!]+/gu,'') ?? '');
+      group.items.push({ eventRef: dietEventRef(row), isCurrent, ...(checkOnly ? {checkOnly:true} : {}), details: structuredClone(details), intakeStatus });
       totalItems++;
     }
     result.groups.push(group);
   }
   const visible=new Set(result.groups.flatMap(group=>group.items.filter(item=>item.isCurrent&&item.details!==null).map(item=>item.eventRef)));
   result.currentEntriesComplete=current.length>0&&[...currentIds].every(id=>current.some(row=>row.eventId===id))&&current.every(row=>
-    current.filter(item=>item.eventId===row.eventId).length===row.memberCount&&visible.has(`diet-${fingerprint({eventId:row.eventId,memberId:row.memberId,version:row.currentVersion,personalVersion:row.personalVersion??null}).slice(0,24)}`));
+    current.filter(item=>item.eventId===row.eventId).length===row.memberCount&&visible.has(dietEventRef(row)));
   return result;
 }

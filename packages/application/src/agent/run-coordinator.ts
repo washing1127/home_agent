@@ -1,3 +1,6 @@
+import { dietReview, matchesDietEdit, renderDietLedger, selectDietEdit } from '../nutrition/ledger';
+import { combineFoodEstimates, splitFoodContext } from '../nutrition/food-parts';
+import type { DietDay } from '../health-insights/daily-diet-context';
 import { personalAlias, aliasReply } from './personal-alias';
 import { familyScopeConflict, needsFamilyClarification } from './family-scope';
 import {mealConflict} from './turn-facts';
@@ -161,6 +164,8 @@ export class AgentRunCoordinator {
       if(profile) request.availableTools=allowedToolsForPhase(profile,'decision',request.availableTools);
       const currentText = request.messages.find(m => m.evidenceRef === request.currentMessageRef)?.text ?? '';
       const alias = personalAlias(currentText);
+      const review = store.dietDay && this.dependencies.preserveModelReply && profile?.skills?.diet?.enabled !== false
+        ? dietReview(request, currentText) : undefined;
       // Revalidate on retry, even when the rest of the conversation came from a saved snapshot.
       const scale = await store.previousScaleReading?.(run);
       if (scale) {
@@ -172,7 +177,7 @@ export class AgentRunCoordinator {
       }
       const scaleCheck = scale && !request.attachmentMessageRefs?.length && !run.receipts.length &&
         !progress.proposals?.length && !request.toolResults.length && isScaleCheck(currentText);
-      if (!scaleCheck && !alias && !needsFamilyClarification(request)) request=await prepareConversationContext(run,request,store,this.dependencies.conversationSummarizer);
+      if (!scaleCheck && !alias && !review && !needsFamilyClarification(request)) request=await prepareConversationContext(run,request,store,this.dependencies.conversationSummarizer);
       if (run.progress.recordingReview) request.recordingReview = run.progress.recordingReview;
       if(run.progress.dietRepairReason)request.dietRetryReason=run.progress.dietRepairReason;
       const actions = new ActionExecutor(store), tools = new ToolExecutor(registry, undefined, store);
@@ -188,6 +193,17 @@ export class AgentRunCoordinator {
       if (run.receipts.length && run.status !== 'composing_response') await transition('composing_response');
       const maxTurns = Math.min(this.dependencies.maxTurns ?? profile?.limits.maxTurns ?? 12, profile?.limits.maxTurns ?? 16);
       let nutritionLoaded=false,nutritionExpected=false;
+      let reviewed: DietDay | undefined;
+      const readReview = async (): Promise<DietDay> => {
+        if (!review || review === 'clarify' || !store.dietDay) throw protocolError('DIET_SCOPE_UNAVAILABLE');
+        const days = await Promise.all(review.dates.map(date => store.dietDay!(run, review.memberRef, date)));
+        if (days.flatMap(day => day.context.groups.flatMap(group => group.items)).length > 128) throw protocolError('DIET_SCOPE_TOO_LARGE');
+        return { context: parseOrThrow(NutritionContextSchema, {
+          groups: days.flatMap(day => day.context.groups), coverageNotes: days.flatMap(day => day.context.coverageNotes),
+        }), records: days.flatMap(day => day.records) };
+      };
+      let draft: { pending: DailyDietContext; parts: DailyDietContext; known: NutritionEstimate[]; archive: DietNutritionArchive } | undefined;
+
       let queriedDietIds=queriedDietEventIds(run,request.toolResults);
       const persistNutrition=async(values:DietNutritionArchive):Promise<DietNutritionArchive>=>{
         if(!request.nutritionContext||!store.saveDietNutrition)return values;
@@ -196,6 +212,21 @@ export class AgentRunCoordinator {
           return preferNutritionArchive(stored,values);
         }catch{return values;} // Committed food facts survive an unavailable derived-data store.
       };
+      const saveCombined = async (estimates: NutritionEstimate[]) => {
+        if (!draft) return;
+        const combined = combineFoodEstimates(draft.pending, draft.known, estimates);
+        const saved = await persistNutrition(preferNutritionArchive(draft.archive, combined));
+        request.providerNutritionEstimates = saved.providerEstimates;
+        request.savedNutritionModelEstimates = saved.modelEstimates;
+        run.progress = progress = { ...progress, providerNutritionEstimates: saved.providerEstimates, nutritionModelEstimates: saved.modelEstimates };
+        await store.saveProgress(run, progress);
+        draft = undefined;
+      };
+      const ledgerText = () => {
+        if (!request.nutritionContext?.groups.length) return '暂时无法核实饮食明细，不能确定合计。';
+        const summary = buildNutritionSummary(request.nutritionContext, request.savedNutritionModelEstimates ?? [], request.providerNutritionEstimates ?? []);
+        return renderDietLedger(request.nutritionContext, summary, request.members, reviewed?.records, !!review && review !== 'clarify' && review.detail, !!review && review !== 'clarify' && review.sourceDates);
+      };
       const loadNutrition=async()=>{
         if(nutritionLoaded)return;
         nutritionLoaded=true;
@@ -203,9 +234,11 @@ export class AgentRunCoordinator {
         nutritionExpected=(progress.proposals??[]).some(proposal=>successful.some(receipt=>receipt.proposalKey===proposal.proposalKey)&&((proposal.action==='health_event.record'&&proposal.payload.eventKind==='diet'&&proposal.payload.eventState==='occurred')||(proposal.action==='health_event.composite_record'&&proposal.payload.commonEvent.eventKind==='diet')));
         const ids=successful.flatMap(receipt=>{const ref=receipt.result?.objectRef;const id=ref?run.targetRefs.get(ref):undefined;return id?[id]:[];});
         const previousNutritionContext=progress.nutritionContext;
-        if((ids.length||queriedDietIds.length)&&store.dailyDietContext){
+        const editing = review && review !== 'clarify' && review.action && successful.some(r => r.action === review.action);
+        if(reviewed || editing || ((ids.length||queriedDietIds.length)&&store.dailyDietContext)){
           try{
-            request.nutritionContext=parseOrThrow(NutritionContextSchema,await store.dailyDietContext(run,[...new Set(ids.length?ids:queriedDietIds)]));
+            if (editing) reviewed = await readReview();
+            request.nutritionContext=reviewed?.context ?? parseOrThrow(NutritionContextSchema,await store.dailyDietContext!(run,[...new Set(ids.length?ids:queriedDietIds)]));
             if(!ids.length)request.nutritionContext={...request.nutritionContext,groups:request.nutritionContext.groups.map(group=>({...group,items:group.items.map(item=>({...item,isCurrent:false}))}))};
             run.progress=progress={...progress,nutritionContext:request.nutritionContext};
             if(JSON.stringify(previousNutritionContext)!==JSON.stringify(request.nutritionContext)){delete progress.providerNutritionEstimates;delete progress.nutritionModelEstimates;}
@@ -214,9 +247,41 @@ export class AgentRunCoordinator {
           }catch{ /* Nutrition cannot undo committed facts. */ }
           await assertCurrent();
           if(request.nutritionContext){
-            let archive=emptyNutritionArchive();
-            try{if(store.loadDietNutrition)archive=validateNutritionArchive(request.nutritionContext,await store.loadDietNutrition(run,request.nutritionContext));}catch{ /* An unavailable archive does not lose the meal. */ }
-            const pending=remainingNutritionContext(request.nutritionContext,archive);
+            let archive=emptyNutritionArchive(), archiveUnavailable=false;
+            try{if(store.loadDietNutrition)archive=validateNutritionArchive(request.nutritionContext,await store.loadDietNutrition(run,request.nutritionContext));}catch{ archiveUnavailable=true; }
+            if (reviewed && !run.receipts.length) {
+              request.providerNutritionEstimates = archive.providerEstimates;
+              request.savedNutritionModelEstimates = archive.modelEstimates;
+              return;
+            }
+            const missing=remainingNutritionContext(request.nutritionContext,archive);
+            // After an edit or failed archive read, never reprice unrelated meals.
+            const pending = this.dependencies.preserveModelReply && (editing || archiveUnavailable)
+              ? { ...missing, groups: missing.groups.map(group => ({ ...group, items: group.items.filter(item =>
+                item.isCurrent || (editing && review.action === 'health_event.correct' && reviewed?.records.some(row =>
+                  row.eventRef === item.eventRef && ids.includes(row.eventId)))) })).filter(group => group.items.length) }
+              : missing;
+            if (this.dependencies.preserveModelReply) {
+              request.providerNutritionEstimates = archive.providerEstimates;
+              request.savedNutritionModelEstimates = archive.modelEstimates;
+              if (!pending.groups.length) return;
+              const parts = splitFoodContext(pending);
+              let known: NutritionEstimate[];
+              try {
+                known = parseOrThrow(NutritionEstimatesSchema, this.dependencies.nutrition
+                  ? await this.dependencies.nutrition(run, parts)
+                  : await estimateProviderNutrition(run, parts, async () => undefined));
+              } catch {
+                known = await estimateProviderNutrition(run, parts, async () => undefined);
+              }
+              await assertCurrent();
+              draft = { pending, parts, known, archive };
+              const covered = new Set(known.map(item => item.eventRef));
+              if (!parts.groups.some(group => group.items.some(i => i.intakeStatus === 'reported' && !covered.has(i.eventRef)))) {
+                await saveCombined([]);
+              }
+              return;
+            }
             try{
               const reusable=JSON.stringify(previousNutritionContext)===JSON.stringify(request.nutritionContext)?progress.providerNutritionEstimates:undefined;
               request.providerNutritionEstimates=parseOrThrow(NutritionEstimatesSchema,reusable??(pending.groups.length?(this.dependencies.nutrition?await this.dependencies.nutrition(run,pending):await estimateProviderNutrition(run,pending,async()=>undefined)):[]));
@@ -239,6 +304,11 @@ export class AgentRunCoordinator {
       };
       const complete = async (response: FinalResponse): Promise<{ status: RunStatus }> => {
         await loadNutrition();
+        if (this.dependencies.preserveModelReply && progress.fallback_template_used && nutritionExpected) {
+          await saveCombined([]);
+          const text = response.message.text + '\n\n' + ledgerText();
+          if (text.length <= 16000) response = { ...response, message: { ...response.message, text } };
+        }
         if(request.nutritionContext&&!this.dependencies.preserveModelReply&&response.nutritionEstimates){
           const checked=buildNutritionSummary(request.nutritionContext,response.nutritionEstimates,request.providerNutritionEstimates??[]);
           const model=mergeModelEstimates(request.savedNutritionModelEstimates??[],checked.modelEstimatesAccepted?response.nutritionEstimates:[]).filter(item=>!request.providerNutritionEstimates?.some(value=>value.eventRef===item.eventRef));
@@ -294,6 +364,24 @@ export class AgentRunCoordinator {
           ? '这个称呼对应好几位家人。你指的是哪一位？请告诉我名字。'
           : '我还没法确定你说的是哪位家人。可以告诉我名字吗？');
       }
+      if (review && !run.receipts.length) {
+        if (review === 'clarify') return await directReply('请明确要核对的成员、日期和餐次。我还没有修改记录。');
+        try { reviewed = await readReview(); }
+        catch { return await directReply('暂时无法核实饮食记录，不能确认合计，也没有更改记录。'); }
+        if (!review.action) {
+          await loadNutrition();
+          return await directReply(ledgerText());
+        }
+        const choice = selectDietEdit(reviewed, currentText, review);
+        if (!choice) return await directReply('无法唯一确定要修改的整条记录。请说明日期、餐次和具体食物。我还没有修改记录。');
+        request.dietEdit = choice.edit;
+        run.targetRefs.set(choice.edit.targetRef, choice.eventId);
+        run.progress = progress = { ...progress, objectBindings: { ...progress.objectBindings, [choice.edit.targetRef]: choice.eventId } };
+        await store.saveProgress(run, progress);
+        request.availableActions = request.availableActions.filter(action => action.name === choice.edit.action);
+        request.availableTools = [];
+        reviewed = undefined;
+      }
       let formatRetry = formatRetryFor(progress.attemptErrors?.at(-1)?.code);
       let retriedComposition = false;
       for (let turn = (profile ? run.progress.harnessModelTurns ?? 0 : 0) + 1; turn <= maxTurns; turn++) {
@@ -303,9 +391,13 @@ export class AgentRunCoordinator {
           await loadNutrition();
           if(this.dependencies.preserveModelReply&&request.nutritionContext?.groups.length){
             request.nutritionSummary=buildNutritionSummary(request.nutritionContext,mergeModelEstimates(request.savedNutritionModelEstimates??[],progress.nutritionModelEstimates??[]),request.providerNutritionEstimates??[]);
-            const authoritative=new Map((request.providerNutritionEstimates??[]).map(value=>[value.eventRef,value]));
-            const missing=request.nutritionContext.groups.some(group=>group.items.some(item=>item.intakeStatus!=='unknown'&&!authoritative.has(item.eventRef)&&!request.savedNutritionModelEstimates?.some(value=>value.eventRef===item.eventRef)));
-            request.nutritionStage=missing&&progress.nutritionModelEstimates===undefined?'estimate':'final';
+            request.nutritionStage = draft ? 'estimate' : 'final';
+            if (reviewed && !draft && review && review !== 'clarify' && review.action) {
+              const done = review.action === 'health_event.retract' ? '已撤回这条饮食记录。' : '已更正这条饮食记录。';
+              return await complete({ ...receiptFallback(run), message: {
+                text: done + '\n' + ledgerText(), receiptRefs: run.receipts.map(r => r.receiptRef), evidenceRefs: [],
+              } });
+            }
           }
         }
         request = { ...request, purpose: composing ? 'compose_final_response' : 'decide_next_step', priorReceipts: structuredClone(run.receipts), ...(composing ? { availableTools: [], availableActions: [] } : {}) };
@@ -324,12 +416,20 @@ export class AgentRunCoordinator {
           delete run.progress.modelCallId;
           let audited = false;
           const auditRawOutput = async (value: unknown) => { await assertCurrent(); await store.recordModelOutput?.(run, value, turn); audited = true; };
-          const modelInput = profile && formatRetry ? { ...request, formatRetry } : request;
+          const input = draft && request.nutritionStage === 'estimate'
+            ? { ...request, nutritionContext: draft.parts, providerNutritionEstimates: draft.known }
+            : request;
+          const modelInput = profile && formatRetry ? { ...input, formatRetry } : input;
           formatRetry = undefined;
           const raw = await abortable(this.dependencies.model.invoke(run, modelInput, turn, undefined, auditRawOutput), run.signal);
           await assertCurrent(); if (!audited) await auditRawOutput(raw);
           output = parseModelTurnOutput(raw, references(run));
           if (composing && output.kind !== 'final_response') throw protocolError('FINAL_RESPONSE_REQUIRED');
+          if (!composing && request.dietEdit && (output.kind !== 'action_proposals' ||
+              !matchesDietEdit(request.dietEdit, output.proposals, request.currentMessageRef, currentText))) {
+            if (output.kind === 'action_proposals') await store.rejectActions?.(run, 'DIET_EDIT_MISMATCH');
+            return await directReply('未能核对要修改的原记录和改动内容，本次没有修改。请说明日期、餐次和具体食物。');
+          }
           if (!composing && familyScopeConflict(request, output)) {
             if (output.kind === 'action_proposals') await store.rejectActions?.(run, 'FAMILY_SUBJECT_MISMATCH');
             return await directReply('我没能核对上这位家人的身份。请用名字说一下你指的是谁。');
@@ -392,7 +492,7 @@ export class AgentRunCoordinator {
           if (profile && this.dependencies.preserveModelReply && !retriedComposition && turn < maxTurns &&
               error instanceof SafeError && (formatRetryFor(error.code) || ['MODEL_OUTPUT_INVALID',
                 'RECEIPT_REFERENCE_INVALID', 'RECEIPT_REFERENCE_COVERAGE_INVALID'].includes(error.code))) {
-            formatRetry = formatRetryFor(error.code);
+            formatRetry = formatRetryFor(error.code) ?? (request.nutritionStage ? 'schema' : undefined);
             retriedComposition = true;
             continue;
           }
@@ -426,14 +526,11 @@ export class AgentRunCoordinator {
           await transition('executing_actions'); await actions.executeBatch(run, output.proposals);
           run.progress = progress = { ...progress, receipts: structuredClone(run.receipts) }; await store.saveProgress(run, progress); await transition('composing_response'); continue;
         }
-        if (request.nutritionStage==='estimate'&&!usedFallback&&request.nutritionContext){
-          const summary=buildNutritionSummary(request.nutritionContext,output.nutritionEstimates??[],request.providerNutritionEstimates??[]);
-          const validated=summary.modelEstimatesAccepted?withinReportedMass(request.nutritionContext,output.nutritionEstimates??[]):[];
-          const model=mergeModelEstimates(request.savedNutritionModelEstimates??[],validated).filter(item=>!request.providerNutritionEstimates?.some(value=>value.eventRef===item.eventRef));
-          const stored=await persistNutrition({providerEstimates:request.providerNutritionEstimates??[],modelEstimates:model});
-          request.providerNutritionEstimates=stored.providerEstimates;request.savedNutritionModelEstimates=stored.modelEstimates;
-          run.progress=progress={...progress,providerNutritionEstimates:stored.providerEstimates,nutritionModelEstimates:stored.modelEstimates};
-          await store.saveProgress(run,progress);
+        if (request.nutritionStage === 'estimate' && !usedFallback && draft) {
+          const savedRefs = new Set([...draft.archive.providerEstimates,...draft.archive.modelEstimates].map(item => item.eventRef));
+          const fresh = (output.nutritionEstimates ?? []).filter(item => !savedRefs.has(item.eventRef));
+          const summary = buildNutritionSummary(draft.parts, fresh, draft.known);
+          await saveCombined(summary.modelEstimatesAccepted ? withinReportedMass(draft.parts, fresh) : []);
           continue;
         }
         if (run.status !== 'composing_response') {

@@ -58,8 +58,9 @@ function totals(items:readonly DailyDietItem[],estimates:ReadonlyMap<string,Nutr
   return[key,result];
  })) as Record<NutrientKey,NutrientTotal>;
  const incompleteEventRefs=items.filter(item=>item.intakeStatus==='unknown'||
-  NUTRIENT_KEYS.some(key=>estimates.get(item.eventRef)?.[key]==null)).map(item=>item.eventRef);
- return {incompleteEventRefs,itemCount:items.length,unknownIntakeCount:items.filter(item=>item.intakeStatus==='unknown').length,partial:!coverageComplete||NUTRIENT_KEYS.some(key=>nutrients[key].missingCount>0),nutrients};
+  NUTRIENT_KEYS.some(key=>estimates.get(item.eventRef)?.[key]==null)||
+  estimates.get(item.eventRef)?.foodItems?.some(food=>NUTRIENT_KEYS.some(key=>food[key]===null))).map(item=>item.eventRef);
+ return {incompleteEventRefs,itemCount:items.length,unknownIntakeCount:items.filter(item=>item.intakeStatus==='unknown').length,partial:!coverageComplete||incompleteEventRefs.length>0,nutrients};
 }
 
 /** Builds a bounded arithmetic snapshot for the next model turn; never changes records or prose. */

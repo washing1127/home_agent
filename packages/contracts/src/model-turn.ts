@@ -1,5 +1,5 @@
 import { Type, type Static } from '@sinclair/typebox';
-import {NutritionEstimatesSchema} from './nutrition';
+import {ModelNutritionEstimatesSchema as NutritionEstimatesSchema} from './nutrition';
 
 import {
   MAX_ARRAY_ITEMS,

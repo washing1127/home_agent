@@ -65,7 +65,11 @@ test('自然回复流程：标签早餐、照片午餐、加餐和标签面包�
    calls++;
    if(request.purpose==='decide_next_step')return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'action_proposals',proposals:[{proposalKey:'meal',action:'health_event.record',actionVersion:1,sourceRefs:[request.currentMessageRef!],payload:{relatedMemberRefs:[request.identity!.operatorMemberRef],eventKind:'diet',eventState:'occurred',statementKind:'self_report',detailsSchemaVersion:1,occurredAt:{originalExpression:'今天',localDate:'2026-12-06',precision:'day',timezone:'Asia/Shanghai'},details:JSON.parse(JSON.stringify(item.details))}}]};
    const receipts=request.priorReceipts.map(value=>value.receiptRef);
-   if(request.nutritionStage==='estimate')return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',dietWriteStatus:'recorded',message:{text:'内部估算草稿',receiptRefs:receipts,evidenceRefs:[]},nutritionEstimates:request.nutritionContext!.groups.flatMap(group=>group.items.filter(value=>!request.providerNutritionEstimates?.some(known=>known.eventRef===value.eventRef)).map(value=>({eventRef:value.eventRef,energyKcal:JSON.stringify(value.details).includes('豆腐')?550:215,proteinGrams:25,fatGrams:6,carbohydrateGrams:40,assumptions:'虚构份量估算，非实测克重'})))};
+   if(request.nutritionStage==='estimate')return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',dietWriteStatus:'recorded',message:{text:'内部估算草稿',receiptRefs:receipts,evidenceRefs:[]},nutritionEstimates:request.nutritionContext!.groups.flatMap(group=>group.items.filter(value=>!request.providerNutritionEstimates?.some(known=>known.eventRef===value.eventRef)).map(value=>({eventRef:value.eventRef,energyKcal:JSON.stringify(value.details).includes('豆腐')?350:JSON.stringify(value.details).includes('米饭')?200:JSON.stringify(value.details).includes('蛋白粉')?115:100,proteinGrams:10,fatGrams:3,carbohydrateGrams:10,assumptions:'虚构份量估算，非实测克重'})))};
+   if (index === 1 || index === 2) {
+    const current=request.nutritionContext!.groups[0]!.items.find(i=>i.isCurrent)!;
+    expect(request.nutritionSummary!.groups[0]!.estimates.find(e=>e.eventRef===current.eventRef)?.foodItems?.map(f=>f.energyKcal)).toEqual(index===1?[200,350]:[115,100]);
+   }
    expect(request.nutritionSummary!.groups[0]!.daily!.nutrients.energyKcal.value).toBe(item.expected);
    return{protocol:'home-health-agent/model-turn/v1',schemaVersion:1,kind:'final_response',dietWriteStatus:'recorded',message:{text:`今天已记录的摄入约${item.expected}千卡。`,receiptRefs:receipts,evidenceRefs:[]}};
   }}});

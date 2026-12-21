@@ -1,7 +1,7 @@
 import { Type } from '@sinclair/typebox';
 import { sql, type Kysely, type Transaction, type RawBuilder } from 'kysely';
 import { JsonValueRef, SafeIdentifierSchema, StrictDictionary, StrictObject, UUIDSchema, parseOrThrow } from '../../../contracts/src/common';
-import { buildDailyDietContext, resolveDietScopeDate, type DailyDietContext, type DailyDietContextInput, type DailyDietRecord } from '../../../application/src/health-insights/daily-diet-context';
+import { localDate, dietEventRef, type DietDay, buildDailyDietContext, resolveDietScopeDate, type DailyDietContext, type DailyDietContextInput, type DailyDietRecord } from '../../../application/src/health-insights/daily-diet-context';
 import type { DatabaseSchema } from './schema';
 
 const InputSchema = StrictObject({ householdId: UUIDSchema, currentEventIds: Type.Array(UUIDSchema, { maxItems: 128 }), memberRefs: StrictDictionary(SafeIdentifierSchema, UUIDSchema, { maxProperties: 64 }) });
@@ -70,8 +70,33 @@ export async function readDailyDietContext(db: Kysely<DatabaseSchema>, value: Da
     if (!selectedScopes.length) return buildDailyDietContext(scopeInput, currentRows, []);
     // Undated records are also fetched: they may resolve through their immutable
     // source message, otherwise they become an explicit coverage gap, never zero.
-    const periods = selectedScopes.map(scope => sql`(hm.member_id=${scope.memberId} AND (coalesce(md.occurred_start_at,e.occurred_start_at) IS NULL OR coalesce(md.time_precision,e.time_precision)='range' OR (coalesce(md.occurred_start_at,e.occurred_start_at) AT TIME ZONE ${scope.timezone})::date=${scope.date}::date OR (e.current_revision_no=1 AND md.id IS NULL AND e.original_time_expression ~ '^(今天|今日|昨天|昨日|前天|今早|今晨|今晚|昨早|昨晨|昨晚|前晚)' AND (source.message_created_at AT TIME ZONE ${scope.timezone})::date BETWEEN ${scope.date}::date AND (${scope.date}::date + 2))))`);
-    const history = await rowsFor(tx, input.householdId, sql`e.event_kind='diet' AND e.event_state='occurred' AND e.confirmation_status='effective' AND e.superseded_by_event_id IS NULL AND (${sql.join(periods, sql` OR `)})`, maxReadRows + 1);
+    const history = await historyFor(tx, input.householdId, selectedScopes, maxReadRows);
     return buildDailyDietContext(scopeInput, currentRows.slice(0, 4096), history.slice(0, maxReadRows), { readTruncated: history.length > maxReadRows || currentRows.length > 4096 });
+  });
+}
+
+type Scope = { memberId: string; date: string; timezone: string };
+async function historyFor(tx: Executor, householdId: string, scopes: Scope[], maxReadRows: number) {
+    const periods = scopes.map(scope => sql`(hm.member_id=${scope.memberId} AND (coalesce(md.occurred_start_at,e.occurred_start_at) IS NULL OR coalesce(md.time_precision,e.time_precision)='range' OR (coalesce(md.occurred_start_at,e.occurred_start_at) AT TIME ZONE ${scope.timezone})::date=${scope.date}::date OR (e.current_revision_no=1 AND md.id IS NULL AND e.original_time_expression ~ '^(今天|今日|昨天|昨日|前天|今早|今晨|今晚|昨早|昨晨|昨晚|前晚)' AND (source.message_created_at AT TIME ZONE ${scope.timezone})::date BETWEEN ${scope.date}::date AND (${scope.date}::date + 2))))`);
+    return rowsFor(tx, householdId, sql`e.event_kind='diet' AND e.event_state='occurred' AND e.confirmation_status='effective' AND e.superseded_by_event_id IS NULL AND (${sql.join(periods, sql` OR `)})`, maxReadRows + 1);
+}
+
+// A question or withdrawal may have no active receipt to anchor the date.
+export async function readDietDay(db: Kysely<DatabaseSchema>, householdId: string, memberRef: string, scope: Scope): Promise<DietDay> {
+  parseOrThrow(InputSchema, { householdId, memberRefs: { [memberRef]: scope.memberId }, currentEventIds: [] });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(scope.date)) throw new Error('INVALID_DIET_DAY');
+  return db.transaction().setIsolationLevel('repeatable read').execute(async tx => {
+    await sql`SET TRANSACTION READ ONLY`.execute(tx);
+    await sql`SELECT set_config('statement_timeout','5000',true)`.execute(tx);
+    const history = await historyFor(tx, householdId, [scope], 2000);
+    const rows = history.slice(0,2000).filter(row => row.memberId === scope.memberId);
+    const input = { householdId, currentEventIds: [], memberRefs: { [memberRef]: scope.memberId } };
+    const context = buildDailyDietContext(input, [], rows, { day: scope, readTruncated: history.length > 2000 });
+    const visible = new Set(context.groups.flatMap(group => group.items.map(item => item.eventRef)));
+    return { context, records: rows.filter(row => visible.has(dietEventRef(row))).map(row => ({
+      eventId: row.eventId, eventRef: dietEventRef(row), version: row.currentVersion,
+      shared: row.memberCount !== 1 || row.personalVersion != null,
+      sourceDate: row.sourceMessageCreatedAt ? localDate(row.sourceMessageCreatedAt, scope.timezone) : null,
+    })) };
   });
 }

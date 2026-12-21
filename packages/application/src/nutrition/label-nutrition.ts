@@ -1,7 +1,7 @@
 import type {NutritionEstimate} from '../../../contracts/src/nutrition';
 import {dietFoodAmount,dietFoodUnit} from './food-fields';
 
-type Nutrients=Omit<NutritionEstimate,'eventRef'>;
+type Nutrients=Omit<NutritionEstimate,'eventRef'|'foodItems'>;
 export type LabelNutritionResult={present:true;basisValid:boolean;values:Nutrients};
 const object=(value:unknown):Record<string,unknown>|undefined=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:undefined;
 const keys=['energyKcal','energyKj','proteinGrams','fatGrams','carbohydrateGrams'] as const;
@@ -20,9 +20,14 @@ function unit(value:unknown):{dimension:string;scale:number}|undefined{
 function quantity(value:unknown,unitValue:unknown):{amount:number;dimension:string}|undefined{
  const nested=object(value);if(nested)return quantity(nested.value??nested.amount??nested.quantity,nested.unit??unitValue);
  if(typeof value==='string'){
-  const match=/^(\d+(?:\.\d+)?)\s*([a-zA-Z\u4e00-\u9fff]+)?$/u.exec(value.normalize('NFKC').trim());
+  // Only a single whole container with explicit net weight or volume is unambiguous.
+  const text=value.normalize('NFKC').trim();
+  const pack=/^(?:1|一)\s*(盒|瓶|罐|包|袋)\s*(?:\(([^()]+)\)|([^()]+))$/u.exec(text);
+  const size=pack?.[2]??pack?.[3];
+  const measured=size && /^\s*\d+(?:\.\d+)?\s*(?:毫升|升|ml|l|公斤|千克|克|kg|g)\s*$/iu.test(size);
+  const match=/^(\d+(?:\.\d+)?)\s*([a-zA-Z\u4e00-\u9fff]+)?$/u.exec(measured?size.trim():text);
   if(!match)return undefined;
-  const embedded=match[2]?unit(match[2]):undefined,declared=unit(unitValue);
+  const embedded=match[2]?unit(match[2]):undefined,declared=measured&&unitValue===pack?.[1]?undefined:unit(unitValue);
   if(embedded&&declared&&(embedded.dimension!==declared.dimension||embedded.scale!==declared.scale))return undefined;
   return quantity(Number(match[1]),match[2]??unitValue);
  }
@@ -38,7 +43,7 @@ export function readLabelNutrition(value:unknown):LabelNutritionResult|undefined
  const note=[item.note,item.notes].filter(x=>typeof x==='string').join(' ');
  // Backward compatibility for already persisted, explicitly per-100g labels.
  const basis=label.basis??item.nutritionBasis??(/每\s*100\s*(?:克|g)(?![a-z])/iu.test(note)?'per100g':/每\s*100\s*(?:毫升|ml)(?![a-z])/iu.test(note)?'per100ml':undefined);
- const amount=quantity(dietFoodAmount(item),dietFoodUnit(item));
+ const amount=quantity(dietFoodAmount(item) ?? item.amountText,dietFoodUnit(item));
  let factor:number|undefined;
  if(basis==='consumed')factor=1;
  else if(basis==='per100g'&&amount?.dimension==='mass')factor=amount.amount/100;

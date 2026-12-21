@@ -9,7 +9,7 @@ import type {TrustedRunContext} from '../agent/types';
 import type {ProviderRouter} from '../providers/router';
 import type {ProviderAttemptContext,ProviderResult} from '../providers/types';
 
-export const MealNutrientsSchema=Type.Omit(NutritionEstimateSchema,['eventRef']);
+export const MealNutrientsSchema=Type.Omit(NutritionEstimateSchema,['eventRef','foodItems']);
 type Nutrients=Static<typeof MealNutrientsSchema>;
 const object=(value:unknown):Record<string,unknown>|undefined=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:undefined;
 export type FoodPortion={foodName:string;amount:number;unit:string;estimated?:boolean};
@@ -47,7 +47,8 @@ export function foodPortions(details:JsonValue):FoodPortion[]{
 export async function estimateProviderNutrition(run:TrustedRunContext,context:DailyDietContext,invoke:(food:FoodPortion,key:string)=>Promise<Nutrients|undefined>,options:{maxCalls?:number}={}):Promise<NutritionEstimate[]>{
  let remaining=options.maxCalls??8;
  const items=[...new Map(context.groups.flatMap(group=>group.items).map(item=>[item.eventRef,item])).values()].sort((a,b)=>Number(b.isCurrent)-Number(a.isCurrent));
- const results:NutritionEstimate[]=[];
+ const rows:{eventRef:string;values:(Nutrients|undefined)[]}[]=[];
+ const jobs:Array<()=>Promise<void>>=[];
  for(const item of items){
   if(run.signal.aborted)break;
   if(item.intakeStatus!=='reported')continue;
@@ -58,16 +59,29 @@ export async function estimateProviderNutrition(run:TrustedRunContext,context:Da
   const needed=prepared.filter(food=>!food.label).length;
   if(needed>remaining||prepared.some(food=>!food.label&&!food.portion))continue;
   remaining-=needed;
-  const values:(Nutrients|undefined)[]=[];
-  for(let offset=0;offset<prepared.length;offset+=4){
-   values.push(...await Promise.all(prepared.slice(offset,offset+4).map(async(food,index)=>{
-    if(food.label)return food.label.values;
-    try{const value=await invoke(food.portion!,item.eventRef+':'+(offset+index));if(!value)return undefined;const parsed=parseOrThrow(MealNutrientsSchema,value);return food.portion!.estimated?{...parsed,assumptions:('份量为估算，并非用户称量；'+parsed.assumptions).slice(0,500)}:parsed;}catch{return undefined;}
-   })));
-  }
+  const values=prepared.map(food=>food.label?.values);
+  rows.push({eventRef:item.eventRef,values});
+  prepared.forEach(({label,portion},index)=>{
+   if(label||!portion)return;
+   jobs.push(async()=>{
+    try{
+     const value=await invoke(portion,item.eventRef+':'+index);
+     if(!value)return;
+     const parsed=parseOrThrow(MealNutrientsSchema,value);
+     values[index]=portion.estimated?{...parsed,assumptions:('份量为估算，并非用户称量；'+parsed.assumptions).slice(0,500)}:parsed;
+    }catch{ /* Keep this position open for estimation. */ }
+   });
+  });
+ }
+ // Bound concurrency across all food references, including those split from a single meal.
+ for(let offset=0;offset<jobs.length&&!run.signal.aborted;offset+=4){
+  await Promise.all(jobs.slice(offset,offset+4).map(job=>job()));
+ }
+ const results:NutritionEstimate[]=[];
+ for(const {eventRef,values} of rows){
   if(values.some(value=>!value))continue;
   const sum=(key:'energyKcal'|'proteinGrams'|'carbohydrateGrams'|'fatGrams')=>values.some(value=>value![key]===null)?null:Math.round(values.reduce((total,value)=>total+value![key]!,0)*10)/10;
-  try{results.push(parseOrThrow(NutritionEstimateSchema,{eventRef:item.eventRef,energyKcal:sum('energyKcal'),proteinGrams:sum('proteinGrams'),carbohydrateGrams:sum('carbohydrateGrams'),fatGrams:sum('fatGrams'),assumptions:[...new Set(values.map(value=>value!.assumptions))].join('；').slice(0,500)}));}catch{/* Out-of-range totals are not displayed. */}
+  try{results.push(parseOrThrow(NutritionEstimateSchema,{eventRef,energyKcal:sum('energyKcal'),proteinGrams:sum('proteinGrams'),carbohydrateGrams:sum('carbohydrateGrams'),fatGrams:sum('fatGrams'),assumptions:[...new Set(values.map(value=>value!.assumptions))].join('；').slice(0,500)}));}catch{/* Out-of-range totals are not displayed. */}
  }
  return results;
 }
