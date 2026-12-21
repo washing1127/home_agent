@@ -355,3 +355,85 @@ test('Android jade theme works with the PWA security policy, login, chat and lar
   await expect(page.getByText('当前无法连接；已经保存的内容不会丢失。')).toHaveCount(0);
   await expect(page.getByLabel('消息',{exact:true})).toHaveValue('还没发');
 });
+
+const testRelease={version:'0.1.1',sizeBytes:33789,sha256:'a'.repeat(64)};
+const apkPath='/downloads/family-assistant.apk';
+
+async function openVersion(page:Page) {
+  await page.getByRole('button',{name:'打开菜单'}).click();
+  await page.getByRole('button',{name:'版本信息'}).click();
+}
+
+test('版本信息可重试，网页点击下载 APK，返回菜单保留聊天草稿',async({page},testInfo)=>{
+  await mockSignedInChat(page);
+  await page.setViewportSize({width:390,height:760});
+  let attempts=0;
+  await page.route('**/downloads/android.json',route=>route.fulfill({
+    json:++attempts===1?{version:'错误',url:'https://other.invalid'}:testRelease,
+  }));
+  await page.goto('/');
+  const draft=page.getByLabel('消息',{exact:true});
+  await draft.fill('没有发出的消息');
+  await openVersion(page);
+  const panel=page.getByRole('region',{name:'安卓安装包'});
+  await expect(panel.getByRole('alert')).toBeVisible();
+  await expect(panel.getByRole('link')).toHaveCount(0);
+  await panel.getByRole('button',{name:'重试'}).click();
+  await expect(panel.getByText('安卓版 0.1.1 · 33 KB')).toBeVisible();
+  await page.screenshot({path:testInfo.outputPath('version.png')});
+  const link=panel.getByRole('link',{name:'下载 APK'});
+  await expect(link).toHaveAttribute('href',apkPath);
+  await expect(link).toHaveAttribute('download','family-assistant.apk');
+  // A release build includes the signed APK. Check the actual browser download byte for byte.
+  const {existsSync}=await import('node:fs');
+  const staged=new URL('../public'+apkPath,import.meta.url);
+  if(existsSync(staged)) {
+    const file=page.waitForEvent('download');
+    await link.click();
+    const download=await file;
+    expect(download.suggestedFilename()).toBe('family-assistant.apk');
+    const {readFile}=await import('node:fs/promises');
+    expect((await readFile(await download.path())).equals(await readFile(staged))).toBe(true);
+  }
+  await page.getByRole('button',{name:'返回菜单'}).click();
+  await page.getByRole('button',{name:'关闭菜单'}).click();
+  await expect(draft).toHaveValue('没有发出的消息');
+});
+
+for(const version of ['0.1.0','0.1.1']) test('Android '+version+' 的安装包入口与离线恢复',async({page},testInfo)=>{
+  await mockSignedInChat(page);
+  await page.setViewportSize({width:320,height:640});
+  await page.route('**/api/v1/ui-preferences',route=>route.fulfill({json:api({memberAvatar:null,assistantAvatar:null,fontScale:'extra_large',version:1})}));
+  await page.route('**/downloads/android.json',route=>route.fulfill({json:testRelease}));
+  await page.goto('/');
+  await expect(page.getByLabel('消息',{exact:true})).toBeVisible();
+  const {readFile}=await import('node:fs/promises');
+  const asset=(name:string)=>readFile(new URL('../../android/assets/'+name,import.meta.url),'utf8');
+  const args=[await asset('jade.css'),await asset('logo.svg')];
+  if(version!=='0.1.0') args.push(version);
+  const script=(await asset('apply.js')).replace('https://home.washing.space',new URL(page.url()).origin);
+  expect(await page.evaluate('('+script+')(...'+JSON.stringify(args)+')')).toBe(true);
+  await openVersion(page);
+  const panel=page.getByRole('region',{name:'安卓安装包'});
+  await expect(panel.getByText('当前版本 '+version)).toBeVisible();
+  await expect(panel.getByText('适用于 Android 10 及以上')).toBeVisible();
+  await page.screenshot({path:testInfo.outputPath('android-version.png')});
+  expect(await panel.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  if(version==='0.1.0') {
+    await expect(panel.getByRole('link')).toHaveCount(0);
+    await expect(panel.getByText(/首次升级请复制链接/)).toBeVisible();
+    await page.context().grantPermissions(['clipboard-write','clipboard-read']);
+    await panel.getByRole('button',{name:'复制下载链接'}).click();
+    await expect(panel.getByRole('status')).toHaveText('链接已复制');
+    expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(new URL(apkPath,page.url()).href);
+  } else {
+    await expect(panel.getByRole('link')).toHaveAttribute('href',apkPath);
+    await expect(panel.getByRole('link')).not.toHaveAttribute('download');
+    await expect(panel.getByText(/已是最新版/)).toBeVisible();
+  }
+  await page.context().setOffline(true);
+  await expect(panel.getByText(/网络已断开/)).toBeVisible();
+  await expect(panel.getByRole('link')).toHaveCount(0);
+  await page.context().setOffline(false);
+  await expect(panel.getByText('适用于 Android 10 及以上')).toBeVisible();
+});

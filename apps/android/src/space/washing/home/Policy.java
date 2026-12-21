@@ -5,6 +5,7 @@ import java.util.Locale;
 
 final class Policy {
     static final String HOME = "https://home.washing.space/";
+    static final String APK = HOME + "downloads/family-assistant.apk";
     static final String AUTHORITY = "space.washing.home.photos";
 
     private static String path(String url) {
@@ -26,6 +27,10 @@ final class Policy {
 
     static boolean attachment(String url) {
         return path(url).matches("/api/v1/attachments/[a-zA-Z0-9_-]+/content");
+    }
+
+    static boolean apk(String url, boolean gesture, String method) {
+        return gesture && "GET".equals(method) && APK.equals(url);
     }
 
     static boolean camera(boolean capture, String[] accept) {

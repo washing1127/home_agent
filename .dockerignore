@@ -33,3 +33,6 @@
 **/secrets
 **/*.pem
 **/*.key
+apps/pwa/public/downloads/*
+!apps/pwa/public/downloads/android.json
+!apps/pwa/public/downloads/family-assistant.apk

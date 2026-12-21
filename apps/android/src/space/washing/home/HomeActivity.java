@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.net.ConnectivityManager;
+import android.net.Uri;
 import android.net.http.SslError;
 import android.os.*;
 import android.view.*;
@@ -22,6 +23,7 @@ public final class HomeActivity extends Activity {
     private String applyTheme;
     private boolean loading, active;
     private int generation;
+    private long downloadStarted;
     private final Handler timer = new Handler(Looper.getMainLooper());
     private final Runnable timeout = () -> fail("连接时间有点长", "请检查网络后再试。");
     private final AttachmentViewer attachments = new AttachmentViewer(this);
@@ -32,8 +34,35 @@ public final class HomeActivity extends Activity {
         setContentView(frame);
         PhotoProvider.cleanup(this);
         applyTheme = "(" + asset("apply.js") + ")(" + JSONObject.quote(asset("jade.css"))
-                + "," + JSONObject.quote(asset("logo.svg")) + ")";
+                + "," + JSONObject.quote(asset("logo.svg")) + "," + JSONObject.quote(installedVersion()) + ")";
         start();
+    }
+
+    private String installedVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(),0).versionName;
+        } catch (PackageManager.NameNotFoundException unexpected) {
+            throw new IllegalStateException(unexpected);
+        }
+    }
+
+    private void downloadApp() {
+        long now = SystemClock.elapsedRealtime();
+        if (downloadStarted != 0 && now - downloadStarted < 3000) return;
+        try {
+            // This is a public release. Never forward the WebView's session cookies.
+            DownloadManager.Request request = new DownloadManager.Request(Uri.parse(Policy.APK))
+                    .setTitle("家庭助手安装包")
+                    .setMimeType("application/vnd.android.package-archive")
+                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,
+                            "家庭助手-" + System.currentTimeMillis() + ".apk");
+            getSystemService(DownloadManager.class).enqueue(request);
+            downloadStarted = now;
+            hint("已开始下载，请在手机的下载列表中查看。");
+        } catch (RuntimeException unavailable) {
+            hint("无法启动下载，请复制链接到浏览器打开。");
+        }
     }
 
     private String asset(String path) {
@@ -170,7 +199,8 @@ public final class HomeActivity extends Activity {
             String url = request.getUrl().toString();
             if (v != web || !request.isForMainFrame()) return true;
             if (Policy.home(url)) return false;
-            if (ready() && Policy.attachment(url) && request.hasGesture()) attachments.open(url);
+            if (ready() && Policy.apk(url,request.hasGesture(),request.getMethod())) downloadApp();
+            else if (ready() && Policy.attachment(url) && request.hasGesture()) attachments.open(url);
             else if (loading) fail("无法打开家庭助手","请确认已连上家庭助手的服务。");
             else hint("这个链接不能在家庭助手中打开。");
             return true;

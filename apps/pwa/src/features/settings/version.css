@@ -1,0 +1,38 @@
+.version-info {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: .48rem;
+  justify-items: center;
+  text-align: center;
+  padding: .35rem .3rem .2rem;
+}
+.version-info img { border-radius: 25%; }
+.version-info strong { font-size: 1.12rem; }
+.version-info p { margin: 0; font-size: .86rem; color: var(--color-text-muted); }
+.version-summary {
+  width: 100%;
+  background: var(--color-canvas);
+  border-radius: var(--radius-md);
+  padding: .6rem .25rem;
+  margin: .2rem 0;
+  color: var(--color-accent);
+  font-size: .94rem;
+}
+.version-summary span { font-weight: 600; }
+.version-summary p { margin-top: .2rem; font-size: .79rem; }
+.version-info .version-download {
+  width: 100%;
+  min-height: var(--touch-target);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .42rem;
+  padding: .5rem;
+  border-radius: var(--radius-md);
+  text-decoration: none;
+  background: var(--color-brand-solid);
+  color: white;
+}
+.app-menu dialog .version-info .version-download:is(:hover,:focus-visible) { background: var(--color-accent); }
+.version-copy { font-size: .9rem; color: var(--color-accent); background: transparent; }
+.version-info input { width: 100%; min-width: 0; border: 1px solid var(--color-border); padding: .4rem; }

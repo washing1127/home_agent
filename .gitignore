@@ -24,3 +24,6 @@ playwright-report/
 test-results/
 *.tsbuildinfo
 .worktrees/
+
+# Signed Android distribution files, staged locally before the web build
+/apps/pwa/public/downloads/

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
@@ -59,5 +59,36 @@ test('production server serves the built PWA shell at the root path', async () =
   } finally {
     await app.close();
     await rm(publicRoot, { recursive: true, force: true });
+  }
+});
+
+test('the public Android download serves the exact binary without a session, supports resume and keeps missing files out of downloads',async()=>{
+  const publicRoot=await mkdtemp(join(tmpdir(),'home-release-'));
+  const dir=join(publicRoot,'downloads');
+  await mkdir(dir);
+  const bytes=Buffer.from([80,75,3,4,0,255]);
+  const url='/downloads/family-assistant.apk';
+  await writeFile(join(dir,'family-assistant.apk'),bytes);
+  await writeFile(join(dir,'android.json'),'{}');
+  const app=buildServer(undefined,{publicRoot});
+  try {
+    const result=await app.inject({method:'GET',url});
+    expect(result.statusCode).toBe(200);
+    expect(result.rawPayload).toEqual(bytes);
+    expect(result.headers['content-type']).toBe('application/vnd.android.package-archive');
+    expect(result.headers['content-disposition']).toBe('attachment; filename="family-assistant.apk"');
+    expect(result.headers['cache-control']).toBe('no-store');
+    expect(result.headers['set-cookie']).toBeUndefined();
+    expect((await app.inject({method:'GET',url:'/downloads/android.json'})).headers['cache-control']).toBe('no-store');
+    const part=await app.inject({method:'GET',url,headers:{range:'bytes=2-4'}});
+    expect(part.statusCode).toBe(206);
+    expect(part.rawPayload).toEqual(bytes.subarray(2,5));
+    await rm(join(dir,'family-assistant.apk'));
+    const missing=await app.inject({method:'GET',url});
+    expect(missing.statusCode).toBe(404);
+    expect(missing.headers['content-disposition']).toBeUndefined();
+  } finally {
+    await app.close();
+    await rm(publicRoot,{recursive:true,force:true});
   }
 });

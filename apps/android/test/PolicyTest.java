@@ -17,6 +17,14 @@ public class PolicyTest {
         assert !Policy.attachment(file.replace("home.", "test."));
         assert !Policy.attachment(file.replace("018f","..%2F"));
         assert !Policy.attachment(file+"?redirect=1");
+        String apk = base+"downloads/family-assistant.apk";
+        assert Policy.apk(apk,true,"GET");
+        assert !Policy.apk(apk,false,"GET");
+        assert !Policy.apk(apk,true,"POST");
+        for (String bad : new String[]{null, apk.replace("https:","http:"), apk.replace("home.","other."),
+                apk+"?next=elsewhere", apk+"#fragment", base+"downloads/other.apk", file}) {
+            assert !Policy.apk(bad,true,"GET");
+        }
         assert Policy.camera(true, new String[]{"image/*"});
         assert !Policy.camera(false, new String[]{"image/jpeg","image/png"});
         assert !Policy.camera(true, new String[]{"audio/*"});

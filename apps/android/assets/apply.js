@@ -1,5 +1,5 @@
 /* global location, document, CSSStyleSheet, Blob, URL */
-(() => (css, icon) => {
+(() => (css, icon, version) => {
   if (location.origin !== 'https://home.washing.space' || location.pathname !== '/') return false;
   if (!document.querySelector('#root main')) return false;
   if (!document.getElementById('home-android-theme')) {
@@ -9,6 +9,7 @@
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
     const meta = document.createElement('meta');
     meta.id = 'home-android-theme';
+    if (version) meta.content = version;
     document.head.append(meta);
     document.addEventListener("click", event => {
       const link = event.target.closest?.("a[target=_blank]");
