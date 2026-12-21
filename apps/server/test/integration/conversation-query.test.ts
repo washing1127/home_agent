@@ -38,7 +38,7 @@ async function login(label: string) {
   const conversation = await database.repositories.conversations.create(household.id, { ownerMemberId: operator.id });
   const session=await createTestSession(database,household.id,operator.id,label);
   const app = buildServer(serverOptions());
-  return { app, household, operator, conversation, cookie: session.cookie };
+  return { app, household, operator, conversation, cookie: session.cookie, csrf: session.csrf, sessionId: session.sessionId };
 }
 
 async function insertMessage(input: { householdId: string; conversationId: string; sequence: number; role: 'user' | 'assistant'; text: string | null; assistantStatus?: 'draft' | 'complete' | 'superseded' | 'failed' | null; assistantVisible?: boolean }) {
@@ -296,4 +296,96 @@ test('reply stream persistence metadata agrees with migrated column names nullab
   const shape = Object.fromEntries(columns.rows.map(row => [row.column_name, { nullable: row.is_nullable === 'YES', default: row.column_default !== null }]));
   expect(Object.keys(tableMetadata.reply_streams).sort()).toEqual(Object.keys(shape).sort());
   for (const [column, definition] of Object.entries(tableMetadata.reply_streams)) expect(definition).toMatchObject(shape[column]!);
+});
+
+const searchPath = '/api/v1/conversations/current/messages/search';
+const searchHeaders = (member:{cookie:string;csrf:string}) => ({cookie:member.cookie,origin,'x-csrf-token':member.csrf});
+test('history search pages visible literal matches in the current conversation within a half-open local day',async()=>{
+  const a=await login('查询者'), b=await login('不同家庭');
+  const own = {householdId:a.household.id, conversationId:a.conversation.id};
+  const from='2026-12-19T16:00:00.000Z', until='2026-12-20T16:00:00.000Z';
+  const rows = [
+    {role:'user', text:'饭后 10%_ABC', at:'2026-12-19T15:59:59.999Z'},
+    {role:'user', text:'饭后 10%_ABC', at:from},
+    {role:'user', text:'饭后 100ABC', at:from},
+    {role:'assistant',text:'草稿 10%_ABC',assistantStatus:'draft',at:from},
+    {role:'assistant',text:'不可见 10%_ABC',assistantStatus:'superseded',at:from},
+    {role:'assistant',text:'完成 10%_abc',assistantStatus:'complete',at:'2026-12-20T15:59:59.999Z'},
+    {role:'user',text:'饭后 10%_ABC',at:until},
+  ] as const;
+  for(const [index,row] of rows.entries()){
+    const id = await insertMessage({...own,...row,sequence:index+1});
+    await context.query('UPDATE messages SET created_at=$1 WHERE id=$2',[row.at,id]);
+  }
+  await context.query('UPDATE conversations SET next_sequence=8 WHERE id=$1',[a.conversation.id]);
+  const member = await database.repositories.members.create(a.household.id, {displayName:'同一家人',preferredName:'家人',memberKind:'login_capable',role:'member',status:'active'});
+  const other = await database.repositories.conversations.create(a.household.id,{ownerMemberId:member.id});
+  const family = await createTestSession(database,a.household.id,member.id);
+  await insertMessage({...own,conversationId:other.id,sequence:1,role:'user',text:'其他人 10%_ABC'});
+  await context.query('UPDATE conversations SET next_sequence=2 WHERE id=$1',[other.id]);
+  const search = (payload:Record<string,unknown>, who:{cookie:string;csrf:string}=a) =>
+    a.app.inject({method:'POST',url:searchPath,headers:searchHeaders(who),payload});
+  const input={query:' 10%_AbC ',from,until,limit:1};
+  const first=await search(input);
+  expect(first.statusCode).toBe(200);
+  expect(first.json().data).toMatchObject({items:[{sequenceNo:'6'}],hasMore:true});
+  expect(first.headers['cache-control']).toContain('no-store');
+  const cursor=first.json().data.nextCursor as string;
+  expect((await search({...input,cursor})).json().data).toMatchObject({items:[{sequenceNo:'2'}],hasMore:false});
+  expect((await search(input)).json().data).toEqual(first.json().data);
+  const dates=await search({from,until});
+  expect(dates.json().data.items.map((m:{sequenceNo:string})=>m.sequenceNo)).toEqual(['6','3','2']);
+  const text=await search({query:'10%_ABC'});
+  expect(text.json().data.items.map((m:{sequenceNo:string})=>m.sequenceNo)).toEqual(['7','6','2','1']);
+  for (const who of [family,b]) {
+    expect((await search({...input,cursor},who)).statusCode).toBe(400);
+    expect((await search({query:'饭后'},who)).json().data.items).toEqual([]);
+  }
+  expect((await search({query:'其他人'})).json().data.items).toEqual([]);
+  await a.app.close(); await b.app.close();
+});
+
+test('history search requires a current session, CSRF and allowed origin and rejects malformed filters',async()=>{
+  const fixture=await login('会话验证');
+  const headers=searchHeaders(fixture);
+  const request={method:'POST',url:searchPath,headers,payload:{query:'虚构'}} as const;
+  expect((await fixture.app.inject({...request,headers:{}})).statusCode).toBe(401);
+  expect((await fixture.app.inject({...request,headers:{...headers,origin:'https://other.invalid'}})).statusCode).toBe(403);
+  expect((await fixture.app.inject({...request,headers:{...headers,'x-csrf-token':'wrong'}})).statusCode).toBe(403);
+  expect((await fixture.app.inject({...request,url:searchPath+'?query=x'})).statusCode).toBe(400);
+  for (const payload of [{}, {query:' '}, {query:'虚构',memberId:fixture.operator.id},
+    {from:'2026-12-21T00:00:00Z',until:'2026-12-20T00:00:00Z'}]) {
+    expect((await fixture.app.inject({...request,payload})).statusCode).toBe(400);
+  }
+  await context.query('UPDATE device_sessions SET revoked_at=now() WHERE id=$1',[fixture.sessionId]);
+  expect((await fixture.app.inject(request)).statusCode).toBe(401);
+  await fixture.app.close();
+});
+
+test('history search only matches displayed audio transcripts, not OCR, captions with hidden transcripts or other sessions',async()=>{
+  const a=await login('语音历史'), b=await login('不同家庭语音');
+  const add=async(fixture:typeof a,sequence:number,mediaType:string,derivative:string,text:string|null=null)=>{
+    const householdId=fixture.household.id;
+    const id=await insertMessage({householdId,conversationId:fixture.conversation.id,sequence,role:'user',text});
+    const attachmentId=newDatabaseId(),blobId=newDatabaseId();
+    await context.query(`INSERT INTO attachment_blobs(id,household_id,content_hash,byte_size,detected_media_type,storage_backend,storage_key,storage_status)
+      VALUES($1,$2,$3,1,$4,'local',$5,'available')`,[blobId,householdId,sequence.toString().padStart(64,'0'),mediaType,'history/'+blobId]);
+    await context.query(`INSERT INTO attachments(id,household_id,message_id,blob_id,uploaded_by_member_id,original_filename,upload_status)
+      VALUES($1,$2,$3,$4,$5,'fictional-file','uploaded')`,[attachmentId,householdId,id,blobId,fixture.operator.id]);
+    await context.query(`INSERT INTO attachment_derivatives(id,household_id,attachment_id,derivative_type,schema_version,text_content,status,processor_version,processing_version,fingerprint,part_no)
+      VALUES($1,$2,$3,$4,1,'虚构转写','completed','v1',1,$5,1)`,[newDatabaseId(),householdId,attachmentId,derivative,'f'.repeat(64)]);
+    await context.query('UPDATE conversations SET next_sequence=$1 WHERE id=$2',[sequence+1,fixture.conversation.id]);
+    return id;
+  };
+  const shown=await add(a,1,'audio/webm','transcription');
+  await add(a,2,'image/jpeg','ocr');
+  await add(a,3,'audio/webm','transcription','有原文');
+  await add(b,1,'audio/webm','transcription');
+  const search=await a.app.inject({method:'POST',url:searchPath,headers:searchHeaders(a),payload:{query:'虚构转写'}});
+  expect(search.statusCode).toBe(200);
+  expect(search.json().data).toMatchObject({items:[{id:shown,attachments:[{extractedText:'虚构转写'}]}],hasMore:false});
+  const outOfRange=await a.app.inject({method:'POST',url:searchPath,headers:searchHeaders(a),
+    payload:{query:'虚构转写',from:'2000-01-01T00:00:00Z',until:'2000-01-02T00:00:00Z'}});
+  expect(outOfRange.json().data.items).toEqual([]);
+  await a.app.close(); await b.app.close();
 });

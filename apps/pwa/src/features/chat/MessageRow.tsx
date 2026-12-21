@@ -8,7 +8,7 @@ import type { ChatMessage, PwaUiActions } from './types';
 
 const coverageNotice = '资料提示：部分历史资料未纳入本次分析，结论可能不完整；可缩小问题范围后再问。';
 
-const messageTime=(value:string|undefined):string|undefined=>{
+export const messageTime=(value:string|undefined):string|undefined=>{
  if(!value)return undefined;
  const date=new Date(value);if(!Number.isFinite(date.getTime()))return undefined;
  const parts=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date);

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Static } from '@sinclair/typebox';
 import { MessageViewSchema, SafeError, type SessionView, type UiPreferencesView } from '@home-health/contracts';
+import {PAGE_SIZE, mergeLatest, prependOlder, type HistoryAccess, type MessageWindow} from '../features/history/pages';
 import { Outbox } from './Outbox';
 import { ApiClient } from '../api/http-client';
 import { createScaleApi } from '../features/scale/api';
@@ -91,7 +92,11 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   const familyApi = useMemo(() => createFamilyApi(runtimeClient), [runtimeClient]);
   const [session, setSession] = useState<SessionView>();
   const [connection, setConnection] = useState<ConnectionState>(navigator.onLine ? 'online' : 'offline');
-  const [messages, setMessages] = useState<readonly ChatMessage[]>([]);
+  const [timeline,setTimeline] = useState<MessageWindow>({messages:[],cursor:undefined});
+  const messages=timeline.messages;
+  const setMessages=useCallback((update:(current:readonly ChatMessage[])=>readonly ChatMessage[])=>{
+    setTimeline(previous=>({...previous,messages:update(previous.messages)}));
+  },[]);
   const [processingFailures, setProcessingFailures] = useState<readonly AttachmentModel[]>([]);
   const [sessionInvalid, setSessionInvalid] = useState(false);
   const [actionError, setActionError] = useState<string>();
@@ -131,7 +136,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
     ttsKeys.current.clear();
     setSession(undefined);
     setSessionInvalid(invalid);
-    setMessages([]);
+    setTimeline({messages:[],cursor:undefined});
     setProcessingFailures([]);
     setMemoryEditor(undefined);
     setUiPreferences(defaultUiPreferences());
@@ -184,7 +189,7 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current;
     savedDuringLoad.current = [];
-    const [page, state, preferences] = await Promise.allSettled([runtimeClient.getMessages({ limit: 100 }), runtimeClient.getCurrentState(), runtimeClient.getUiPreferences()]);
+    const [page, state, preferences] = await Promise.allSettled([runtimeClient.getMessages({ limit: PAGE_SIZE }), runtimeClient.getCurrentState(), runtimeClient.getUiPreferences()]);
     if (generation !== loadGeneration.current) return false;
     if ([page, state, preferences].some(result => result.status === 'rejected'
         && result.reason instanceof SafeError && result.reason.code === 'AUTH_SESSION_INVALID')) {
@@ -217,10 +222,12 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
       // A GET started before the send may not contain an already acknowledged message.
       const incoming = [...history, ...savedDuringLoad.current.filter(saved => !history.some(item => item.id === saved.id))];
       outbox.reconcile(new Set(page.value.items.flatMap(message => message.attachments.map(file => file.id))));
-      setMessages(incoming.map(mapped => {
+      const refreshed = incoming.map(mapped => {
         const latest = mapped.confirmation ? confirmations.get(mapped.confirmation.id) : undefined;
         return latest && mapped.confirmation ? { ...mapped, confirmation: { ...mapped.confirmation, status: confirmationStatus(latest.status) } } : mapped;
-      }));
+      });
+      const cursor=page.value.hasMore ? page.value.nextCursor : undefined;
+      setTimeline(previous=>mergeLatest(previous,{messages:refreshed,cursor}));
     }
     // Snapshot attachments already belong to messages. Never put them in the composer.
     if(state.status==='fulfilled')setProcessingFailures(state.value.attachments
@@ -293,7 +300,31 @@ export function AppRuntime({ client }: { readonly client?: ApiClient }) {
   };
   const model: PwaUiModel = useMemo(() => ({ session: session ? { kind: 'active', memberName: session.memberName, connection } : sessionInvalid ? { kind: 'invalid' } : { kind: 'invite' }, messages:[...messages,...pending], attachments:draft, processingFailures, todos: [], uiPreferences, ...(assistantActivity?{assistantActivity}:{}), ...(memoryEditor?{memoryEditor}:{}), ...(actionError ? { actionError } : {}) }), [actionError, assistantActivity, draft, pending, processingFailures, connection, memoryEditor, messages, session, sessionInvalid, uiPreferences]);
   const generation = sessionGeneration.current;
-  return <App key={identityEpoch} model={model} scale={session ? {
+  const history:HistoryAccess = {
+    cursor:timeline.cursor,
+    async list(filter,cursor,signal) {
+      const options={limit:PAGE_SIZE,...(cursor ? {cursor} : {})};
+      try {
+        const abort=AbortSignal.any([signal,AbortSignal.timeout(15_000)]);
+        const page = filter.query || filter.from
+          ? await runtimeClient.searchMessages({...filter,...options},abort)
+          : await runtimeClient.getMessages(options,abort);
+        if(signal.aborted || generation!==sessionGeneration.current) throw new DOMException('Cancelled','AbortError');
+        return {messages:page.items.map(messageModel),cursor:page.hasMore ? page.nextCursor : undefined};
+      } catch(error) {
+        if (!signal.aborted && generation===sessionGeneration.current &&
+            error instanceof SafeError && error.code==='AUTH_SESSION_INVALID') clearSession(true);
+        throw error;
+      }
+    },
+    async older(cursor,signal) {
+      const page=await history.list({},cursor,signal);
+      if (generation!==sessionGeneration.current || signal.aborted) return;
+      const older={...page,messages:[...page.messages].reverse()};
+      setTimeline(current=>prependOlder(current,cursor,older));
+    },
+  };
+  return <App key={identityEpoch} model={model} history={session ? history : undefined} scale={session ? {
     api:scaleApi,
     onExpired:()=>{ if (generation===sessionGeneration.current) clearSession(true); },
   } : undefined} family={session?.features?.includes('family_admin') ? {

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { ConfirmationViewSchema, EventIdSchema, SseCursorHeadersSchema, SseQuerySchema, SseEnvelopeSchema, parseOrThrow } from '../src';
+import { MessageSearchRequestSchema, ConfirmationViewSchema, EventIdSchema, SseCursorHeadersSchema, SseQuerySchema, SseEnvelopeSchema, parseOrThrow } from '../src';
 const id = '00000000-0000-7000-8000-000000000001';
 
 test('zero is a snapshot cursor but never a business event id', () => {
@@ -26,5 +26,17 @@ test('confirmation views identify the candidate, subject and safe editable field
     const incomplete: Record<string, unknown> = { ...view };
     delete incomplete[key];
     expect(() => parseOrThrow(ConfirmationViewSchema, incomplete)).toThrow();
+  }
+});
+
+test('history search accepts a phrase or a pair of UTC instants and never accepts identity or empty filters', () => {
+  const from = '2026-12-19T16:00:00.000Z', until = '2026-12-20T16:00:00.000Z';
+  for (const input of [{query:'饭后'}, {from,until}, {from,until,query:'%_ABC',cursor:'opaque',limit:20}]) {
+    expect(parseOrThrow(MessageSearchRequestSchema,input)).toEqual(input);
+  }
+  for (const input of [{}, {cursor:'opaque'}, {query:'   '}, {query:''}, {query:'\u0000'}, {query:'多'.repeat(101)},
+    {query:'饭后',from}, {until}, {from:'2026-02-30T00:00:00Z',until}, {query:'饭后',memberId:id},
+    {query:'饭后',limit:101}, {query:'饭后',limit:'20'}, {query:'饭后',limit:0}]) {
+    expect(()=>parseOrThrow(MessageSearchRequestSchema,input)).toThrow();
   }
 });

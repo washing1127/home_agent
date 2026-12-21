@@ -5,15 +5,13 @@ import { ChatComposer } from './ChatComposer';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-test('orders the four icon buttons around the text input and preserves a draft when the sheet closes', () => {
+test('keeps direct camera, typing, live recording and send in the composer', () => {
   const { container } = render(<ChatComposer />);
   const controls = Array.from(container.querySelectorAll('[data-composer-control]'));
-  expect(controls.map(control => control.getAttribute('aria-label'))).toEqual(['添加附件', '拍照', '消息', '开始录音', '发送']);
+  expect(controls.map(control => control.getAttribute('aria-label'))).toEqual(['拍照', '消息', '开始录音', '发送']);
   expect(screen.getAllByRole('button').every(button => button.querySelector('svg[aria-hidden=true]'))).toBe(true);
-  fireEvent.change(screen.getByRole('textbox'), { target: { value: '保留这段草稿' } });
-  fireEvent.click(screen.getByRole('button', { name: '添加附件' }));
-  fireEvent.click(screen.getByRole('button', { name: '取消' }));
-  expect((screen.getByRole('textbox',{name:'消息'}) as HTMLTextAreaElement).value).toBe('保留这段草稿');
+  expect(screen.queryByRole('button', {name:'添加附件'})).toBeNull();
+  expect(container.querySelectorAll('input[type=file]')).toHaveLength(1);
 });
 
 test('opens rear-camera capture directly and forwards only selected photos without losing text', () => {

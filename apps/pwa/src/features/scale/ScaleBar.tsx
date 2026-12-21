@@ -49,7 +49,13 @@ function Waiting({session, deadline}: {session:ScaleSession; deadline:number}) {
   </>;
 }
 
-export function ScaleBar({api, onExpired, offline}: ScaleAccess & {offline:boolean}) {
+interface ScaleBarProps extends ScaleAccess {
+  offline: boolean;
+  mode?: 'entry' | 'panel' | 'hidden';
+  onOpen?: () => void;
+}
+
+export function ScaleBar({api, onExpired, offline, mode='panel', onOpen}: ScaleBarProps) {
   const [view,setView] = useState<ScaleSnapshot & {serverOffsetMs:number}>();
   const [deadline,setDeadline] = useState(0);
   const [verifyUntil,setVerifyUntil] = useState(0);
@@ -196,8 +202,16 @@ export function ScaleBar({api, onExpired, offline}: ScaleAccess & {offline:boole
     }
   }
 
+  // Keep the request, polling and deadline alive while the user returns to chat.
+  if (mode === 'hidden') return null;
   if (!view) return loadFailed && !offline ? <button type="button" className="scale-retry" onClick={()=>{void load();}}>称重暂不可用，点此重试</button> : null;
   const result = session && session.requestId!==dismissed && resultText(session,memberLabel(view,session.subjectId));
+  if (mode === 'entry') {
+    const note = active || busy || verifyUntil ? '进行中' : result ? '查看结果' : '';
+    return <button type="button" className="menu-item" aria-label="称重" onClick={onOpen}>
+      <ChatIcon name="scale"/>称重{note && <span className="menu-note">{note}</span>}
+    </button>;
+  }
   const missing = !view.members.some(m=>m.id===subjectId);
   return <section className="scale-bar" aria-label="家庭称重">
     <div className="scale-row">

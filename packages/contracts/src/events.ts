@@ -104,6 +104,21 @@ export const MessageHistoryQuerySchema = StrictObject({
   limit: Type.Optional(Type.String({ pattern: '^[1-9][0-9]{0,2}$', maxLength: 3 })),
   cursor: Type.Optional(Type.String({ minLength: 1, maxLength: 2_048 })),
 });
+export const MessageSearchRequestSchema = Type.Object({
+  query: Type.Optional(Type.String({ minLength: 1, maxLength: 100, pattern: '^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S' })),
+  from: Type.Optional(InstantSchema),
+  until: Type.Optional(InstantSchema),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+  cursor: MessageHistoryQuerySchema.properties.cursor,
+}, {
+  additionalProperties: false,
+  dependencies: { from: ['until'], until: ['from'] },
+  anyOf: [
+    { properties: { query: {} }, required: ['query'] },
+    { properties: { from: {} }, required: ['from'] },
+  ],
+});
+export type MessageSearchRequest = Static<typeof MessageSearchRequestSchema>;
 export const AgentRunParamsSchema = StrictObject({ runId: UUIDSchema });
 export const CurrentConversationViewSchema = StrictObject({ id: UUIDSchema, latestSequenceNo: Type.String({ pattern: '^(0|[1-9][0-9]*)$' }), processingVersion: EntityVersionSchema, eventWatermark: Type.String({ pattern: '^(0|[1-9][0-9]{0,18})$', maxLength: 19 }) });
 export const AgentRunViewSchema = StrictObject({

@@ -1,7 +1,7 @@
 import { summarizeExercise } from '../../../application/src/health-insights/exercise-summary';
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { Kysely, Transaction } from 'kysely';
-import { AgentRunViewSchema, CurrentConversationStateSchema, CurrentConversationViewSchema, MessagePageSchema, MessageViewSchema, QueryCursorPayloadSchema, SafeError, parseOrThrow } from '../../../contracts/src';
+import { sql, type Kysely, type Transaction } from 'kysely';
+import { AgentRunViewSchema, CurrentConversationStateSchema, CurrentConversationViewSchema, MessagePageSchema, type MessageSearchRequest, MessageViewSchema, QueryCursorPayloadSchema, SafeError, parseOrThrow } from '../../../contracts/src';
 import type { DatabaseSchema } from './schema';
 import { publicMemberEventWatermark } from './event-store';
 import { resolveMeasurementEditRule } from './measurement-edit-rules';
@@ -62,7 +62,38 @@ export function createQueryStore(db:Kysely<DatabaseSchema>,rootSecret:string,hoo
  const snapshot=<T>(work:(tx:Transaction<DatabaseSchema>,now:Date)=>Promise<T>)=>db.transaction().setIsolationLevel('repeatable read').setAccessMode('read only').execute(tx=>work(tx,new Date()));
  return{
   current:(identity:QueryIdentity)=>snapshot(async(tx,now)=>{const row=await conversation(tx,identity);return parseOrThrow(CurrentConversationViewSchema,{id:row.id,latestSequenceNo:(BigInt(row.next_sequence)-1n).toString(),processingVersion:row.processing_version,eventWatermark:await publicMemberEventWatermark(tx,identity,now)});}),
-  async messages(identity:QueryIdentity,options:{limit:number;cursor?:string}){if(!Number.isInteger(options.limit)||options.limit<1||options.limit>100)throw invalidCursor();const current=await conversation(db,identity),before=options.cursor?parseCursor(options.cursor,identity,current.id,key).beforeSequence:current.next_sequence,rows=await db.selectFrom('messages').selectAll().where('household_id','=',identity.householdId).where('conversation_id','=',current.id).where('sequence_no','<',before).where(eb=>eb.or([eb('role','!=','assistant'),eb('assistant_status','=','complete'),eb('assistant_visible','=',true)])).orderBy('sequence_no','desc').limit(options.limit+1).execute(),visible=rows.slice(0,options.limit),attachments=await attachmentViews(db,identity,current.id,{messageIds:visible.map(r=>r.id)}),refs=[...visible.map(r=>r.id),...visible.map(r=>r.reply_to_message_id).filter((id):id is string=>!!id)],runs=refs.length?await db.selectFrom('agent_runs').select(['id','trigger_message_id']).where('household_id','=',identity.householdId).where('conversation_id','=',current.id).where('trigger_message_id','in',[...new Set(refs)]).execute():[],cards=await interactionCards(db,identity,runs.map(run=>run.id)),items=visible.map(row=>{const run=runs.find(candidate=>candidate.trigger_message_id===row.id||candidate.trigger_message_id===row.reply_to_message_id);return parseOrThrow(MessageViewSchema,{id:row.id,sequenceNo:row.sequence_no,role:row.role,createdAt:row.created_at.toISOString(),content:row.role==='system_event'?{kind:'system_event',messageKey:row.assistant_status==='superseded'?'reply_superseded':'processing_failed'}:row.original_text?{kind:'text',text:row.original_text}:{kind:'attachments_only'},attachments:attachments.get(row.id)??[],deliveryState:'saved',...(row.role==='assistant'?{cards:run?cards.get(run.id)??[]:[]}: {}),...(row.role==='assistant'&&row.assistant_status?{assistantState:row.assistant_status==='draft'?'streaming':row.assistant_status}:{}),...(run?{runId:run.id}:{})});}),hasMore=rows.length>options.limit,last=visible.at(-1);return parseOrThrow(MessagePageSchema,{items,hasMore,...(hasMore&&last?{nextCursor:cursorFor({v:1,householdId:identity.householdId,memberId:identity.memberId,conversationId:current.id,beforeSequence:last.sequence_no},key)}:{})});},
+  async messages(identity: QueryIdentity, options: MessageSearchRequest & {limit: number}) {
+    if (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 100) throw invalidCursor();
+    const current = await conversation(db,identity);
+    const before = options.cursor ? parseCursor(options.cursor,identity,current.id,key).beforeSequence : current.next_sequence;
+    let messages = db.selectFrom('messages').selectAll()
+      .where('household_id','=',identity.householdId)
+      .where('conversation_id','=',current.id)
+      .where('sequence_no','<',before)
+      .where(eb=>eb.or([eb('role','!=','assistant'),eb('assistant_status','=','complete'),eb('assistant_visible','=',true)]));
+    if (options.from && options.until) {
+      messages = messages.where('created_at','>=',new Date(options.from)).where('created_at','<',new Date(options.until));
+    }
+    const term = options.query?.trim();
+    if (term) {
+      // Match literal text (including % and _). Only audio-only messages display a transcript.
+      messages = messages.where('role','!=','system_event').where(eb => eb.or([
+        sql<boolean>`strpos(lower(messages.original_text), lower(${term})) > 0`,
+        sql<boolean>`coalesce(messages.original_text, '') = '' and exists (
+          select 1 from attachments a
+            join attachment_blobs b on b.household_id = a.household_id and b.id = a.blob_id
+            join attachment_derivatives d on d.household_id = a.household_id and d.attachment_id = a.id
+          where a.household_id = messages.household_id and a.message_id = messages.id
+            and b.detected_media_type like 'audio/%'
+            and d.derivative_type = 'transcription' and d.status = 'completed' and d.text_content <> ''
+          group by a.id
+          having strpos(lower(left(string_agg(d.text_content, ' ' order by d.part_no nulls first), 16000)), lower(${term})) > 0
+        )`,
+      ]));
+    }
+    const rows = await messages.orderBy('sequence_no','desc').limit(options.limit+1).execute();
+    const visible = rows.slice(0,options.limit);
+    const attachments=await attachmentViews(db,identity,current.id,{messageIds:visible.map(r=>r.id)}),refs=[...visible.map(r=>r.id),...visible.map(r=>r.reply_to_message_id).filter((id):id is string=>!!id)],runs=refs.length?await db.selectFrom('agent_runs').select(['id','trigger_message_id']).where('household_id','=',identity.householdId).where('conversation_id','=',current.id).where('trigger_message_id','in',[...new Set(refs)]).execute():[],cards=await interactionCards(db,identity,runs.map(run=>run.id)),items=visible.map(row=>{const run=runs.find(candidate=>candidate.trigger_message_id===row.id||candidate.trigger_message_id===row.reply_to_message_id);return parseOrThrow(MessageViewSchema,{id:row.id,sequenceNo:row.sequence_no,role:row.role,createdAt:row.created_at.toISOString(),content:row.role==='system_event'?{kind:'system_event',messageKey:row.assistant_status==='superseded'?'reply_superseded':'processing_failed'}:row.original_text?{kind:'text',text:row.original_text}:{kind:'attachments_only'},attachments:attachments.get(row.id)??[],deliveryState:'saved',...(row.role==='assistant'?{cards:run?cards.get(run.id)??[]:[]}: {}),...(row.role==='assistant'&&row.assistant_status?{assistantState:row.assistant_status==='draft'?'streaming':row.assistant_status}:{}),...(run?{runId:run.id}:{})});}),hasMore=rows.length>options.limit,last=visible.at(-1);return parseOrThrow(MessagePageSchema,{items,hasMore,...(hasMore&&last?{nextCursor:cursorFor({v:1,householdId:identity.householdId,memberId:identity.memberId,conversationId:current.id,beforeSequence:last.sequence_no},key)}:{})});},
   state:(identity:QueryIdentity)=>snapshot(async(tx,now)=>{const current=await conversation(tx,identity),runRows=await tx.selectFrom('agent_runs').select(['id','trigger_message_id','status','processing_version','public_version']).where('household_id','=',identity.householdId).where('conversation_id','=',current.id).where('status','in',[...active]).orderBy('created_at','desc').orderBy('id','desc').limit(32).execute(),attachmentMap=await attachmentViews(tx,identity,current.id,{currentState:true}),rows=await tx.selectFrom('confirmation_requests').select(['id','status','display_snapshot_json','public_version']).where('household_id','=',identity.householdId).where('conversation_id','=',current.id).where('operator_member_id','=',identity.memberId).where('status','=','pending').orderBy('created_at','desc').orderBy('id','desc').limit(128).execute(),confirmations=await Promise.all(rows.map(row=>confirmationView(tx,identity,row)));return parseOrThrow(CurrentConversationStateSchema,{conversation:{id:current.id,latestSequenceNo:(BigInt(current.next_sequence)-1n).toString(),processingVersion:current.processing_version,eventWatermark:await publicMemberEventWatermark(tx,identity,now)},activeRuns:runRows.map(runView),attachments:[...attachmentMap.values()].flat(),confirmations});}),
   async run(identity:QueryIdentity,runId:string){const current=await conversation(db,identity),row=await db.selectFrom('agent_runs').select(['id','trigger_message_id','status','processing_version','public_version']).where('household_id','=',identity.householdId).where('conversation_id','=',current.id).where('id','=',runId).executeTakeFirst();if(!row)throw notFound();return runView(row);}
  };}

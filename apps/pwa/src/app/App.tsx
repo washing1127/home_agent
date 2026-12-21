@@ -1,9 +1,11 @@
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { ScaleBar, type ScaleAccess } from '../features/scale/ScaleBar';
+import type { ScaleAccess } from '../features/scale/ScaleBar';
 import { FamilyPage, type FamilyAccess } from '../features/family/FamilyPage';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { UiPreferencesView } from '@home-health/contracts';
 import { ChatComposer } from '../features/chat/ChatComposer';
+import {HistoryPage} from '../features/history/HistoryPage';
+import type {HistoryAccess} from '../features/history/pages';
 import { ChatScreen } from '../features/chat/ChatScreen';
 import type { AssistantActivity, AttachmentModel, ChatMessage, ConnectionState, PwaUiActions, TodoModel } from '../features/chat/types';
 import './app.css';
@@ -25,6 +27,7 @@ export interface PwaUiModel {
 }
 
 export interface AppProps {
+  readonly history?: HistoryAccess | undefined;
   readonly scale?: ScaleAccess | undefined;
   readonly family?: FamilyAccess | undefined;
   readonly model?: PwaUiModel | undefined;
@@ -47,10 +50,21 @@ function LoginView({ onLogin, error }: { readonly onLogin?: PwaUiActions['onLogi
   </main>;
 }
 
-function ChatHome({ model, actions, family, scale }: AppProps & { readonly model: PwaUiModel }) {
+function ChatHome({ model, actions, family, scale, history }: AppProps & { readonly model: PwaUiModel }) {
   const location = useLocation();
   const navigate = useNavigate();
   const managing = !!family && location.hash === '#family';
+  const searching = !!history && location.hash === '#history';
+  useEffect(()=>{
+    if(model.session.kind==='invalid' && location.hash==='#history') void navigate('/',{replace:true});
+  },[model.session.kind,location.hash,navigate]);
+  const scrollBeforeHistory = useRef<number|null>(null);
+  useLayoutEffect(()=>{
+    if(!searching && scrollBeforeHistory.current!==null) {
+      window.scrollTo(0,scrollBeforeHistory.current);
+      scrollBeforeHistory.current=null;
+    }
+  },[searching]);
   const scrollBeforeFamily = useRef(0);
   useEffect(()=>{
     if (!managing && scrollBeforeFamily.current) {
@@ -88,7 +102,7 @@ function ChatHome({ model, actions, family, scale }: AppProps & { readonly model
   };
   const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const statusLabel=offline?'离线':member.connection==='reconnecting'?'正在重连':member.connection==='session_invalid'?'登录已失效':'在线';
-  return <><main className="pwa-shell" hidden={managing} data-reduced-motion={reducedMotion ? 'true' : 'false'} data-font-scale={fontScale}>
+  return <><main className="pwa-shell" hidden={managing || searching} data-reduced-motion={reducedMotion ? 'true' : 'false'} data-font-scale={fontScale}>
     <header className="app-header">
       <div className="header-title"><div><h1>家庭助手</h1><span className={`connection-dot connection-dot--${member.connection}`} role="status" aria-label={statusLabel} /></div></div>
       <div className="header-actions">
@@ -96,6 +110,12 @@ function ChatHome({ model, actions, family, scale }: AppProps & { readonly model
           assistantAvatarUrl={model.uiPreferences?.assistantAvatar?.contentUrl} fontScale={fontScale}
           onFontScaleChange={value=>actions?.onFontScaleChange?.(value)}
           onAvatarChange={(target,file)=>actions?.onAvatarChange?.(target,file)}
+          scale={scale} offline={offline}
+          onAddAttachment={actions?.onAddAttachment} attachmentsDisabled={member.connection === 'session_invalid'}
+          onHistory={() => {
+            scrollBeforeHistory.current=window.scrollY;
+            void navigate('#history',{state:{fromChat:true}});
+          }}
           onMemoryManage={()=>setRequestedDraft('请帮我查看和管理我的记忆')}
           {...(family ? {onFamilyManage:()=>{
             scrollBeforeFamily.current=window.scrollY;
@@ -103,21 +123,21 @@ function ChatHome({ model, actions, family, scale }: AppProps & { readonly model
           }} : {})}
           onLogout={()=>{void actions?.onLogout?.();}} />
       </div>
-      {scale && !managing && <ScaleBar {...scale} offline={offline}/>}
     </header>
     <PrimaryStatus input={{connection:member.connection,hasUnsentMessage:offline && offlineDraft,hasSavedAgentFailure:messages.some(message=>message.delivery==='saved'&&message.assistantState==='failed'),hasSavedAttachmentFailure:Boolean(model.processingFailures?.length),hasUnsavedAttachmentFailure:Boolean(model.attachments?.some(item=>item.state==='failed'&&!item.serverId)),...(model.actionError?{actionError:model.actionError}:{})}}/>
-    <ChatScreen messages={messages} attachments={model.attachments} processingFailures={model.processingFailures} actions={actions} activity={member.connection==='online'?model.assistantActivity:member.connection==='reconnecting'&&model.assistantActivity?'reconnecting':undefined} />
+    <ChatScreen history={history} visible={!managing && !searching} offline={offline} messages={messages} attachments={model.attachments} processingFailures={model.processingFailures} actions={actions} activity={member.connection==='online'?model.assistantActivity:member.connection==='reconnecting'&&model.assistantActivity?'reconnecting':undefined} />
     {model.memoryEditor?<dialog open aria-label="修改记忆" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();actions?.onCloseMemoryEditor?.();}}}><div className="menu-heading"><strong>修改记忆</strong><button ref={memoryEditorClose} type="button" className="icon-button" aria-label="关闭记忆编辑" onClick={actions?.onCloseMemoryEditor}>×</button></div><MemoryEditor memoryId={model.memoryEditor.id} version={model.memoryEditor.version} editMode={model.memoryEditor.editMode} summary={model.memoryEditor.summary} fields={model.memoryEditor.fields} onSave={input=>actions?.onSaveMemory?.(input)} onConversation={draft=>{setRequestedDraft(draft);actions?.onCloseMemoryEditor?.();}}/></dialog>:null}
     <ChatComposer disabled={member.connection === 'session_invalid'} requestedDraft={requestedDraft} hasFailedAttachment={model.attachments?.some(file=>file.state==="failed")} hasReadyAttachment={Boolean(model.attachments?.length)} onSend={submit} onAddAttachment={actions?.onAddAttachment} />
   </main>
+    {searching && <HistoryPage history={history} offline={offline}/>}
     {managing && family && <FamilyPage {...family} offline={offline}/>}
   </>;
 }
 
-export function App({ model = defaultModel, actions, family, scale }: AppProps) {
+export function App({ model = defaultModel, actions, family, scale, history }: AppProps) {
   return (
     <Routes>
-      <Route path="/" element={<ChatHome model={model} actions={actions} family={family} scale={scale} />} />
+      <Route path="/" element={<ChatHome history={history} model={model} actions={actions} family={family} scale={scale} />} />
       <Route path="*" element={<main><h1>页面不存在</h1></main>} />
     </Routes>
   );

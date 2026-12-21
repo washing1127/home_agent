@@ -78,8 +78,8 @@ test('a failed attachment upload stays visible with a retryable error', async ({
   await page.route('**/api/v1/attachments', route => { attempts += 1; return route.fulfill({ status: 413, json: { ok: false, error: { code: 'ATTACHMENT_TOO_LARGE', message: '文件太大', retryable: false }, requestId: 'request-1', serverTime: '2026-09-20T00:00:00.000Z' } }); });
   await page.goto('/');
 
-  await page.getByRole('button',{name:'添加附件'}).click();
-  await page.getByRole('dialog',{name:'添加附件'}).locator('input[accept="application/pdf"]').setInputFiles({ name: 'fictional-report.pdf', mimeType: 'application/pdf', buffer: Buffer.from('fictional') });
+  await page.getByRole('button',{name:'打开菜单'}).click();
+  await page.getByRole('dialog',{name:'家庭助手菜单'}).locator('input[accept="application/pdf"]').setInputFiles({ name: 'fictional-report.pdf', mimeType: 'application/pdf', buffer: Buffer.from('fictional') });
   await expect(page.getByText('fictional-report.pdf', { exact: true })).toBeVisible();
   await expect(page.getByRole('alert')).toContainText('文件太大');
   await expect(page.getByRole('button', { name: '重试fictional-report.pdf' })).toBeVisible();
@@ -143,8 +143,8 @@ test('uploaded attachment id is included when the message is submitted', async (
     await route.fulfill({ status: 202, json: api({ message: { id: '018f0f65-5c14-7d0e-8000-000000000011', originalText: null, attachmentIds: [attachmentId] }, run: { id: '018f0f65-5c14-7d0e-8000-000000000012', status: 'queued', processingVersion: '2' }, supersededRunIds: [] }) });
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'添加附件'}).click();
-  await page.getByRole('dialog',{name:'添加附件'}).locator('input[accept="application/pdf"]').setInputFiles({ name: 'fictional-report.pdf', mimeType: 'application/pdf', buffer: Buffer.from('fictional') });
+  await page.getByRole('button',{name:'打开菜单'}).click();
+  await page.getByRole('dialog',{name:'家庭助手菜单'}).locator('input[accept="application/pdf"]').setInputFiles({ name: 'fictional-report.pdf', mimeType: 'application/pdf', buffer: Buffer.from('fictional') });
   await expect(page.getByText('已准备好')).toBeVisible();
   await page.getByRole('button', { name: '发送' }).click();
   await expect.poll(() => submitted).toMatchObject({ attachmentIds: [attachmentId] });
@@ -193,7 +193,12 @@ test('menu restores focus, broken avatars fall back, and attachment and micropho
   await page.getByRole('button',{name:'修改头像'}).click();
   await expect(page.locator('.avatar').first().locator('span')).toHaveText('小');
   await page.keyboard.press('Escape');
-  await page.getByRole('button',{name:'添加附件'}).click();await expect(page.getByRole('dialog',{name:'添加附件'})).toBeVisible();for(const label of ['拍照','从相册选择','选择 PDF','选择音频'])await expect(page.getByRole('dialog',{name:'添加附件'}).getByRole('button',{name:label})).toBeVisible();await page.getByRole('button',{name:'取消'}).click();
+  await expect(page.getByRole('button',{name:'添加附件'})).toHaveCount(0);
+  await menu.click();
+  const dialog=page.getByRole('dialog',{name:'家庭助手菜单'});
+  for (const label of ['相册','文件','录音','历史对话']) await expect(dialog.getByRole('button',{name:label,exact:true})).toBeVisible();
+  await expect(dialog.getByRole('button',{name:'拍照'})).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'开始录音'}).click();await expect(page.getByRole('alert')).toContainText(/麦克风|录音/);
 });
 
@@ -322,6 +327,16 @@ test('Android jade theme works with the PWA security policy, login, chat and lar
   expect(await page.evaluate(()=>document.adoptedStyleSheets.length)).toBe(1);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(320);
   await page.screenshot({path:testInfo.outputPath('jade-chat.png')});
+  await page.getByRole('button',{name:'打开菜单'}).click();
+  for (const name of ['相册','文件','录音']) {
+    await expect(page.getByRole('button',{name,exact:true})).toBeVisible();
+  }
+  await page.getByRole('button',{name:'历史对话'}).click();
+  await page.locator('.history-item summary').first().click();
+  await expect(page.locator('.history-body strong')).toHaveText('鸡蛋');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(320);
+  await page.goBack();
+  await expect(page.getByLabel('消息',{exact:true})).toBeVisible();
   const original = page.getByRole('link',{name:'查看原图：meal.png'});
   await original.evaluate(link=>link.addEventListener('click',e=>e.preventDefault(),{once:true}));
   await original.click();

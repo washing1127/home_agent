@@ -52,8 +52,20 @@ for (const width of [320,390]) test(`${width}px 普通成员可直接称重、�
   const who=page.getByRole('combobox',{name:'测量人'});
   const start=page.getByRole('button',{name:'开始称重'});
   const cancel=page.getByRole('button',{name:'取消称重'});
-  await expect(who).toHaveValue(operatorId);
+  const menu = page.getByRole('button',{name:'打开菜单'});
+  const entry = page.getByRole('button',{name:'称重',exact:true});
+  const openScale = async()=>{
+    await menu.click();
+    await expect(entry.locator('svg')).toBeVisible();
+    await entry.click();
+  };
+  await expect(who).toHaveCount(0);
   await page.getByLabel('消息').fill('虚构聊天草稿');
+  await menu.click();
+  await capture('menu');
+  await entry.click();
+  await expect(who).toHaveValue(operatorId);
+  expect(starts).toHaveLength(0);
   await capture('ready');
   await start.click();
   await expect(cancel).toBeVisible();
@@ -67,8 +79,14 @@ for (const width of [320,390]) test(`${width}px 普通成员可直接称重、�
   expect(starts[1]?.subjectId).toBe(child);
   expect(starts[1]?.requestId).not.toEqual(starts[0]?.requestId);
   await capture('waiting');
+  await page.getByRole('button',{name:'关闭菜单'}).click();
+  await expect(who).toHaveCount(0);
+  await openScale();
+  await expect(cancel).toBeVisible();
+  expect(starts).toHaveLength(2);
   session={...starts[1]!,status:'connected',remainingMs:42_000,grams:null};
   await page.reload();
+  await openScale();
   await expect(page.getByText(/秤已连接/)).toBeVisible();
   await expect(who).toHaveValue(child);
   session={...session,status:'completed',grams:27_150,remainingMs:0};
@@ -77,6 +95,7 @@ for (const width of [320,390]) test(`${width}px 普通成员可直接称重、�
   await expect(who).toHaveValue(operatorId);
   await page.getByRole('button',{name:'关闭称重结果'}).click();
   await page.reload();
+  await openScale();
   await expect(start).toBeVisible();
   await expect(page.getByText(/27.15 公斤/)).toHaveCount(0);
   expect(starts).toHaveLength(2);
@@ -90,5 +109,6 @@ test('未启用称重时不显示入口，聊天仍可使用',async({page})=>{
   await unavailable;
   await page.getByLabel('消息').fill('虚构聊天草稿');
   await expect(page.getByRole('button',{name:'发送'})).toBeEnabled();
+  await page.getByRole('button',{name:'打开菜单'}).click();
   await expect(page.getByText(/称重/)).toHaveCount(0);
 });

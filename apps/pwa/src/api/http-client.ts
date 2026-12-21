@@ -5,6 +5,7 @@ import {
   CurrentConversationStateSchema,
   CurrentConversationViewSchema,
   MessagePageSchema,
+  MessageSearchRequestSchema,
   SafeError,
   SessionViewSchema,
   SubmitMessageRequestSchema,
@@ -110,6 +111,10 @@ export class ApiClient {
     if (query.limit !== undefined) params.set('limit', String(query.limit));
     if (query.cursor !== undefined) params.set('cursor', query.cursor);
     return this.get(`/api/v1/conversations/current/messages${params.size ? `?${params.toString()}` : ''}`, MessagePageSchema, signal);
+  }
+  searchMessages(body: Static<typeof MessageSearchRequestSchema>, signal?: AbortSignal) {
+    return this.post('/api/v1/conversations/current/messages/search',
+      parseClientValue(MessageSearchRequestSchema,body),MessagePageSchema,signal);
   }
   submitMessage(body: Static<typeof SubmitMessageRequestSchema>, signal?: AbortSignal) { return this.post('/api/v1/conversations/current/messages', parseClientValue(SubmitMessageRequestSchema, body), SubmitMessageResultSchema, signal); }
   requestTts(messageId: string, clientActionKey: string, signal?: AbortSignal) { return this.post(`/api/v1/messages/${encodeURIComponent(messageId)}/tts`, { clientActionKey }, TtsRequestResultSchema, signal); }

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { SafeError } from '@home-health/contracts';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ScaleBar } from './ScaleBar';
+import { AppMenu } from '../settings/AppMenu';
 import type { ScaleApi, ScaleSession } from './api';
 
 const operatorId='018f0f65-5c14-7d0e-8000-000000000010';
@@ -168,4 +169,33 @@ test('开始请求超时后持续核对，迟到的结果自动恢复，不重�
   await flush(60_000);
   expect(api.load).toHaveBeenCalledTimes(4);
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('菜单收起时继续核对正在进行的称重，再次进入可看结果且不会重复开始',async()=>{
+  const api=mockApi();
+  render(<AppMenu fontScale="system" onFontScaleChange={vi.fn()} onAvatarChange={vi.fn()}
+    onMemoryManage={vi.fn()} onLogout={vi.fn()} scale={{api, onExpired:vi.fn()}}/>);
+  await flush();
+  expect(screen.queryByRole('combobox')).toBeNull();
+  fireEvent.click(button('打开菜单'));
+  const entry=button('称重');
+  expect(entry.querySelector('svg')).toBeTruthy();
+  fireEvent.click(entry);
+  expect(api.start).not.toHaveBeenCalled();
+  fireEvent.click(button('开始称重'));
+  await flush();
+  const started=api.start.mock.calls[0]![0];
+  api.load.mockResolvedValueOnce({...view,session:{...waiting,...started,status:'completed',grams:60_150,remainingMs:0}});
+  fireEvent.click(button('返回菜单'));
+  expect(button('称重').textContent).toContain('进行中');
+  fireEvent.click(button('关闭菜单'));
+  await flush(1500);
+  expect(screen.queryByText(/公斤/)).toBeNull();
+  fireEvent.click(button('打开菜单'));
+  expect(button('称重').textContent).toContain('查看结果');
+  fireEvent.click(button('称重'));
+  expect(screen.getByText('张三 · 60.15 公斤，已记录')).toBeTruthy();
+  expect(api.load).toHaveBeenCalledTimes(2);
+  expect(api.start).toHaveBeenCalledOnce();
+  expect(api.cancel).not.toHaveBeenCalled();
 });

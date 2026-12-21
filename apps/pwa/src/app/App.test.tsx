@@ -164,3 +164,32 @@ test('keeps the same activity row while transport reconnects, then removes it at
  rerender(<MemoryRouter><App model={chatModel}/></MemoryRouter>);
  expect(document.querySelector('.typing-row')).toBeNull();
 });
+
+test.each([
+  ['相册','image/jpeg,image/png,image/webp','sample.jpg','image/jpeg'],
+  ['文件','application/pdf','report.pdf','application/pdf'],
+  ['录音','audio/*','sample.webm','audio/webm'],
+])('菜单中的%s只选择现有附件，不发送、不丢草稿', (label, accept, name, type) => {
+  const onSend=vi.fn(),onAddAttachment=vi.fn();
+  render(<MemoryRouter><App model={chatModel} actions={{onSend,onAddAttachment}}/></MemoryRouter>);
+  const draft=screen.getByRole<HTMLTextAreaElement>('textbox',{name:'消息'});
+  fireEvent.change(draft,{target:{value:'早餐'}});
+  const open=screen.getByRole('button',{name:'打开菜单'});
+  fireEvent.click(open);
+  const dialog=screen.getByRole('dialog',{name:'家庭助手菜单'});
+  expect(dialog.querySelectorAll('input[type=file]')).toHaveLength(3);
+  expect(dialog.querySelector('[capture]')).toBeNull();
+  const input=dialog.querySelector<HTMLInputElement>('input[accept="'+accept+'"]')!;
+  const pick=vi.spyOn(input,'click');
+  fireEvent.click(screen.getByRole('button',{name:label}));
+  expect(pick).toHaveBeenCalledOnce();
+  fireEvent.change(input,{target:{files:[]}});
+  expect(onAddAttachment).not.toHaveBeenCalled();
+  const file=new File(['sample'],name,{type});
+  fireEvent.change(input,{target:{files:[file]}});
+  expect(onAddAttachment).toHaveBeenCalledExactlyOnceWith(file);
+  expect(onSend).not.toHaveBeenCalled();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(open);
+  expect(draft.value).toBe('早餐');
+});

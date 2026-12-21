@@ -24,3 +24,17 @@ test('shows only approved settings, closes with Escape and returns focus to its 
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(document.activeElement).toBe(trigger);
 });
+
+test('history opens from the menu and dismisses it, outside click closes without triggering history',()=>{
+  const onHistory=vi.fn();
+  render(<AppMenu fontScale="system" onHistory={onHistory} onFontScaleChange={vi.fn()} onAvatarChange={vi.fn()} onMemoryManage={vi.fn()} onLogout={vi.fn()}/>);
+  const trigger=screen.getByRole('button',{name:'打开菜单'});
+  fireEvent.click(trigger);
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(onHistory).not.toHaveBeenCalled();
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('button',{name:'历史对话'}));
+  expect(onHistory).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('dialog')).toBeNull();
+});

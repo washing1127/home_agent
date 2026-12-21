@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { AttachmentSheet } from '../attachments/AttachmentSheet';
 import { VoiceRecorder } from '../audio/VoiceRecorder';
 import { ChatIcon } from './ChatIcon';
 
@@ -14,7 +13,6 @@ export interface ChatComposerProps {
 
 export function ChatComposer({ disabled = false, onSend, onAddAttachment, hasFailedAttachment = false, hasReadyAttachment = false, requestedDraft }: ChatComposerProps) {
   const [text, setText] = useState('');
-  const [sheetOpen, setSheetOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordingReady, setRecordingReady] = useState(false);
   const camera = useRef<HTMLInputElement>(null);
@@ -35,9 +33,7 @@ export function ChatComposer({ disabled = false, onSend, onAddAttachment, hasFai
   };
 
   return <form className="chat-composer" onSubmit={(event) => { event.preventDefault(); submit(); }}>
-    <div className="composer-actions" inert={sheetOpen}>
-      <button type="button" data-composer-control="attachment" aria-label="添加附件" disabled={disabled}
-        onClick={() => setSheetOpen(true)}><ChatIcon name="add" /></button>
+    <div className="composer-actions">
       <button type="button" data-composer-control="camera" aria-label="拍照" disabled={disabled}
         onClick={() => camera.current?.click()}><ChatIcon name="camera" /></button>
       <input hidden ref={camera} type="file" accept="image/*" capture="environment" disabled={disabled}
@@ -62,7 +58,6 @@ export function ChatComposer({ disabled = false, onSend, onAddAttachment, hasFai
         <ChatIcon name="send" />
       </button>
     </div>
-    <AttachmentSheet open={sheetOpen} onClose={() => setSheetOpen(false)} onSelect={file => onAddAttachment?.(file)} />
     {recording && <VoiceRecorder maxDurationSeconds={300} onCancel={() => setRecording(false)}
       onComplete={file => {
         onAddAttachment?.(file);
