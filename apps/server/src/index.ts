@@ -37,7 +37,20 @@ export function buildServer(options?: ServerAuthOptions,runtime:ServerRuntimeOpt
   const trustedProxies=new Set(runtime.trustedProxyAddresses??[]);
   const app = Fastify({ logger: false,trustProxy:(address)=>trustedProxies.has(address), ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
   installHttpSecurity(app);
-  if(runtime.publicRoot)void app.register(fastifyStatic,{root:runtime.publicRoot,index:'index.html'});
+  if(runtime.publicRoot) {
+    app.addHook('onSend',async(request,reply,payload)=>{
+      const path=request.url.split('?')[0];
+      if (path==='/downloads/android.json' || path==='/downloads/family-assistant.apk') {
+        reply.header('cache-control','no-store');
+        if (path.endsWith('.apk') && (reply.statusCode===200 || reply.statusCode===206)) {
+          reply.type('application/vnd.android.package-archive')
+            .header('content-disposition','attachment; filename="family-assistant.apk"');
+        }
+      }
+      return payload;
+    });
+    void app.register(fastifyStatic,{root:runtime.publicRoot,index:'index.html'});
+  }
   app.get('/health', {
     schema: {
       response: {

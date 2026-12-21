@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FontScale } from '@home-health/contracts';
+import {VersionInfo} from './VersionInfo';
 import { FontScalePicker } from './FontScalePicker';
 import { Avatar } from '../chat/Avatar';
 import { ChatIcon } from '../chat/ChatIcon';
@@ -24,7 +25,7 @@ export interface AppMenuProps {
   readonly onLogout: () => void;
 }
 
-const titles = {main:'设置', font:'调整字体大小', avatar:'修改头像', scale:'称重'};
+const titles = {main:'设置', font:'调整字体大小', avatar:'修改头像', scale:'称重',version:'版本信息'};
 
 export function AppMenu(props: AppMenuProps) {
   const [panel, setPanel] = useState<keyof typeof titles | null>(null);
@@ -82,8 +83,10 @@ export function AppMenu(props: AppMenuProps) {
         <button type="button" onClick={() => setPanel('font')}>调整字体大小</button>
         <button type="button" onClick={()=>{ props.onMemoryManage(); close(); }}>记忆管理</button>
         {props.onFamilyManage && <button type="button" onClick={()=>{ close(); props.onFamilyManage?.(); }}>家庭管理</button>}
+        <button type="button" onClick={()=>setPanel('version')}>版本信息</button>
         <button type="button" onClick={props.onLogout}>退出登录</button>
       </nav>}
+      {panel === 'version' && <VersionInfo offline={!!props.offline}/>}
       {panel === 'font' && <FontScalePicker value={props.fontScale} onChange={props.onFontScaleChange} />}
       {panel === 'avatar' && <>
         <div className="inline-actions">

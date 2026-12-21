@@ -59,7 +59,8 @@ worker.addEventListener('activate', event => {
 worker.addEventListener('fetch', event => {
   const { request } = event;
   const url = new URL(request.url);
-  if (url.origin !== worker.location.origin) return;
+  // A direct APK navigation must never replace the cached chat shell.
+  if (url.origin !== worker.location.origin || url.pathname.startsWith('/downloads/')) return;
   if (url.pathname.startsWith(apiPrefix)) {
     event.respondWith(fetch(request, { cache: 'no-store' }));
     return;
