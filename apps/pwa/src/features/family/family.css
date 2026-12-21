@@ -1,8 +1,6 @@
 .pwa-shell[hidden] { display: none; }
 .pwa-shell.family-page {
-  --accent: #b63b0d;
-  --peach: #ffe3d4;
-  --separator: #f5e4db;
+  --separator: var(--color-composer);
   width: min(100%, 620px);
   gap: 0.65rem;
   padding-bottom: calc(1rem + var(--safe-area-bottom));
@@ -12,7 +10,7 @@
 }
 .family-page > *, .family-form > *, .family-row > * { min-width: 0; }
 .family-page p { margin: 0; }
-.family-page :is(button,input,select,summary):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.family-page :is(button,input,select,summary):focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
 .family-page button { touch-action: manipulation; }
 .family-page button:disabled { opacity: 0.55; }
 .family-header {
@@ -27,12 +25,12 @@
 }
 .family-header h1 { margin:0; font-size:1.08rem; outline:none; }
 .family-header .family-link { display:flex; gap:0.5rem; align-items:center; padding-left:2px; justify-self:start; font-weight:500; }
-.family-page .family-link { color:var(--accent); padding:0.25rem; background:transparent; font-size:0.85rem; font-weight:600; }
-.family-chev { flex:none; width:0.45rem; height:0.45rem; border:solid #a99287; border-width:1.5px 1.5px 0 0; transform:rotate(45deg); margin-right:0.2rem; }
+.family-page .family-link { color:var(--color-accent); padding:0.25rem; background:transparent; font-size:0.85rem; font-weight:600; }
+.family-chev { flex:none; width:0.45rem; height:0.45rem; border:solid #76928b; border-width:1.5px 1.5px 0 0; transform:rotate(45deg); margin-right:0.2rem; }
 .family-header .family-chev { transform:rotate(-135deg); border-color:currentColor; margin:0; }
-.family-tabs, .family-choices { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:4px; padding:4px; border-radius:17px; background:#f7e6de; }
+.family-tabs, .family-choices { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:4px; padding:4px; border-radius:17px; background:var(--color-composer); }
 .family-tabs button, .family-choices button { padding:0.32rem 0.1rem; font-size:0.89rem; background:transparent; color:var(--color-text); border-radius:13px; font-weight:600; }
-.family-page button[aria-pressed="true"] { color:var(--accent); background:white; box-shadow:0 2px 5px #7e351412; }
+.family-page button[aria-pressed="true"] { color:var(--color-accent); background:white; box-shadow:0 2px 5px #18463712; }
 .family-toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; min-height:1.8rem; color:var(--color-text-muted); padding:0 0.22rem; font-size:0.85rem; }
 .family-toolbar + .family-group, .family-toolbar + .family-muted { margin-top:-0.45rem; }
 .family-toolbar .family-link { font-size:inherit; }
@@ -47,8 +45,8 @@
 .family-page .family-muted { display:block; color:var(--color-text-muted); font-size:0.8rem; }
 .family-page > p.family-muted { padding:0 0.3rem; }
 .family-row > .family-muted, .family-row > .family-link { flex:none; }
-.family-chip { display:inline-block; vertical-align:middle; font-size:0.68rem; font-weight:600; margin-left:0.4rem; padding:0.1rem 0.38rem; color:var(--accent); border-radius:8px; background:var(--peach); }
-.family-page .avatar { width:var(--avatar-size); height:var(--avatar-size); font-size:1.09rem; flex:none; background:var(--peach); color:var(--accent); }
+.family-chip { display:inline-block; vertical-align:middle; font-size:0.68rem; font-weight:600; margin-left:0.4rem; padding:0.1rem 0.38rem; color:var(--color-accent); border-radius:8px; background:var(--color-bubble); }
+.family-page .avatar { width:var(--avatar-size); height:var(--avatar-size); font-size:1.09rem; flex:none; background:var(--color-bubble); color:var(--color-accent); }
 .family-avatar { flex:none; }
 .family-avatar[data-tone="1"] .avatar { background:#ebe4ff; color:#70529b; }
 .family-avatar[data-tone="2"] .avatar { background:#d9eee5; color:#286c58; }
@@ -62,7 +60,7 @@
 .family-form .family-muted { margin-top:-0.45rem; }
 .family-form .family-link { align-self:flex-end; }
 .family-choices { background:var(--color-canvas); }
-.family-choices button[aria-pressed="true"] { background:var(--peach); box-shadow:inset 0 0 0 1px #ea8f69; }
+.family-choices button[aria-pressed="true"] { background:var(--color-bubble); box-shadow:inset 0 0 0 1px #77bca5; }
 .family-field { display:grid; grid-template-columns:minmax(0,1fr); gap:0.35rem; font-weight:600; font-size:0.85rem; }
 .family-field input, .family-field select {
   font:inherit; font-weight:400; font-size:max(16px,0.94rem); width:100%; min-width:0; min-height:48px;
@@ -70,13 +68,13 @@
 }
 .family-field input[type="file"] { overflow:hidden; }
 .family-primary, .family-secondary { width:100%; padding:0.65rem; font-weight:600; border-radius:var(--radius-md); }
-.family-primary { background:#c44617; }
-.family-secondary { background:white; color:var(--accent); }
+.family-primary { background:var(--color-brand-solid); }
+.family-secondary { background:white; color:var(--color-accent); }
 .family-form .family-secondary { box-shadow:inset 0 0 0 1px var(--color-border); }
 .family-page .family-danger, .family-page [role="alert"] { color:#ac2a21; }
-.family-page [role="alert"], .family-page .family-note { font-size:0.87rem; background:#ffe8db; border-radius:var(--radius-sm); padding:0.72rem; }
+.family-page [role="alert"], .family-page .family-note { font-size:0.87rem; background:var(--color-composer); border-radius:var(--radius-sm); padding:0.72rem; }
 .family-page [role="alert"] { background:#ffebe9; scroll-margin-top:calc(5rem + var(--safe-area-top)); }
-.family-page .family-saved { position:fixed; bottom:calc(1rem + var(--safe-area-bottom)); align-self:center; border-radius:1.5rem; padding:0.45rem 1.2rem; background:#3c302c; color:white; pointer-events:none; z-index:3; }
+.family-page .family-saved { position:fixed; bottom:calc(1rem + var(--safe-area-bottom)); align-self:center; border-radius:1.5rem; padding:0.45rem 1.2rem; background:var(--color-text); color:white; pointer-events:none; z-index:3; }
 @media (max-width: 360px) {
   .family-row { gap:0.4rem; }
   .family-group, .family-form { padding-inline:0.6rem; }

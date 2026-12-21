@@ -1,3 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="家庭助手">
-  <path d="M76 244 256 91l180 153v168c0 22-18 40-40 40H116c-22 0-40-18-40-40V244Zm137 208h86V309c0-13-11-24-24-24h-38c-13 0-24 11-24 24v143Zm180-365 10 28 28 10-28 10-10 28-10-28-28-10 28-10 10-28Z" fill="#000"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="#000">
+<path d="M25 56L56 30Q64 23 72 30L103 56" fill="none" stroke="#000" stroke-linecap="round" stroke-width="10.5"/>
+<path d="M64 52C54 38 37 45 39 59C40 69 52 78 60 84Q64 87 68 84C77 78 88 69 89 59C91 45 74 38 64 52Z" transform="translate(41 31) scale(.46)"/>
+<path d="M24 78Q23 74 28 74H100Q105 74 104 78Q100 94 82 100L82 102Q82 106 78 106H50Q46 106 46 102V100Q28 94 24 78Z"/>
 </svg>

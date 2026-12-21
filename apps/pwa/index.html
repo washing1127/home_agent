@@ -3,12 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0f766e" />
+    <meta name="theme-color" content="#28796b" />
+    <link rel="icon" href="/icons/app-icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/jade-180.png" sizes="180x180" />
+    <link rel="stylesheet" href="/src/styles/launch.css" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <title>家庭健康助理</title>
+    <title>家庭助手</title>
   </head>
   <body>
-    <div id="root"><p role="status">正在打开家庭健康助理…</p></div>
+    <div id="root">
+      <div class="launch" role="status">
+        <img src="/icons/app-icon.svg" width="108" height="108" alt="" />
+        正在打开家庭助手…
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

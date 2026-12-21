@@ -1,0 +1,14 @@
+@import "./tokens.css";
+
+body { margin: 0; background: var(--color-canvas); }
+.launch {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-height: 100dvh;
+  gap: 1rem;
+  background: var(--color-mist);
+  color: var(--color-accent);
+  font: 600 20px/1.5 system-ui, sans-serif;
+}
+.launch img { border-radius: 25%; box-shadow: var(--shadow-soft); }

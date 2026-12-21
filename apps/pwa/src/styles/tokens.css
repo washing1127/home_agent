@@ -1,12 +1,19 @@
 :root {
-  --color-brand-start: #f07a4e;
-  --color-brand-end: #d45634;
-  --color-brand-solid: #d85e3a;
-  --color-canvas: #fff8f2;
+  --color-brand-start: #378978;
+  --color-brand-end: #236b60;
+  --color-brand-solid: #28796b;
+  --color-brand-soft: #dff2ea;
+  --color-accent: #226b60;
+  --color-canvas: #eff7f3;
+  --color-mist: #e4f4ec;
   --color-surface: #ffffff;
-  --color-text: #302824;
-  --color-text-muted: #6f625b;
-  --color-border: #eadbd1;
+  --color-text: #182e2a;
+  --color-text-muted: #526b64;
+  --color-border: #c6ded5;
+  --color-bubble: #c1ead9;
+  --color-composer: #e0f0ea;
+  --color-send-start: #308371;
+  --color-send-end: var(--color-accent);
   --color-online: #228614;
   --color-offline: #c84b42;
   --color-reconnecting: #b88109;
@@ -23,23 +30,13 @@
   --radius-sm: 0.625rem;
   --radius-md: 0.875rem;
   --radius-lg: 1.25rem;
-  --touch-target: 44px;
+  --touch-target: 46px;
   --avatar-size: 2.5rem;
   --safe-area-top: env(safe-area-inset-top, 0px);
   --safe-area-right: env(safe-area-inset-right, 0px);
   --safe-area-left: env(safe-area-inset-left, 0px);
   --safe-area-bottom: env(safe-area-inset-bottom, 0px);
-  --shadow-soft: 0 0.25rem 1rem rgb(77 47 34 / 10%);
-}
-
-.pwa-shell {
-  --color-canvas: #fff3ef;
-  --color-text: #171311;
-  --color-text-muted: #685f5a;
-  --color-border: #e3d8d3;
-  --color-bubble: #ffdfc1;
-  --color-composer: #ffebe3;
-  --color-send-start: #f3662b;
-  --color-send-end: #ef5319;
-  --shadow-composer: 0 5px 10px rgb(188 79 32 / 14%), 0 2px 3px rgb(188 79 32 / 6%);
+  --shadow-soft: 0 4px 16px #18463712;
+  --shadow-composer: 0 2px 8px #24695712;
+  accent-color: var(--color-brand-solid);
 }

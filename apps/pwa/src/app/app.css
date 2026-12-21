@@ -1,10 +1,8 @@
-@import "../styles/tokens.css";
 :root { color: var(--color-text); background: var(--color-canvas); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Noto Sans SC", sans-serif; font-size: calc(18px * var(--font-scale)); line-height: 1.55; }
 [data-font-scale="standard"] { --font-scale: 1; }
 [data-font-scale="large"] { --font-scale: 1.12; }
 [data-font-scale="extra_large"] { --font-scale: 1.25; }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--color-canvas); }
 button, input, textarea { font: inherit; }
 button, .attachment-button { min-width: var(--touch-target); min-height: var(--touch-target); border: 0; border-radius: var(--radius-sm); padding: 0.45rem 0.75rem; background: var(--color-brand-solid); color: #fff; cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.65; }
@@ -34,7 +32,7 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .connection-dot--offline, .connection-dot--session_invalid { background: var(--color-offline); }
 .connection-dot--reconnecting { background: var(--color-reconnecting); }
 .icon-button { min-width: var(--touch-target); padding: 0.25rem; color: var(--color-text); background: transparent; font-size: 1.6rem; }
-.app-menu > .icon-button { padding: 0; line-height: 1; }
+.app-menu > .icon-button { color: var(--color-accent); padding: 0; line-height: 1; }
 .app-menu { position: relative; }
 .app-menu dialog { position: absolute; inset: 0 0 auto auto; width: min(19rem, calc(100vw - 2rem)); margin: 0; padding: 0.8rem; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-soft); }
 .app-menu nav, .settings-picker { display: grid; gap: 0.5rem; }
@@ -44,6 +42,7 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .settings-picker label, .avatar-picker { display: flex; gap: 0.55rem; align-items: center; min-height: var(--touch-target); }
 .avatar-picker img { width: 2.5rem; height: 2.5rem; border-radius: 50%; object-fit: cover; }
 .invite-view h1 { margin: 0; font-size: 1.35rem; }
+.app-header h1, .invite-view h1 { color: var(--color-accent); }
 .app-header h1 { margin: 0; font-size: 1.17rem; letter-spacing: 0.03em; }
 .app-header p, .card-meta, .message-status, .card-kicker { margin: 0.15rem 0; color: var(--color-text-muted); font-size: 0.9rem; }
 .chat-screen { flex: 1 0 auto; padding: 0.6rem 0 1rem; }
@@ -56,18 +55,25 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .avatar img { width: 100%; height: 100%; object-fit: cover; }
 .message { max-width: 100%; min-width: 0; overflow-wrap: anywhere; font-size: 1.04rem; }
 .message > p { margin: 0; white-space: pre-wrap; }
-.message--user {
+.message--user, .message--assistant {
   max-width: 90%;
-  padding: 0.42em 1em;
-  border-radius: 1.25em;
-  background: var(--color-bubble);
+  padding: 0.55em 0.8em;
+  font-size: 1rem;
+  border-radius: 19px 19px 5px 19px;
+  box-shadow: 0 1px 4px #16211f09;
+}
+.message--user { background: var(--color-bubble); }
+.message--assistant {
+  justify-self: start;
+  background: var(--color-surface);
+  border-radius: 19px 19px 19px 5px;
 }
 .message--superseded, .message--system, .tts-state { color: var(--color-text-muted); font-size: 0.9rem; }
-.message-time { display: inline-block; color: #6b6b6b; font-size: 0.75rem; font-variant-numeric: tabular-nums; line-height: 1.4; margin-inline-start: auto; }
+.message-time { display: inline-block; color: var(--color-text-muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; line-height: 1.4; margin-inline-start: auto; }
 .message-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 0.1rem; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
-.message-icon-button { display: inline-grid; place-items: center; width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; background: transparent; color: var(--color-text); border-radius: 50%; }
-.message-icon-button:hover, .message-icon-button[aria-expanded="true"] { background: var(--color-bubble); color: #953810; }
-.message-icon-button:focus-visible { outline: 2px solid #953810; outline-offset: 2px; }
+.message-icon-button { display: inline-grid; place-items: center; width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; background: transparent; color: var(--color-accent); border-radius: 50%; }
+.message-icon-button:hover, .message-icon-button[aria-expanded="true"] { background: var(--color-bubble); color: var(--color-accent); }
+.message-icon-button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .message-icon-button svg { width: 1.12rem; height: 1.12rem; }
 .message-delivery { display: inline-flex; margin-inline-start: auto; color: var(--color-text-muted); }
 .message-time + .message-delivery { margin-inline-start: 0.4rem; }
@@ -86,7 +92,7 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .message-spinner { animation: message-spin 1s linear infinite; }
 @keyframes reply-pulse { 0%, 70%, 100% { opacity: 0.4; transform: translateY(0); } 35% { opacity: 1; transform: translateY(-2px); } }
 @keyframes message-spin { to { transform: rotate(360deg); } }
-.link-button { min-height: 36px; padding: 0; color: #953810; background: transparent; text-decoration: underline; }
+.link-button { min-height: 36px; padding: 0; color: var(--color-accent); background: transparent; text-decoration: underline; }
 .interaction-card, .todo-panel, .attachment { min-width: 0; max-width: 100%; margin-top: 0.65rem; padding: 0.75rem; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); }
 .photo-preview { width: min(68%, 17rem); max-height: 42dvh; object-fit: contain; object-position: right; border-radius: var(--radius-md); }
 .attachment-list .attachment { display: flex; align-items: center; flex-wrap: wrap; gap: 0.6rem; }
@@ -107,7 +113,6 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .attachment-list, .todo-panel ul { padding: 0; list-style: none; }
 .todo-item { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.75rem 0; border-bottom: 1px solid #d5ded8; }
 .todo-item p { margin: 0; }
-.invite-view input { width: 100%; min-height: 44px; padding: 0.65rem; border: 1px solid #718078; border-radius: 10px; background: #fff; }
 .chat-composer {
   position: sticky;
   bottom: 0;
@@ -151,7 +156,7 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
   line-height: 1.4;
 }
 .composer-input textarea::placeholder { color: var(--color-text-muted); font-size: 0.9em; }
-.composer-input button { background: transparent; }
+.composer-actions button[type="button"] { background: transparent; color: var(--color-accent); box-shadow: none; }
 .composer-actions [type="submit"] {
   color: var(--color-surface);
   background: linear-gradient(var(--color-send-start), var(--color-send-end));
@@ -165,11 +170,28 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .attachment-button { position: relative; display: inline-flex; align-items: center; }
 .attachment-button input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .offline-notice { padding: 0.6rem; border-radius: 8px; background: #fff0d5; color: #6b4500; }
-.invite-view { display: grid; align-content: center; gap: 0.75rem; }
-.brand-mark { display: block; width: 5.5rem; height: 5.5rem; margin: 0 auto; border-radius: 1.25rem; box-shadow: var(--shadow-soft); }
-.login-intro { text-align: center; }
+.invite-view {
+  display: grid;
+  align-content: center;
+  gap: 0.75rem;
+  padding: 2rem min(8vw, 3rem);
+  background: linear-gradient(165deg, var(--color-mist), var(--color-surface) 57%, var(--color-canvas));
+}
+.brand-mark { display: block; width: 5.5rem; height: 5.5rem; margin: 0 auto; border-radius: 25%; box-shadow: var(--shadow-soft); }
+.login-intro, .login-help { text-align: center; text-wrap: balance; }
 .login-intro p, .login-help { margin: 0.25rem 0; color: var(--color-text-muted); }
-.invite-view form { display: grid; gap: 0.5rem; padding: 1rem; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-soft); }
+.login-help { font-size: 0.85rem; }
+.invite-view form { display: grid; gap: 0.5rem; width: min(100%, 22rem); justify-self: center; }
+.invite-view input {
+  width: 100%;
+  min-height: var(--touch-target);
+  padding: 0.65rem;
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+.invite-view form button { min-height: 52px; margin-top: 0.55rem; border-radius: var(--radius-md); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } }
 @media (max-width: 480px) {
@@ -186,4 +208,4 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .message-row--own .message-attachments { justify-items: end; }
 .message-image img { display: block; width: auto; max-width: 100%; max-height: 42dvh; border-radius: 0.75rem; object-fit: contain; }
 .message-image { max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
-.message-file { color: #953810; display: block; max-width: 100%; overflow-wrap: anywhere; }
+.message-file { color: var(--color-accent); display: block; max-width: 100%; overflow-wrap: anywhere; }

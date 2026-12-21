@@ -1,6 +1,9 @@
 const CACHE_PREFIX = 'home-health-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v1`;
-const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/app-icon.svg'] as const;
+const CACHE_NAME = `${CACHE_PREFIX}v2`;
+const APP_SHELL = [
+  '/', '/index.html', '/manifest.webmanifest', '/icons/app-icon.svg', '/icons/app-icon-monochrome.svg',
+  '/icons/jade-180.png', '/icons/jade-192.png', '/icons/jade-512.png',
+] as const;
 const apiPrefix = '/api/v1/';
 const hashedAsset = /^\/assets\/.+-[A-Za-z0-9_-]{8,}\.(?:css|js|mjs|woff2?|png|svg)$/;
 
@@ -18,7 +21,7 @@ const worker = globalThis as unknown as ServiceWorkerScope;
 
 async function cacheShell(): Promise<void> {
   const cache = await caches.open(CACHE_NAME);
-  await cache.addAll(APP_SHELL);
+  await cache.addAll(APP_SHELL.map(path => new Request(path, { cache: 'reload' })));
 }
 
 async function cacheFirst(request: Request): Promise<Response> {

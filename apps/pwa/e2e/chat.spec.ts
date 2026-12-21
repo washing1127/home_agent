@@ -46,7 +46,7 @@ test('320px extra-large chat fits long messages and scrolls wide tables without 
   await expect(page.locator('.message-row')).toHaveCount(2);
   await expect(page.locator('time.message-time')).toHaveCount(2);
   await expect(page.locator('time.message-time').first()).toHaveText('2026-09-20 08:00');
-  await expect(page.locator('time.message-time').first()).toHaveCSS('color','rgb(107, 107, 107)');
+  await expect(page.locator('time.message-time').first()).toHaveCSS('color','rgb(82, 107, 100)');
   await expect(page.locator('.message-row .avatar')).toHaveCount(0);
   expect(await page.locator('.assistant-table').evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true);
   const layout = await page.evaluate(() => ({
@@ -294,6 +294,7 @@ test('Android jade theme works with the PWA security policy, login, chat and lar
   await expect(page.getByLabel('用户名')).toBeVisible();
   // Exercise origin rejection first. The only substitution for the local browser is the origin.
   expect(await page.evaluate(script)).toBe(false);
+  await expect(page.getByRole('button',{name:'登录'})).toHaveCSS('background-color','rgb(40, 121, 107)');
   const local = script.replace('https://home.washing.space',new URL(page.url()).origin);
   expect(await page.evaluate(local)).toBe(true);
   await expect(page.locator('.brand-mark')).toHaveCSS('content',/blob:/);
@@ -310,6 +311,8 @@ test('Android jade theme works with the PWA security policy, login, chat and lar
   ],hasMore:false})}));
   await page.reload();
   await expect(page.locator('.message--assistant strong')).toHaveText('鸡蛋');
+  await expect(page.locator('.message--user')).toHaveCSS('background-color','rgb(193, 234, 217)');
+  await expect(page.locator('.message--assistant')).toHaveCSS('background-color','rgb(255, 255, 255)');
   expect(await page.evaluate(local)).toBe(true);
   expect(await page.evaluate(local)).toBe(true);
   await expect(page.locator('.message--user')).toHaveCSS('background-color','rgb(193, 234, 217)');
